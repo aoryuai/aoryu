@@ -1,0 +1,24 @@
+[package]
+name = "aoryu-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AORYU Provider Hub: registry, adapters, catalog, credentials"
+
+[dependencies]
+aoryu-core = { path = "../aoryu-core" }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+dirs.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+hex.workspace = true
+futures-util.workspace = true
+url.workspace = true

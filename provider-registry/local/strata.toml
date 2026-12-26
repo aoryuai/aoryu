@@ -1,0 +1,19 @@
+# RustingStrata (`rustingstrata serve`) — motor GGUF externo com API
+# OpenAI-compatible; experts que não cabem na VRAM rodam no CPU/RAM.
+id = "strata"
+name = "Strata (RustingStrata)"
+description = "Motor GGUF externo (CUDA/Vulkan/HIP) com servidor OpenAI-compatible em /v1; experts excedentes ficam em RAM e rodam no CPU. Gerenciado como processo pelo AORYU."
+category = "local_runtime"
+website = "https://github.com/RustingStudio/RustingStrata"
+docs_url = "https://rustingstudio.com/strata/docs"
+api_docs_url = "https://github.com/RustingStudio/RustingStrata/blob/main/docs/USAGE.md"
+default_base_url = "http://127.0.0.1:8080/v1"
+protocols = ["local_runtime", "open_ai_compatible"]
+auth_methods = ["none"]
+regions = []
+modalities = ["text", "image", "audio"]
+discovery = "api"
+status = "partial"
+adapter_version = "0.1.0"
+is_gateway = false
+requires_deployment = false

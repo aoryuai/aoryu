@@ -1,0 +1,18 @@
+[package]
+name = "aoryu-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native Rust plugins for AORYU (example implementations)"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[[bin]]
+name = "math-tool"
+path = "examples/math-tool/main.rs"
+
+[[bin]]
+name = "string-tool"
+path = "examples/string-tool/main.rs"

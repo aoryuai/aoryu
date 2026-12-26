@@ -1,0 +1,80 @@
+# AORYU AI — configuração padrão (copie para %APPDATA%\aoryu\config.toml ou ~/.config/aoryu/config.toml)
+# Segredos reais NUNCA ficam aqui — apenas credential_ref.
+
+[application]
+name = "Aoryu AI"
+language = "pt-BR"
+theme = "blue-dragon"
+
+[interface]
+animations = true
+reduced_motion = false
+show_system_monitor = true
+animation_fps = 12
+
+[daemon]
+enabled = true
+host = "127.0.0.1"
+port = 8089
+# token = ""  # defina um token para exigir autenticação na API local
+
+[provider_catalog]
+enabled = true
+refresh_interval_hours = 24
+cache_enabled = true
+sources = ["models.dev", "litellm", "openrouter"]
+
+[routing]
+default_strategy = "manual"
+allow_fallback = true
+require_confirmation_for_provider_switch = true
+
+[agents]
+max_concurrent = 3
+approval_required = true
+
+[models]
+default_provider = ""
+default_model = ""
+auto_unload_previous = true
+resource_profile = "balanced"
+# local_model_dirs = ["C:\\modelos", "D:\\llm"]
+
+[security]
+workspace_restriction = true
+allow_external_network = false
+require_approval_for_destructive_tools = true
+
+# Tetos rígidos de recursos (regras de produção — docs/engine-and-resources.md):
+# o motor recusa carga acima destes limites (salvo --force explícito).
+[resources]
+max_ram_percent = 75        # fração máxima da RAM total dedicada à inferência
+# max_ram_mb = 16384        # teto absoluto (sobrepõe a porcentagem)
+vram_reserve_mb = 1024      # margem sempre livre na VRAM (--fit-target)
+# max_vram_mb = 11264       # teto absoluto de VRAM (limitado também pela reserva)
+prompt_cache_ram_mb = 2048  # teto do cache de prompts do llama-server (-cram)
+kv_cache_type = "q8_0"      # metade da VRAM do KV f16, perda desprezível
+flash_attention = "auto"
+load_mode = "auto"          # mmap (pouca RAM residente); mlock só se você medir ganho
+
+# Exemplo de instâncias (descomente e ajuste):
+# [[providers.instances]]
+# id = "openai-main"
+# provider = "openai"
+# account_name = "Main"
+# credential_ref = "credential:openai-main"
+# enabled = true
+
+# [[providers.instances]]
+# id = "openrouter-personal"
+# provider = "openrouter"
+# account_name = "Personal"
+# credential_ref = "credential:openrouter-personal"
+# enabled = true
+
+# [[providers.instances]]
+# id = "local-llama"
+# provider = "llama-cpp"
+# account_name = "Local RTX"
+# base_url = "http://127.0.0.1:8081/v1"
+# enabled = true

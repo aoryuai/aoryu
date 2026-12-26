@@ -1,0 +1,9 @@
+[package]
+name = "aoryu-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AORYU native local inference engine — GGUF, quantized weights and transformer forward pass in Rust (CPU; no llama.cpp)."
+
+[dependencies]
+aoryu-core = { path = "../aoryu-core" }

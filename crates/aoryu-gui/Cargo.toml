@@ -1,0 +1,16 @@
+[package]
+name = "aoryu-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AORYU AI — Interface Gráfica Desktop (GUI) com chat, thinking em tempo real, fila de tasks e status do engine"
+
+[dependencies]
+eframe = "0.29"
+egui = "0.29"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+aoryu-core = { path = "../aoryu-core" }
+uuid = { workspace = true, features = ["v4"] }
+chrono = { workspace = true }

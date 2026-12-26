@@ -1,0 +1,35 @@
+# Rust build output
+/target/
+
+# Distribution / packaged artifacts
+/dist/
+
+# Web frontend
+/web/node_modules/
+/web/dist/
+
+# Local Aoryu runtime state (sessions, logs, memory, local config)
+/.aoryu/
+/.config/
+
+# Temporary / scratch files
+.tmp_*
+*.tmp
+git test
+
+# Logs
+*.log
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example

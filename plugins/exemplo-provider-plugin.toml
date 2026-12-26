@@ -1,0 +1,25 @@
+# Manifesto de plugin de exemplo (§24). Valide com:
+#   aoryu plugins validate plugins/exemplo-provider-plugin.toml
+# Plugins externos executam como processos isolados/WASM; este manifesto
+# apenas declara capacidades e permissões (sem carregamento de código aqui).
+
+[plugin]
+id = "exemplo-provider"
+name = "Exemplo Provider Plugin"
+version = "1.0.0"
+kind = "provider"
+description = "Modelo de manifesto para provedores personalizados"
+
+[capabilities]
+model_discovery = true
+chat = true
+streaming = true
+tools = false
+embeddings = false
+images = false
+audio = false
+
+[permissions]
+network = true
+filesystem = false
+process_execution = false

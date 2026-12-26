@@ -1,0 +1,19 @@
+# Runtime local gerenciado pelo AORYU (llama-server).
+# Carregado sem recompilar: sobrescreve o builtin pelo mesmo id.
+id = "llama-cpp"
+name = "llama.cpp"
+description = "Runtime local GGUF via llama-server (CUDA/Vulkan/CPU), gerenciado como processo com PID/porta/logs; usa auto-fit de camadas e tetos de recursos."
+category = "local_runtime"
+website = "https://github.com/ggml-org/llama.cpp"
+docs_url = "https://github.com/ggml-org/llama.cpp/blob/master/docs"
+api_docs_url = "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md"
+default_base_url = "http://127.0.0.1:8080/v1"
+protocols = ["local_runtime", "open_ai_compatible"]
+auth_methods = ["none"]
+regions = []
+modalities = ["text"]
+discovery = "api"
+status = "experimental"
+adapter_version = "0.1.0"
+is_gateway = false
+requires_deployment = false

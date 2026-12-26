@@ -1,0 +1,31 @@
+[package]
+name = "aoryu-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AORYU AI CLI"
+
+[[bin]]
+name = "aoryu"
+path = "src/main.rs"
+
+[dependencies]
+aoryu-core = { path = "../aoryu-core" }
+dirs = { workspace = true }
+aoryu-providers = { path = "../aoryu-providers" }
+aoryu-runtime = { path = "../aoryu-runtime" }
+aoryu-agent = { path = "../aoryu-agent" }
+aoryu-daemon = { path = "../aoryu-daemon" }
+aoryu-tui = { path = "../aoryu-tui" }
+aoryu-engine = { path = "../aoryu-engine" }
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+reqwest.workspace = true
+toml.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+chrono.workspace = true

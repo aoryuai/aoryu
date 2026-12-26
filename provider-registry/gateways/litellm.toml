@@ -1,0 +1,17 @@
+# LiteLLM Proxy — gateway self-hosted OpenAI-compatible.
+id = "litellm"
+name = "LiteLLM Proxy"
+description = "Gateway self-hosted OpenAI-compatible do LiteLLM para múltiplos provedores. Configure a base_url da sua instância ao adicionar a conta."
+category = "gateway"
+website = "https://www.litellm.ai"
+docs_url = "https://docs.litellm.ai"
+api_docs_url = "https://docs.litellm.ai/docs/proxy/quick_start"
+protocols = ["open_ai_compatible"]
+auth_methods = ["api_key"]
+regions = []
+modalities = ["text", "image", "embedding"]
+discovery = "api"
+status = "catalog_only"
+adapter_version = "0.1.0"
+is_gateway = true
+requires_deployment = false

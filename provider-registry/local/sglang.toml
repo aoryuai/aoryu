@@ -1,0 +1,18 @@
+# SGLang — servidor local OpenAI-compatible.
+id = "sglang"
+name = "SGLang"
+description = "Servidor local OpenAI-compatible do SGLang (descoberta em /v1/models). Detectado em localhost na porta 30000."
+category = "local_runtime"
+website = "https://github.com/sgl-project/sglang"
+docs_url = "https://docs.sglang.ai"
+api_docs_url = "https://docs.sglang.ai/backend/openai_api_completions.html"
+default_base_url = "http://127.0.0.1:30000/v1"
+protocols = ["local_runtime", "open_ai_compatible"]
+auth_methods = ["none", "api_key"]
+regions = []
+modalities = ["text", "image", "audio"]
+discovery = "api"
+status = "experimental"
+adapter_version = "0.1.0"
+is_gateway = false
+requires_deployment = false

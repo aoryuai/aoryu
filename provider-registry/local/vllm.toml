@@ -1,0 +1,18 @@
+# vLLM — servidor OpenAI-compatible de alta performance.
+id = "vllm"
+name = "vLLM"
+description = "Servidor de inferência OpenAI-compatible do vLLM (descoberta em /v1/models). Detectado em localhost na porta 8000."
+category = "local_runtime"
+website = "https://www.vllm.ai"
+docs_url = "https://docs.vllm.ai"
+api_docs_url = "https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html"
+default_base_url = "http://127.0.0.1:8000/v1"
+protocols = ["local_runtime", "open_ai_compatible"]
+auth_methods = ["none", "api_key"]
+regions = []
+modalities = ["text"]
+discovery = "api"
+status = "experimental"
+adapter_version = "0.1.0"
+is_gateway = false
+requires_deployment = false

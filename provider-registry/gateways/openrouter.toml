@@ -1,0 +1,18 @@
+# Gateway agregador OpenAI-compatible.
+id = "openrouter"
+name = "OpenRouter"
+description = "Agregador/gateway OpenAI-compatible com catálogo público de modelos e endpoints de múltiplos provedores. O AORYU distingue o gateway do fabricante original do modelo."
+category = "gateway"
+website = "https://openrouter.ai"
+docs_url = "https://openrouter.ai/docs"
+api_docs_url = "https://openrouter.ai/docs/api-reference"
+default_base_url = "https://openrouter.ai/api/v1"
+protocols = ["open_ai_compatible"]
+auth_methods = ["api_key"]
+regions = []
+modalities = ["text", "image", "audio"]
+discovery = "api"
+status = "partial"
+adapter_version = "0.1.0"
+is_gateway = true
+requires_deployment = false

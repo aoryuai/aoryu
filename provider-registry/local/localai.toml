@@ -1,0 +1,18 @@
+# LocalAI — servidor local OpenAI-compatible.
+id = "localai"
+name = "LocalAI"
+description = "Servidor local OpenAI-compatible do LocalAI (descoberta em /v1/models). Detectado em localhost na porta 8080."
+category = "local_runtime"
+website = "https://localai.io"
+docs_url = "https://localai.io/basics/getting_started"
+api_docs_url = "https://localai.io/features/text-generation"
+default_base_url = "http://127.0.0.1:8080/v1"
+protocols = ["local_runtime", "open_ai_compatible"]
+auth_methods = ["none", "api_key"]
+regions = []
+modalities = ["text", "image", "audio"]
+discovery = "api"
+status = "experimental"
+adapter_version = "0.1.0"
+is_gateway = false
+requires_deployment = false

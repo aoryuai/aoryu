@@ -1,0 +1,23 @@
+# Exemplo de provedor customizado (§7.4): copiado de forma editável, é
+# carregado sem recompilar (`aoryu providers list` / `providers info`).
+# Para usar: ajuste id/nome/base_url e conecte com
+#   aoryu accounts add meu-provedor --base-url https://exemplo.invalid/v1
+# Protocolos usam os nomes serde do enum ApiProtocol (open_ai_compatible etc.).
+
+id = "meu-provedor"
+name = "Meu Provedor (exemplo)"
+description = "Endpoint OpenAI-compatible de exemplo — edite antes de usar"
+category = "custom"
+website = "https://example.invalid"
+docs_url = "https://example.invalid/docs"
+api_docs_url = "https://example.invalid/docs/api"
+default_base_url = "https://exemplo.invalid/v1"
+protocols = ["open_ai_compatible"]
+auth_methods = ["api_key"]
+regions = []
+modalities = ["text"]
+discovery = "api"
+status = "partial"
+adapter_version = "0.1.0"
+is_gateway = false
+requires_deployment = false
