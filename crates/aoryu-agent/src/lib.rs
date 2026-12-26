@@ -13,6 +13,7 @@ pub mod orchestrator;
 pub mod tools;
 pub mod emotion;
 pub mod memory;
+pub mod run;
 
 pub use agents::{AgentProfile, AgentRegistry, builtin_agents};
 pub use r#loop::{run_agent_loop, AgentMode, AgentRunResult, ChatExecutor};
@@ -20,3 +21,4 @@ pub use orchestrator::{Orchestrator, TaskPlan};
 pub use tools::{ToolEngine, ToolResult, ToolContext};
 pub use emotion::{Emotion, AgentEmotionState};
 pub use memory::{AgentMemory, MemoryHub, MemoryEntry, MemoryKind};
+pub use run::{AgentRunRecord, AgentRunStatus, RunRegistry};

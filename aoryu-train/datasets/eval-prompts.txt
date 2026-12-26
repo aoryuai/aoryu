@@ -1,0 +1,10 @@
+1. EN fato: What is the capital of Australia? Answer in one short sentence.
+2. PT fato: Qual é a capital do Canadá? Responda em uma frase curta.
+3. EN código: Write a Python function that returns the nth Fibonacci number iteratively. No explanation, only code.
+4. PT código: Escreva uma função em Rust que soma todos os números de um vetor Vec<i32>.
+5. EN math: What is 137 * 48? Show only the result number.
+6. PT math: Se um trem viaja 120 km em 2 horas, qual é a velocidade média em km/h? Responda curto.
+7. PT explicação: Explique em 3 frases o que é quantização de modelos de linguagem.
+8. EN reasoning: A bat and a ball cost $1.10 in total. The bat costs $1.00 more than the ball. How much does the ball cost? Answer briefly.
+9. PT agente: Você tem ferramentas. Descreva em 2 frases como corrigiria um bug lendo o arquivo relevante antes de editar.
+10. EN formato: List exactly 3 primary colors, separated by commas, nothing else.

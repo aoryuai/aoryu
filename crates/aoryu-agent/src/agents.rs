@@ -149,6 +149,60 @@ impl AgentRegistry {
         Self { agents: builtin_agents() }
     }
 
+    /// Carrega agentes customizados (TOML) de um diretório.
+    /// Arquivos `<id>.toml` viram/atualizam perfis; `<id>.override.toml`
+    /// definem provider/model do agente correspondente.
+    pub fn load_custom_from_dir(&mut self, dir: &std::path::Path) {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        // Perfis primeiro (arquivos .toml que não são .override.toml).
+        for path in paths.iter().filter(|p| {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            p.extension().and_then(|s| s.to_str()) == Some("toml") && !name.ends_with(".override.toml")
+        }) {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(profile) = toml::from_str::<AgentProfile>(&text) {
+                    self.register(profile);
+                }
+            }
+        }
+        // Overrides de provider/model (aplicados sobre os perfis carregados).
+        #[derive(serde::Deserialize)]
+        struct Override {
+            #[serde(default)]
+            provider: String,
+            #[serde(default)]
+            model: String,
+        }
+        for path in paths.iter().filter(|p| p.to_string_lossy().ends_with(".override.toml")) {
+            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            let agent_id = name.trim_end_matches(".override.toml");
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(ov) = toml::from_str::<Override>(&text) {
+                    if let Some(a) = self.agents.iter_mut().find(|a| a.id == agent_id) {
+                        if !ov.provider.is_empty() {
+                            a.provider_id = ov.provider;
+                        }
+                        if !ov.model.is_empty() {
+                            a.model_id = ov.model;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Registry efetivo: builtin + agentes customizados em `config_dir/agents`.
+    pub fn load_effective() -> Self {
+        let mut reg = Self::builtin();
+        reg.load_custom_from_dir(&aoryu_core::config_dir().join("agents"));
+        reg
+    }
+
     pub fn get(&self, id: &str) -> Option<&AgentProfile> {
         self.agents.iter().find(|a| a.id == id)
     }

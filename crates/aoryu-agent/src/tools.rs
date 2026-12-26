@@ -53,7 +53,24 @@ impl ToolContext {
             .strip_prefix("/workspace/")
             .or_else(|| relative.strip_prefix("/workspace\\"))
             .unwrap_or(relative);
-        let rel = Path::new(stripped);
+
+        let input = Path::new(stripped);
+
+        // Caminho absoluto: aceita SOMENTE se resolver dentro do workspace.
+        // Isso cobre modelos que emitem paths absolutos (ex.: Windows
+        // C:\...\workspace\foo.txt) em vez de relativos.
+        if input.is_absolute() {
+            let canonical_root = canonicalize_best_effort(&self.workspace_root);
+            let candidate = canonicalize_absolute_allow_missing(input)?;
+            if !path_starts_with_workspace(&candidate, &canonical_root) {
+                return Err(AoryuError::PermissionDenied(format!(
+                    "caminho fora do workspace bloqueado: {stripped}"
+                )));
+            }
+            return Ok(candidate);
+        }
+
+        let rel = input;
         for comp in rel.components() {
             if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
                 return Err(AoryuError::PermissionDenied(format!(
@@ -64,17 +81,16 @@ impl ToolContext {
         let joined = self.workspace_root.join(rel);
         // Canonicaliza o pai para verificar prefixo real (resolve symlinks).
         let parent = joined.parent().unwrap_or(&self.workspace_root);
-        let canonical_parent = parent.canonicalize().unwrap_or_else(|_| self.workspace_root.clone());
-        let canonical_root = self
-            .workspace_root
-            .canonicalize()
-            .unwrap_or_else(|_| self.workspace_root.clone());
-        // Quando o pai ainda não existe, canonicalize falha e usamos o root:
-        // nesse caso validamos apenas que nenhum componente escapou (já feito acima).
-        if parent.exists() && !canonical_parent.starts_with(&canonical_root) {
-            return Err(AoryuError::PermissionDenied(format!(
-                "caminho escapa do workspace: {relative}"
-            )));
+        let canonical_root = canonicalize_best_effort(&self.workspace_root);
+        // Quando o pai ainda não existe, não há symlink para resolver;
+        // os componentes já foram validados acima (sem .. / RootDir / Prefix).
+        if parent.exists() {
+            let canonical_parent = canonicalize_best_effort(parent);
+            if !path_starts_with_workspace(&canonical_parent, &canonical_root) {
+                return Err(AoryuError::PermissionDenied(format!(
+                    "caminho escapa do workspace: {relative}"
+                )));
+            }
         }
         Ok(joined)
     }
@@ -95,6 +111,98 @@ impl ToolContext {
     }
 }
 
+/// Canonicaliza removendo o prefixo verbatim do Windows (`\\?\`) para
+/// comparações consistentes.
+fn strip_verbatim_prefix(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{}", rest))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p.to_path_buf()
+    }
+}
+
+fn canonicalize_best_effort(p: &Path) -> PathBuf {
+    match p.canonicalize() {
+        Ok(c) => strip_verbatim_prefix(&c),
+        Err(_) => strip_verbatim_prefix(p),
+    }
+}
+
+/// Canonicaliza um caminho absoluto, inclusive quando o alvo final ainda
+/// não existe (caso de `write_file` criando arquivo/pastas novas).
+/// Bloqueia `..` no sufixo não-existente para evitar escapes.
+fn canonicalize_absolute_allow_missing(input: &Path) -> Result<PathBuf> {
+    if let Ok(c) = input.canonicalize() {
+        return Ok(strip_verbatim_prefix(&c));
+    }
+
+    let mut ancestor = input.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if ancestor.exists() {
+            let base = canonicalize_best_effort(&ancestor);
+            // Rejeita qualquer ".." no tail (defesa em profundidade).
+            for part in &tail {
+                if Path::new(part).components().any(|c| matches!(c, Component::ParentDir)) {
+                    return Err(AoryuError::PermissionDenied(format!(
+                        "caminho fora do workspace bloqueado: {}",
+                        input.display()
+                    )));
+                }
+            }
+            let mut out = base;
+            for part in tail.iter().rev() {
+                out.push(part);
+            }
+            return Ok(out);
+        }
+        match ancestor.parent() {
+            Some(parent) if parent != ancestor => {
+                if let Some(name) = ancestor.file_name() {
+                    tail.push(name.to_os_string());
+                } else {
+                    // prefixo/root sem nome de arquivo (ex.: "C:\") — nada a empilhar
+                }
+                ancestor = parent.to_path_buf();
+            }
+            _ => break,
+        }
+    }
+
+    Err(AoryuError::PermissionDenied(format!(
+        "caminho fora do workspace bloqueado: {}",
+        input.display()
+    )))
+}
+
+/// Compara prefixo de caminho. No Windows a comparação é case-insensitive
+/// (filesystem padrão). Garante fronteira de componente.
+fn path_starts_with_workspace(path: &Path, base: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let p = path.to_string_lossy().to_lowercase();
+        let b = base
+            .to_string_lossy()
+            .to_lowercase()
+            .trim_end_matches('\\')
+            .trim_end_matches('/')
+            .to_string();
+        if p == b {
+            return true;
+        }
+        let p_norm = p.replace('/', "\\");
+        let b_norm = format!("{}\\", b.replace('/', "\\"));
+        return p_norm.starts_with(&b_norm);
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(base)
+    }
+}
+
 pub struct ToolEngine;
 
 impl ToolEngine {
@@ -102,11 +210,13 @@ impl ToolEngine {
         vec![
             "list_dir", "read_file", "write_file", "search_files", "search_text",
             "apply_patch", "undo_file", "run_command", "git_status", "git_diff", "git_add", "git_commit", "git_branch", "git_log", "git_stash", "read_logs", "http_get", "web_search", "remember", "delete_file", "rename_file", "copy_file", "mkdir",
+            "skydive_capture", "skydive_status", "skydive_windows", "skydive_mouse_move", "skydive_click", "skydive_type", "skydive_key", "skydive_scroll",
         ]
     }
 
     pub fn is_destructive(tool: &str) -> bool {
-        matches!(tool, "write_file" | "apply_patch" | "undo_file" | "run_command" | "delete_file" | "rename_file" | "git_add" | "git_commit" | "git_stash")
+        matches!(tool, "write_file" | "apply_patch" | "undo_file" | "run_command" | "delete_file" | "rename_file" | "git_add" | "git_commit" | "git_stash"
+            | "skydive_mouse_move" | "skydive_click" | "skydive_type" | "skydive_key" | "skydive_scroll")
     }
 
     /// Definições normalizadas (function calling) filtradas por permissão.
@@ -352,6 +462,69 @@ impl ToolEngine {
                 let _ = std::fs::remove_file(&backup);
                 Ok(format!("restaurado: {rel} (backup removido)"))
             }
+            "skydive_status" => {
+                let session = aoryu_skydive::SkydiveSession::new().map_err(|e| AoryuError::other(e.to_string()))?;
+                let st = session.status();
+                Ok(serde_json::to_string_pretty(&st)?)
+            }
+            "skydive_capture" => {
+                let out = args.get("out").and_then(|v| v.as_str()).unwrap_or(".aoryu/skydive-capture.png");
+                let out_path = ctx.resolve_in_workspace(out)?;
+                if let Some(parent) = out_path.parent() { std::fs::create_dir_all(parent)?; }
+                let session = aoryu_skydive::SkydiveSession::new().map_err(|e| AoryuError::other(e.to_string()))?;
+                session.start();
+                let frame = session.capture_frame().map_err(|e| AoryuError::other(e.to_string()))?;
+                std::fs::write(&out_path, &frame.png_bytes)?;
+                Ok(format!("captura salva: {} ({}x{}, {} bytes)", out_path.display(), frame.width, frame.height, frame.png_bytes.len()))
+            }
+            "skydive_windows" => {
+                #[cfg(windows)]
+                {
+                    let script = r#"Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object -First 40 Id,ProcessName,MainWindowTitle | ForEach-Object { "{0}`t{1}`t{2}" -f $_.Id,$_.ProcessName,$_.MainWindowTitle }"#;
+                    let out = std::process::Command::new("powershell").args(["-NoProfile","-Command",script]).output().map_err(|e| AoryuError::other(e.to_string()))?;
+                    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    Ok(if s.is_empty() { "(nenhuma janela encontrada)".into() } else { s })
+                }
+                #[cfg(not(windows))]
+                { Ok("(suportado apenas no Windows)".into()) }
+            }
+            "skydive_mouse_move" => {
+                let x = args.get("x").and_then(|v| v.as_i64()).ok_or_else(|| AoryuError::BadRequest("x obrigat?rio".into()))? as i32;
+                let y = args.get("y").and_then(|v| v.as_i64()).ok_or_else(|| AoryuError::BadRequest("y obrigat?rio".into()))? as i32;
+                let session = aoryu_skydive::SkydiveSession::new().map_err(|e| AoryuError::other(e.to_string()))?;
+                session.start();
+                session.move_mouse(x,y).map_err(|e| AoryuError::other(e.to_string()))?;
+                Ok(format!("mouse movido para ({x},{y})"))
+            }
+            "skydive_click" => {
+                let b = args.get("button").and_then(|v| v.as_str()).unwrap_or("left");
+                let btn = match b.to_ascii_lowercase().as_str() { "right" => aoryu_skydive::MouseButtonKind::Right, "middle" => aoryu_skydive::MouseButtonKind::Middle, _ => aoryu_skydive::MouseButtonKind::Left };
+                let session = aoryu_skydive::SkydiveSession::new().map_err(|e| AoryuError::other(e.to_string()))?;
+                session.start();
+                session.click(btn).map_err(|e| AoryuError::other(e.to_string()))?;
+                Ok(format!("click {b}"))
+            }
+            "skydive_type" => {
+                let text = args.get("text").and_then(|v| v.as_str()).ok_or_else(|| AoryuError::BadRequest("text obrigat?rio".into()))?;
+                let session = aoryu_skydive::SkydiveSession::new().map_err(|e| AoryuError::other(e.to_string()))?;
+                session.start();
+                session.type_text(text).map_err(|e| AoryuError::other(e.to_string()))?;
+                Ok(format!("digitado ({} chars)", text.chars().count()))
+            }
+            "skydive_key" => {
+                let key = args.get("key").and_then(|v| v.as_str()).ok_or_else(|| AoryuError::BadRequest("key obrigat?rio".into()))?;
+                let session = aoryu_skydive::SkydiveSession::new().map_err(|e| AoryuError::other(e.to_string()))?;
+                session.start();
+                session.press_key(key).map_err(|e| AoryuError::other(e.to_string()))?;
+                Ok(format!("tecla {key}"))
+            }
+            "skydive_scroll" => {
+                let amount = args.get("amount").and_then(|v| v.as_i64()).unwrap_or(-120) as i32;
+                let session = aoryu_skydive::SkydiveSession::new().map_err(|e| AoryuError::other(e.to_string()))?;
+                session.start();
+                session.scroll(amount).map_err(|e| AoryuError::other(e.to_string()))?;
+                Ok(format!("scroll {amount}"))
+            }
             "remember" => {
                 // Memória persistente em MEMORY.md: vale para todas as sessões.
                 let text = args
@@ -395,7 +568,8 @@ impl ToolEngine {
                 }
                 let query = args.get("query").and_then(|v| v.as_str()).ok_or_else(|| AoryuError::BadRequest("query obrigatória".into()))?;
                 let max_results = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(5).min(10) as usize;
-                web_search_text(query, max_results)
+                let provider = std::env::var("AORYU_WEB_SEARCH_PROVIDER").unwrap_or_else(|_| "ddg".to_string());
+                web_search_text(query, max_results, &provider)
             }
             "lsp_diagnostics" => {
                 let rel = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| AoryuError::BadRequest("path obrigatório".into()))?;
@@ -486,28 +660,69 @@ fn search_text_in(dir: &Path, query: &str, hits: &mut Vec<String>, depth: usize)
 
 /// GET texto via `curl` (presente no Windows 11 e na maioria dos Linux).
 /// Timeout de 20s; saída truncada em `max_chars`. Nenhum dado local é enviado.
-fn web_search_text(query: &str, max_results: usize) -> Result<String> {
-    // Busca simples via DuckDuckGo HTML (sem API key). Para produção, configurar
-    // AORYU_WEB_SEARCH_URL (endpoint que aceita ?q= e retorna texto/JSON).
+fn web_search_text(query: &str, max_results: usize, provider: &str) -> Result<String> {
+    // Providers: ddg (default, HTML), searxng (JSON), custom (AORYU_WEB_SEARCH_URL, JSON/text).
     let q = query.trim();
     if q.is_empty() { return Err(AoryuError::BadRequest("query vazia".into())); }
-    if let Ok(custom) = std::env::var("AORYU_WEB_SEARCH_URL") {
-        let sep = if custom.contains('?') { "&" } else { "?" };
-        let url = format!("{custom}{sep}q={}", url_encode(q));
-        return http_get_text(&url, 12000);
+    let provider = provider.trim().to_ascii_lowercase();
+
+    match provider.as_str() {
+        "searxng" => {
+            let base = std::env::var("AORYU_SEARXNG_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:8085/search".to_string());
+            let sep = if base.contains('?') { "&" } else { "?" };
+            let url = format!("{base}{sep}q={}&format=json", url_encode(q));
+            let body = http_get_text(&url, 120_000)?;
+            return format_web_results_json(q, &body, max_results, "searxng");
+        }
+        "custom" => {
+            let custom = std::env::var("AORYU_WEB_SEARCH_URL")
+                .map_err(|_| AoryuError::BadRequest("AORYU_WEB_SEARCH_URL não definido para provider=custom".into()))?;
+            let sep = if custom.contains('?') { "&" } else { "?" };
+            let url = format!("{custom}{sep}q={}", url_encode(q));
+            let body = http_get_text(&url, 120_000)?;
+            // Tenta JSON; se não for JSON, retorna texto bruto.
+            if let Ok(formatted) = format_web_results_json(q, &body, max_results, "custom") {
+                return Ok(formatted);
+            }
+            return Ok(format!("Resultados web (custom) para: {q}\n{}", truncate_chars(&body, 12_000)));
+        }
+        _ => {
+            // ddg (default). Mantém fallback: se AORYU_WEB_SEARCH_URL estiver definido, usa como endpoint custom-text.
+            if let Ok(custom) = std::env::var("AORYU_WEB_SEARCH_URL") {
+                let sep = if custom.contains('?') { "&" } else { "?" };
+                let url = format!("{custom}{sep}q={}", url_encode(q));
+                let body = http_get_text(&url, 120_000)?;
+                if let Ok(formatted) = format_web_results_json(q, &body, max_results, "custom") {
+                    return Ok(formatted);
+                }
+                return Ok(format!("Resultados web para: {q}\n{}", truncate_chars(&body, 12_000)));
+            }
+            let url = format!("https://html.duckduckgo.com/html/?q={}", url_encode(q));
+            let html = http_get_text(&url, 60_000)?;
+            return format_web_results_ddg_html(q, &html, max_results);
+        }
     }
-    let url = format!("https://html.duckduckgo.com/html/?q={}", url_encode(q));
-    let html = http_get_text(&url, 60_000)?;
+}
+
+fn format_web_results_ddg_html(query: &str, html: &str, max_results: usize) -> Result<String> {
     let mut results: Vec<String> = Vec::new();
     // Extração leve de links/resultados do HTML do DDG.
     for chunk in html.split("result__a") {
         if results.len() >= max_results { break; }
         if let Some(href_idx) = chunk.find("href=\"") {
-            let rest = &chunk[href_idx+6..];
+            let rest = &chunk[href_idx + 6..];
             if let Some(end) = rest.find('"') {
                 let href = rest[..end].trim();
                 // título: texto após > até <
-                let title = rest[end+1..].split('>').nth(1).unwrap_or("").split('<').next().unwrap_or("").trim();
+                let title = rest[end + 1..]
+                    .split('>')
+                    .nth(1)
+                    .unwrap_or("")
+                    .split('<')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
                 if !href.is_empty() && !title.is_empty() && href.starts_with("http") {
                     results.push(format!("- {} ({})", title, href));
                 }
@@ -515,9 +730,67 @@ fn web_search_text(query: &str, max_results: usize) -> Result<String> {
         }
     }
     if results.is_empty() {
-        Ok(format!("Nenhum resultado parseado. Query: {q}\n(Configure AORYU_WEB_SEARCH_URL para um endpoint de busca dedicado.)\n\nTrecho bruto:\n{}", &html.chars().take(2000).collect::<String>()))
+        Ok(format!(
+            "Nenhum resultado parseado. Query: {query}\n(Configure AORYU_WEB_SEARCH_PROVIDER=searxng|custom ou AORYU_WEB_SEARCH_URL.)\n\nTrecho bruto:\n{}",
+            truncate_chars(html, 2000)
+        ))
     } else {
-        Ok(format!("Resultados web para: {q}\n{}", results.join("\n")))
+        Ok(format!("Resultados web para: {query}\n{}", results.join("\n")))
+    }
+}
+
+fn format_web_results_json(query: &str, body: &str, max_results: usize, provider: &str) -> Result<String> {
+    let v: serde_json::Value = serde_json::from_str(body)
+        .map_err(|e| AoryuError::BadRequest(format!("resposta de busca não é JSON válido ({provider}): {e}")))?;
+    // Formatos aceitos:
+    // - SearxNG: { "results": [ { "title","url","content" } ] }
+    // - Genérico: [ {title,url,content/snippet} ] ou { "results": [...] }
+    let items = v
+        .get("results")
+        .and_then(|x| x.as_array())
+        .or_else(|| v.as_array())
+        .ok_or_else(|| AoryuError::BadRequest(format!("JSON de busca sem campo results[] ({provider})")))?;
+
+    let mut out: Vec<String> = Vec::new();
+    for item in items.iter().take(max_results) {
+        let title = item.get("title").and_then(|x| x.as_str()).unwrap_or("").trim();
+        let url = item
+            .get("url")
+            .or_else(|| item.get("link"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim();
+        let content = item
+            .get("content")
+            .or_else(|| item.get("snippet"))
+            .or_else(|| item.get("description"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim();
+        if title.is_empty() && url.is_empty() {
+            continue;
+        }
+        let mut line = format!("- {}", if title.is_empty() { url } else { title });
+        if !url.is_empty() && !title.is_empty() {
+            line.push_str(&format!(" ({url})"));
+        }
+        if !content.is_empty() {
+            line.push_str(&format!("\n  {}", truncate_chars(content, 240)));
+        }
+        out.push(line);
+    }
+
+    if out.is_empty() {
+        return Err(AoryuError::BadRequest(format!("nenhum resultado utilizável no JSON ({provider})")));
+    }
+    Ok(format!("Resultados web ({provider}) para: {query}\n{}", out.join("\n")))
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() > max_chars {
+        format!("{}…", s.chars().take(max_chars).collect::<String>())
+    } else {
+        s.to_string()
     }
 }
 
@@ -623,11 +896,19 @@ pub fn tool_schemas() -> Vec<Value> {
         json!({"name":"undo_file","description":"Restaura o backup .aoryu-bak de um arquivo (requer aprovação; desfaz write/patch anterior)","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}),
         json!({"name":"read_logs","description":"Lê as últimas N linhas de um log do workspace","parameters":{"type":"object","properties":{"path":{"type":"string"},"lines":{"type":"integer"}}}}),
         json!({"name":"http_get","description":"GET HTTP/HTTPS de uma URL pública (somente leitura; requer rede externa habilitada)","parameters":{"type":"object","properties":{"url":{"type":"string"},"max_chars":{"type":"integer"}},"required":["url"]}}),
-        json!({"name":"web_search","description":"Busca na web (somente leitura; requer rede externa habilitada). Retorna resultados resumidos.","parameters":{"type":"object","properties":{"query":{"type":"string"},"max_results":{"type":"integer"}},"required":["query"]}}),
+        json!({"name":"web_search","description":"Busca na web (somente leitura; requer rede externa habilitada). Providers via AORYU_WEB_SEARCH_PROVIDER=ddg|searxng|custom (searxng usa AORYU_SEARXNG_URL, custom usa AORYU_WEB_SEARCH_URL). Retorna resultados resumidos.","parameters":{"type":"object","properties":{"query":{"type":"string"},"max_results":{"type":"integer"}},"required":["query"]}}),
         json!({"name":"lsp_diagnostics","description":"Obtém diagnósticos (erros/warnings) de um arquivo via LSP","parameters":{"type":"object","properties":{"path":{"type":"string"},"lines":{"type":"integer"}}}}),
         json!({"name":"lsp_definition","description":"Obtém a definição/implementation de um símbolo na posição de linha/coluna","parameters":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"character":{"type":"integer"}}}}),
         json!({"name":"lsp_references","description":"Obtém referências de um símbolo na posição de linha/coluna","parameters":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"character":{"type":"integer"}}}}),
         json!({"name":"remember","description":"Grava um fato na memória persistente (MEMORY.md) para lembrar em todas as sessões. Use quando o usuário pedir para guardar/lembrar de algo","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}),
+        json!({"name":"skydive_status","description":"Status do Skydive/computer-use (tela, cursor, sessao).","parameters":{"type":"object","properties":{}}}),
+        json!({"name":"skydive_capture","description":"Captura screenshot da tela (PNG). Retorna caminho do arquivo para analise visual.","parameters":{"type":"object","properties":{"out":{"type":"string"},"monitor":{"type":"integer"}}}}),
+        json!({"name":"skydive_windows","description":"Lista janelas abertas no Windows (id, processo, titulo).","parameters":{"type":"object","properties":{}}}),
+        json!({"name":"skydive_mouse_move","description":"Move mouse para coordenada absoluta x,y.","parameters":{"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"integer"}},"required":["x","y"]}}),
+        json!({"name":"skydive_click","description":"Clique de mouse.","parameters":{"type":"object","properties":{"button":{"type":"string","description":"left|right|middle"}}}}),
+        json!({"name":"skydive_type","description":"Digita texto no app em foco.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}),
+        json!({"name":"skydive_key","description":"Pressiona tecla (Enter, Tab, Esc, etc).","parameters":{"type":"object","properties":{"key":{"type":"string"}},"required":["key"]}}),
+        json!({"name":"skydive_scroll","description":"Scroll do mouse (amount negativo sobe, positivo desce).","parameters":{"type":"object","properties":{"amount":{"type":"integer"}},"required":["amount"]}}),
     ]
 }
 
@@ -651,6 +932,32 @@ mod tests {
         let p = ctx.resolve_in_workspace("/workspace/Cargo.toml").unwrap();
         assert!(p.ends_with("Cargo.toml"));
         assert!(p.to_string_lossy().contains("aoryu-test-ws"), "deveria cair na raiz: {p:?}");
+    }
+
+    #[test]
+    fn absolute_path_inside_workspace_allowed() {
+        let dir = std::env::temp_dir().join("aoryu-tool-abs-test");
+        fs::create_dir_all(&dir).unwrap();
+        let ctx = ToolContext::new(dir.clone());
+        // Caminho absoluto dentro do workspace deve ser aceito (bug report).
+        let abs = dir.join("projects").join("ultra-ocean").join("public").join("index.html");
+        let resolved = ctx.resolve_in_workspace(&abs.to_string_lossy()).unwrap();
+        assert!(resolved.to_string_lossy().to_lowercase().ends_with("index.html"));
+        // Caminho absoluto fora do workspace deve ser bloqueado.
+        let outside = if cfg!(windows) { r"C:\Windows\System32\evil.txt" } else { "/etc/passwd" };
+        assert!(ctx.resolve_in_workspace(outside).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn absolute_path_traversal_blocked() {
+        let dir = std::env::temp_dir().join("aoryu-tool-abs-trav-test");
+        fs::create_dir_all(&dir).unwrap();
+        let ctx = ToolContext::new(dir.clone());
+        // Tentativa de escapar via ".." em caminho absoluto.
+        let evil = dir.join("..").join("escaped.txt");
+        assert!(ctx.resolve_in_workspace(&evil.to_string_lossy()).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

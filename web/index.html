@@ -1,9 +1,25 @@
 <!doctype html>
 <html lang="pt-BR">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AORYU AI — Blue Dragon Engine</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>AORYU</title>
+    <meta name="description" content="AORYU — The Blue Dragon Engine. Plataforma local de IA multi-provider e multi-agente." />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0e1113" />
+    <script>
+      // Set the saved appearance before CSS and logo images are painted.
+      try {
+        const saved = JSON.parse(localStorage.getItem('aoryu.prefs.v2') || localStorage.getItem('strata.prefs.v2') || localStorage.getItem('strata.prefs.v1') || '{}');
+        const choice = saved.theme ?? 'system';
+        const theme = choice === 'dark' || (choice === 'system' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#0e1113' : '#f9fafb';
+      } catch { document.documentElement.dataset.theme = 'dark'; }
+    </script>
+    <link rel="icon" href="/favicon.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
   </head>
   <body>
     <div id="root"></div>

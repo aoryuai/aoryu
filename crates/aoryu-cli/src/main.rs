@@ -1,4 +1,4 @@
-//! AORYU AI â€” CLI principal.
+//! AORYU AI Ã¢â‚¬â€ CLI principal.
 //!
 //! `aoryu` abre a TUI. Subcomandos: init, doctor, status, config, logs,
 //! providers, accounts, models, catalog, agent, daemon, chat.
@@ -19,19 +19,25 @@ use clap::{Parser, Subcommand};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
+mod connect;
+mod launch;
 mod tui_runner;
 
 #[derive(Parser, Debug)]
 #[command(
     name = "aoryu",
     version,
-    about = "AORYU AI â€” THE BLUE DRAGON ENGINE Â· One engine. Every model. Every provider. Total control.",
-    long_about = "Plataforma autÃ´noma de IA multi-provider/multi-modelo com agentes, runtimes locais e TUI animada. Execute `aoryu` para abrir a interface."
+    about = "AORYU AI Ã¢â‚¬â€ THE BLUE DRAGON ENGINE Ã‚Â· One engine. Every model. Every provider. Total control.",
+    long_about = "Plataforma autÃƒÂ´noma de IA multi-provider/multi-modelo com agentes, runtimes locais e TUI animada. Execute `aoryu` para abrir a interface."
 )]
 struct Cli {
-    /// Modo nÃ£o-interativo: executa um prompt direto (equivalente a `aoryu chat`).
+    /// Modo nÃƒÂ£o-interativo: executa um prompt direto (equivalente a `aoryu chat`).
     #[arg(short, long, global = true)]
     prompt: Option<String>,
+
+    /// Continua uma sessÃ£o existente (id/cÃ³digo). Ex.: aoryu -s abc123
+    #[arg(short = 's', global = true, value_name = "SESSION")]
+    resume_session: Option<String>,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -39,13 +45,96 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    /// Inicializa diretÃ³rios e configuraÃ§Ã£o padrÃ£o.
+    /// Inicializa diretÃƒÂ³rios e configuraÃƒÂ§ÃƒÂ£o padrÃƒÂ£o.
     Init,
-    /// DiagnÃ³stico do ambiente (Rust, rede, runtimes, GPU).
+    /// DiagnÃƒÂ³stico do ambiente (Rust, rede, runtimes, GPU).
     Doctor,
-    /// Estado geral do AORYU.
-    Status,
-    /// Mostra/edita a configuraÃ§Ã£o.
+    /// Estado geral do AORYU (ou de um servidor em --url, como `strata status`).
+    Status {
+        /// URL de um daemon AORYU/servidor Strata para consultar (/status).
+        #[arg(long)]
+        url: Option<String>,
+        /// SaÃ­da em JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Setup de apps externos no daemon AORYU (OpenCode, Codex, Claude Code...).
+    Connect {
+        /// Ferramenta: opencode|codex|claude-code|cline|omp|pi|hermes|openclaw|deepseek-harness.
+        tool: Option<String>,
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long)]
+        key: Option<String>,
+        /// Nome da variÃ¡vel de ambiente com a chave (padrÃ£o: AORYU_API_KEY).
+        #[arg(long = "key-env")]
+        key_env: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        /// Contexto declarado (ex.: 32k, 128k, 32768). PadrÃ£o: 32768.
+        #[arg(long)]
+        context: Option<String>,
+        /// Escreve os arquivos de configuraÃ§Ã£o (com backup .aoryu-bak-*).
+        #[arg(long)]
+        write: bool,
+        /// NÃ£o pergunta antes de --write.
+        #[arg(long)]
+        yes: bool,
+        /// Mostra a chave real em vez de mascarada.
+        #[arg(long = "show-key")]
+        show_key: bool,
+        /// Envia um prompt e uma tool call como a ferramenta faria.
+        #[arg(long)]
+        check: bool,
+        /// SaÃ­da estruturada (--output json).
+        #[arg(long)]
+        output: Option<String>,
+    },
+    /// Resolve/sobe o daemon e mostra as URLs (como `strata launch`).
+    Launch {
+        /// SÃ³ mostra o plano; nada muda.
+        #[arg(long)]
+        plan: bool,
+        /// O que estÃ¡ servindo agora.
+        #[arg(long)]
+        status: bool,
+        /// Para o daemon.
+        #[arg(long)]
+        stop: bool,
+        /// Aplica sem perguntar (grava --model como padrÃ£o).
+        #[arg(long)]
+        yes: bool,
+        /// Sem telas: sobe e retorna (o daemon jÃ¡ Ã© headless).
+        #[arg(long = "no-tui")]
+        no_tui: bool,
+        /// Abre a web no navegador ao final.
+        #[arg(long)]
+        open: bool,
+        /// FamÃ­lia do modelo no catÃ¡logo (atalho de --model).
+        #[arg(long)]
+        family: Option<String>,
+        /// Modelo do catÃ¡logo (provedor/modelo ou nome).
+        #[arg(long)]
+        model: Option<String>,
+        /// Porta do daemon (padrÃ£o: config).
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Painel de terminal sobre /metrics (como `strata monitor`).
+    Monitor {
+        #[arg(long)]
+        url: Option<String>,
+        /// Um Ãºnico quadro e sai.
+        #[arg(long)]
+        once: bool,
+        /// JSON cru de /metrics.
+        #[arg(long)]
+        json: bool,
+        /// Segundos entre quadros (padrÃ£o: 2).
+        #[arg(long)]
+        interval: Option<u64>,
+    },
+    /// Mostra/edita a configuraÃƒÂ§ÃƒÂ£o.
     Config {
         /// Define chave=valor (ex.: models.default_model=gpt-4o).
         #[arg(long)]
@@ -58,21 +147,21 @@ enum Command {
     },
     /// Chat direto com um modelo (requer provedor conectado).
     Chat {
-        /// Mensagem do usuÃ¡rio.
-        /// Mensagem do usuário (omite para entrar no modo interativo / REPL).
+        /// Mensagem do usuÃƒÂ¡rio.
+        /// Mensagem do usuÃ¡rio (omite para entrar no modo interativo / REPL).
         message: Option<String>,
         #[arg(long)]
         provider: Option<String>,
-        /// Modelo. PadrÃ£o: configurado.
+        /// Modelo. PadrÃƒÂ£o: configurado.
         #[arg(long)]
         model: Option<String>,
         /// Streaming de tokens.
         #[arg(long)]
         stream: bool,
-        /// SessÃ£o persistida (cria se nÃ£o existir; retoma o histÃ³rico).
+        /// SessÃƒÂ£o persistida (cria se nÃƒÂ£o existir; retoma o histÃƒÂ³rico).
         #[arg(long)]
         session: Option<String>,
-        /// Limite aproximado de caracteres do histÃ³rico enviado (compactaÃ§Ã£o).
+        /// Limite aproximado de caracteres do histÃƒÂ³rico enviado (compactaÃƒÂ§ÃƒÂ£o).
         #[arg(long)]
         max_context_chars: Option<usize>,
         /// Modo agente com ferramentas (plan | build | debug | review).
@@ -82,13 +171,13 @@ enum Command {
         /// Atalho para --mode build (habilita ferramentas).
         #[arg(long)]
         tools: bool,
-        /// Perfil de agente a usar no modo com ferramentas (padrÃ£o: developer).
+        /// Perfil de agente a usar no modo com ferramentas (padrÃƒÂ£o: developer).
         #[arg(long, default_value = "developer")]
         agent: String,
-        /// Aprova automaticamente aÃ§Ãµes destrutivas (consentimento explÃ­cito).
+        /// Aprova automaticamente aÃƒÂ§ÃƒÂµes destrutivas (consentimento explÃƒÂ­cito).
         #[arg(long)]
         yes: bool,
-        /// Raiz do workspace/sandbox (padrÃ£o: diretÃ³rio atual).
+        /// Raiz do workspace/sandbox (padrÃƒÂ£o: diretÃƒÂ³rio atual).
         #[arg(long)]
         workspace: Option<String>,
     },
@@ -107,7 +196,7 @@ enum Command {
         #[command(subcommand)]
         action: ModelsAction,
     },
-    /// CatÃ¡logo universal de modelos.
+    /// CatÃƒÂ¡logo universal de modelos.
     Catalog {
         #[command(subcommand)]
         action: CatalogAction,
@@ -122,24 +211,24 @@ enum Command {
         #[command(subcommand)]
         action: DaemonAction,
     },
-    /// Ferramentas do coding agent (uso direto para inspeÃ§Ã£o).
+    /// Ferramentas do coding agent (uso direto para inspeÃƒÂ§ÃƒÂ£o).
     Tools {
         #[command(subcommand)]
         action: ToolsAction,
     },
-    /// SessÃµes de conversa persistidas (Â§18).
+    /// SessÃƒÂµes de conversa persistidas (Ã‚Â§18).
     Sessions {
         #[command(subcommand)]
         action: SessionsAction,
     },
-    /// Telemetria de uso (tokens, custo estimado, latÃªncia).
+    /// Telemetria de uso (tokens, custo estimado, latÃƒÂªncia).
     Usage,
-    /// Manifesto de plugins (Â§24).
+    /// Manifesto de plugins (Ã‚Â§24).
     Plugins {
         #[command(subcommand)]
         action: PluginsAction,
     },
-    /// Cliente MCP via stdio (Â§17).
+    /// Cliente MCP via stdio (Ã‚Â§17).
     Mcp {
         #[command(subcommand)]
         action: McpAction,
@@ -154,28 +243,175 @@ enum Command {
         #[command(subcommand)]
         action: EngineAction,
     },
+    /// Gera??o de imagem via modelo (DALL-E, gpt-image, etc.).
+    Image {
+        #[command(subcommand)]
+        action: ImageAction,
+    },
+    /// Gera??o/transcri??o de ?udio via modelo (TTS/STT).
+    Audio {
+        #[command(subcommand)]
+        action: AudioAction,
+    },
+    /// Skydive: controle de computador (captura de tela, mouse/teclado, overlay).
+    Skydive {
+        #[command(subcommand)]
+        action: SkydiveAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ImageAction {
+    /// Gera imagem(ns) a partir de um prompt.
+    Generate {
+        /// Prompt da imagem.
+        prompt: String,
+        /// Modelo (ex.: dall-e-3, gpt-image-1). Padr?o: config models.default_image_model ou dall-e-3.
+        #[arg(long)]
+        model: Option<String>,
+        /// Provider/inst?ncia a usar (id). Padr?o: inst?ncia padr?o.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Tamanho (ex.: 1024x1024).
+        #[arg(long)]
+        size: Option<String>,
+        /// Qualidade (ex.: standard, hd, low, medium, high).
+        #[arg(long)]
+        quality: Option<String>,
+        /// N?mero de imagens.
+        #[arg(long)]
+        n: Option<u32>,
+        /// Formato de resposta: url ou b64_json.
+        #[arg(long)]
+        response_format: Option<String>,
+        /// Arquivo de sa?da (PNG). Se omitido, salva em .aoryu/generated-image-<ts>.png quando b64_json; sen?o imprime URL.
+        #[arg(long, short)]
+        out: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum AudioAction {
+    /// Gera fala (TTS) a partir de texto.
+    Speak {
+        /// Texto para falar.
+        text: String,
+        /// Modelo (ex.: tts-1, gpt-4o-mini-tts). Padr?o: config models.default_audio_model ou tts-1.
+        #[arg(long)]
+        model: Option<String>,
+        /// Provider/inst?ncia a usar (id).
+        #[arg(long)]
+        provider: Option<String>,
+        /// Voz (ex.: alloy, nova).
+        #[arg(long)]
+        voice: Option<String>,
+        /// Formato (mp3, wav, opus, aac, flac, pcm).
+        #[arg(long)]
+        format: Option<String>,
+        /// Velocidade (ex.: 1.0).
+        #[arg(long)]
+        speed: Option<f32>,
+        /// Instru??es de estilo.
+        #[arg(long)]
+        instructions: Option<String>,
+        /// Arquivo de sa?da.
+        #[arg(long, short)]
+        out: Option<String>,
+    },
+    /// Transcreve um arquivo de ?udio (STT).
+    Transcribe {
+        /// Caminho do arquivo de ?udio.
+        file: String,
+        /// Modelo (ex.: whisper-1, gpt-4o-mini-transcribe).
+        #[arg(long)]
+        model: Option<String>,
+        /// Provider/inst?ncia a usar (id).
+        #[arg(long)]
+        provider: Option<String>,
+        /// Idioma (ex.: pt, en).
+        #[arg(long)]
+        language: Option<String>,
+        /// Prompt de contexto.
+        #[arg(long)]
+        prompt: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SkydiveAction {
+    /// Captura a tela atual e salva um PNG.
+    Capture {
+        /// Arquivo de saída (PNG). Padrão: .aoryu/skydive-capture.png
+        #[arg(long, short)]
+        out: Option<String>,
+        /// Índice do monitor (0 = principal).
+        #[arg(long, default_value_t = 0)]
+        monitor: usize,
+        /// Imprime também o base64 do PNG em stdout.
+        #[arg(long)]
+        base64: bool,
+    },
+    /// Mostra status da sessão Skydive (monitores, segurança).
+    Status,
+    /// Move o mouse para (x,y).
+    MouseMove { x: i32, y: i32 },
+    /// Clica no mouse (left|right|middle).
+    Click { #[arg(default_value = "left")] button: String },
+    /// Digita texto.
+    Type { text: String },
+    /// Pressiona uma tecla (enter, tab, esc, ...).
+    Key { key: String },
+    /// Para emerg?ncia (marca sess?o como parada).
+    Stop { #[arg(long, default_value = "manual stop")] reason: String },
+    /// Modo Computer Use: captura tela -> modelo decide a??o -> executa (loop).
+    Agent {
+        /// Tarefa em linguagem natural (ex.: "abra o youtube no navegador")
+        task: String,
+        /// Provedor (opcional, usa default)
+        #[arg(long)]
+        provider: Option<String>,
+        /// Modelo (idealmente com vis?o)
+        #[arg(long)]
+        model: Option<String>,
+        /// M?ximo de passos
+        #[arg(long, default_value_t = 15)]
+        max_steps: usize,
+    },
 }
 
 #[derive(Subcommand, Debug)]
 enum EngineAction {
     /// Mostra arquitetura, metadados e tipos de tensor do GGUF.
     Info { model: String },
+    /// Extrai metadados/tensores de qualquer GGUF (inclusive arquiteturas
+    /// ainda nÃ£o executÃ¡veis pelo motor nativo, ex.: qwen35).
+    Inspect { model: String },
+    /// Quantiza um GGUF (F16/F32) com o quantizador nativo do AORYU.
+    /// Tipos: q4_k | q6_k | q4_k_m (misto Q6_K em embd/output/attn) | q8_0 | q4_0.
+    Quantize {
+        input: String,
+        output: String,
+        #[arg(long = "type", default_value = "q4_k_m")]
+        qtype: String,
+    },
     /// Lista dispositivos detectados (CPU, CUDA, Vulkan) e tetos de recursos.
     Devices,
+    /// Suporte DLSS/NGX: GPU, DLLs do driver, simbolos, presets e config.
+    Dlss,
     /// Gera texto com o motor nativo (CPU; Qwen2/Llama; Q4_K/Q6_K/F16/F32).
     Run {
         /// Caminho do arquivo .gguf.
         model: String,
-        /// Mensagem/prompt do usuÃ¡rio.
+        /// Mensagem/prompt do usuÃƒÂ¡rio.
         #[arg(long, short = 'm')]
         message: String,
-        /// System prompt (formataÃ§Ã£o ChatML).
+        /// System prompt (formataÃƒÂ§ÃƒÂ£o ChatML).
         #[arg(long)]
         system: Option<String>,
-        /// MÃ¡ximo de tokens gerados.
+        /// MÃƒÂ¡ximo de tokens gerados.
         #[arg(long, default_value_t = 128)]
         max_tokens: usize,
-        /// Contexto mÃ¡ximo (tokens).
+        /// Contexto mÃƒÂ¡ximo (tokens).
         #[arg(long, default_value_t = 1024)]
         ctx: usize,
         /// Temperatura (0 = greedy).
@@ -187,10 +423,10 @@ enum EngineAction {
         /// Semente da amostragem.
         #[arg(long, default_value_t = 42)]
         seed: u64,
-        /// ContinuaÃ§Ã£o crua (sem template de chat).
+        /// ContinuaÃƒÂ§ÃƒÂ£o crua (sem template de chat).
         #[arg(long)]
         raw: bool,
-        /// Threads de CPU (padrÃ£o: nÃºcleos disponÃ­veis).
+        /// Threads de CPU (padrÃƒÂ£o: nÃƒÂºcleos disponÃƒÂ­veis).
         #[arg(long)]
         threads: Option<usize>,
         /// Dispositivo: auto (padrao; CUDA se couber no teto de VRAM) | cpu | cuda | vulkan.
@@ -203,10 +439,10 @@ enum EngineAction {
 enum EnginesAction {
     /// Instala o llama-server oficial (llama.cpp) em data/engines/llama.cpp.
     Install {
-        /// Motor: llama (padrÃ£o) | strata.
+        /// Motor: llama (padrÃƒÂ£o) | strata.
         #[arg(default_value = "llama")]
         engine: String,
-        /// Backend do build: auto (padrÃ£o) | cuda | vulkan | hip | cpu.
+        /// Backend do build: auto (padrÃƒÂ£o) | cuda | vulkan | hip | cpu.
         #[arg(long)]
         backend: Option<String>,
     },
@@ -221,13 +457,13 @@ enum ProvidersAction {
         #[arg(long)]
         connected: bool,
     },
-    /// CatÃ¡logo completo de provedores conhecidos.
+    /// CatÃƒÂ¡logo completo de provedores conhecidos.
     Catalog,
-    /// Busca no catÃ¡logo.
+    /// Busca no catÃƒÂ¡logo.
     Search { query: String },
-    /// Adiciona uma instÃ¢ncia/conta de provedor (interativo ou via flags).
+    /// Adiciona uma instÃƒÂ¢ncia/conta de provedor (interativo ou via flags).
     Add {
-        /// ID do provedor no catÃ¡logo (ou "custom").
+        /// ID do provedor no catÃƒÂ¡logo (ou "custom").
         provider: String,
         #[arg(long)]
         name: Option<String>,
@@ -237,15 +473,15 @@ enum ProvidersAction {
         region: Option<String>,
         #[arg(long)]
         api_key: Option<String>,
-        /// Nome da variÃ¡vel de ambiente com a chave (preferÃ­vel a --api-key).
+        /// Nome da variÃƒÂ¡vel de ambiente com a chave (preferÃƒÂ­vel a --api-key).
         #[arg(long)]
         env_var: Option<String>,
         #[arg(long)]
         instance: Option<String>,
     },
-    /// Conecta um provedor (alias de `add` com teste de conexÃ£o ao final).
+    /// Conecta um provedor (alias de `add` com teste de conexÃƒÂ£o ao final).
     Connect {
-        /// ID do provedor no catÃ¡logo (ou "custom").
+        /// ID do provedor no catÃƒÂ¡logo (ou "custom").
         provider: String,
         #[arg(long)]
         name: Option<String>,
@@ -255,26 +491,26 @@ enum ProvidersAction {
         region: Option<String>,
         #[arg(long)]
         api_key: Option<String>,
-        /// Nome da variÃ¡vel de ambiente com a chave.
+        /// Nome da variÃƒÂ¡vel de ambiente com a chave.
         #[arg(long)]
         env_var: Option<String>,
         #[arg(long)]
         instance: Option<String>,
     },
-    /// Testa a conexÃ£o de uma conta/instÃ¢ncia.
+    /// Testa a conexÃƒÂ£o de uma conta/instÃƒÂ¢ncia.
     Test {
         /// Instance ID ou provider ID.
         target: String,
     },
-    /// Atualiza o catÃ¡logo de provedores (models.dev).
+    /// Atualiza o catÃƒÂ¡logo de provedores (models.dev).
     Refresh,
     /// Detalhes de um provedor.
     Info { provider: String },
     /// Status das contas configuradas.
     Status,
-    /// Desabilita uma instÃ¢ncia.
+    /// Desabilita uma instÃƒÂ¢ncia.
     Disconnect { target: String },
-    /// Remove uma instÃ¢ncia e sua credencial.
+    /// Remove uma instÃƒÂ¢ncia e sua credencial.
     Remove { target: String },
 }
 
@@ -298,7 +534,7 @@ enum AccountsAction {
     },
     /// Testa uma conta.
     Test { account: String },
-    /// Define conta padrÃ£o.
+    /// Define conta padrÃƒÂ£o.
     SetDefault { account: String },
     /// Remove uma conta.
     Remove { account: String },
@@ -306,7 +542,7 @@ enum AccountsAction {
 
 #[derive(Subcommand, Debug)]
 enum ModelsAction {
-    /// Lista modelos do catÃ¡logo local.
+    /// Lista modelos do catÃƒÂ¡logo local.
     List {
         #[arg(long)]
         local: bool,
@@ -331,9 +567,9 @@ enum ModelsAction {
         #[arg(long)]
         max_price: Option<f64>,
     },
-    /// Detecta runtimes locais e varre diretÃ³rios de modelos.
+    /// Detecta runtimes locais e varre diretÃƒÂ³rios de modelos.
     Scan,
-    /// Atualiza o catÃ¡logo (models.dev + OpenRouter).
+    /// Atualiza o catÃƒÂ¡logo (models.dev + OpenRouter).
     Refresh {
         #[arg(long)]
         all: bool,
@@ -344,16 +580,16 @@ enum ModelsAction {
     Inspect { model: String },
     /// Compara dois modelos.
     Compare { a: String, b: String },
-    /// Define o modelo padrÃ£o (formato provedor/modelo ou sÃ³ modelo).
+    /// Define o modelo padrÃƒÂ£o (formato provedor/modelo ou sÃƒÂ³ modelo).
     Use { model: String },
     /// Status dos runtimes locais.
     Status,
-    /// Carrega modelo local via llama.cpp (background por padrÃ£o).
+    /// Carrega modelo local via llama.cpp (background por padrÃƒÂ£o).
     Load {
         model: String,
         #[arg(long)]
         foreground: bool,
-        /// Executa em segundo plano (padrÃ£o; mantido para compatibilidade com o prompt).
+        /// Executa em segundo plano (padrÃƒÂ£o; mantido para compatibilidade com o prompt).
         #[arg(long)]
         background: bool,
         #[arg(long)]
@@ -361,7 +597,7 @@ enum ModelsAction {
         /// Camadas na GPU (-ngl). Ex.: 99 = tudo na GPU (se couber).
         #[arg(long)]
         gpu_layers: Option<u32>,
-        /// Calcula -ngl pelo orÃ§amento de VRAM (metadados GGUF + tetos de [resources]).
+        /// Calcula -ngl pelo orÃƒÂ§amento de VRAM (metadados GGUF + tetos de [resources]).
         #[arg(long)]
         auto_fit: bool,
         /// Tamanho do contexto (-c), em tokens.
@@ -370,19 +606,19 @@ enum ModelsAction {
         /// Threads de CPU (-t).
         #[arg(long)]
         threads: Option<usize>,
-        /// SequÃªncias paralelas (-np) para requisiÃ§Ãµes concorrentes.
+        /// SequÃƒÂªncias paralelas (-np) para requisiÃƒÂ§ÃƒÂµes concorrentes.
         #[arg(long)]
         parallel: Option<u32>,
-        /// Motor: llama (padrÃ£o) | strata (RustingStrata serve).
+        /// Motor: llama (padrÃƒÂ£o) | strata (RustingStrata serve).
         #[arg(long, default_value = "llama")]
         engine: String,
-        /// Backend: auto (padrÃ£o) | cuda | vulkan | hip | cpu. Auto escolhe CUDA em RTX 2060+ e Vulkan nas demais GPUs.
+        /// Backend: auto (padrÃƒÂ£o) | cuda | vulkan | hip | cpu. Auto escolhe CUDA em RTX 2060+ e Vulkan nas demais GPUs.
         #[arg(long)]
         backend: Option<String>,
         /// Dispositivos do llama.cpp (ex.: Vulkan0, CUDA0) via --device.
         #[arg(long)]
         device: Option<String>,
-        /// Tipo do KV cache (-ctk/-ctv). PadrÃ£o: [resources] kv_cache_type.
+        /// Tipo do KV cache (-ctk/-ctv). PadrÃƒÂ£o: [resources] kv_cache_type.
         #[arg(long)]
         kv_type: Option<String>,
         /// Flash Attention: auto | on | off (-fa).
@@ -391,51 +627,51 @@ enum ModelsAction {
         /// Modo de carga do llama.cpp: auto|mmap|mlock|mmap+mlock|none (-lm).
         #[arg(long)]
         load_mode: Option<String>,
-        /// Batch fÃ­sico (-ub).
+        /// Batch fÃƒÂ­sico (-ub).
         #[arg(long)]
         ubatch_size: Option<u32>,
-        /// Cache de prompts em MiB (-cram). PadrÃ£o: [resources] prompt_cache_ram_mb.
+        /// Cache de prompts em MiB (-cram). PadrÃƒÂ£o: [resources] prompt_cache_ram_mb.
         #[arg(long)]
         cache_ram_mb: Option<i64>,
         /// Modelo draft para decoding especulativo (--spec-draft-model).
         #[arg(long)]
         draft_model: Option<String>,
-        /// MoE: mantÃ©m os experts no CPU/RAM (llama.cpp: -cmoe), liberando VRAM para atenÃ§Ã£o/camadas densas.
+        /// MoE: mantÃƒÂ©m os experts no CPU/RAM (llama.cpp: -cmoe), liberando VRAM para atenÃƒÂ§ÃƒÂ£o/camadas densas.
         #[arg(long)]
         cpu_moe: bool,
-        /// MoE: mantÃ©m os experts das primeiras N camadas no CPU/RAM (llama.cpp: --n-cpu-moe).
+        /// MoE: mantÃƒÂ©m os experts das primeiras N camadas no CPU/RAM (llama.cpp: --n-cpu-moe).
         #[arg(long)]
         n_cpu_moe: Option<u32>,
         /// MoE: cache na GPU para experts mantidos em RAM, em MiB (llama.cpp: --moe-cache-mib).
         #[arg(long)]
         moe_cache_mib: Option<u32>,
-        /// RAM livre mÃ­nima em MB (Strata: --ram-margin). PadrÃ£o: derivada de [resources] max_ram_percent.
+        /// RAM livre mÃƒÂ­nima em MB (Strata: --ram-margin). PadrÃƒÂ£o: derivada de [resources] max_ram_percent.
         #[arg(long)]
         ram_margin: Option<u64>,
         /// Teto absoluto de RAM em MB (Strata: --max-ram). Sobrescreve a margem.
         #[arg(long)]
         max_ram: Option<u64>,
-        /// Descarrega o modelo apÃ³s N segundos ocioso (Strata: --auto-unload).
+        /// Descarrega o modelo apÃƒÂ³s N segundos ocioso (Strata: --auto-unload).
         #[arg(long)]
         auto_unload: Option<u64>,
-        /// Caminho explÃ­cito do llama-server (vence PATH/instalaÃ§Ã£o automÃ¡tica).
+        /// Caminho explÃƒÂ­cito do llama-server (vence PATH/instalaÃƒÂ§ÃƒÂ£o automÃƒÂ¡tica).
         #[arg(long)]
         llama_server: Option<std::path::PathBuf>,
-        /// NÃ£o baixar llama.cpp automaticamente se o llama-server nÃ£o for encontrado.
+        /// NÃƒÂ£o baixar llama.cpp automaticamente se o llama-server nÃƒÂ£o for encontrado.
         #[arg(long)]
         no_install: bool,
-        /// Ignora os tetos de recursos (uso explÃ­cito e ciente).
+        /// Ignora os tetos de recursos (uso explÃƒÂ­cito e ciente).
         #[arg(long)]
         force: bool,
-        /// Argumentos extras crus ao servidor (repetÃ­vel).
+        /// Argumentos extras crus ao servidor (repetÃƒÂ­vel).
         #[arg(long = "extra")]
         extra_args: Vec<String>,
     },
-    /// Baixa um GGUF do Hugging Face para o diretÃ³rio de modelos local.
+    /// Baixa um GGUF do Hugging Face para o diretÃƒÂ³rio de modelos local.
     Download {
-        /// RepositÃ³rio user/repo com quant opcional (ex.: Qwen/Qwen2.5-1.5B-Instruct-GGUF:Q4_K_M).
+        /// RepositÃƒÂ³rio user/repo com quant opcional (ex.: Qwen/Qwen2.5-1.5B-Instruct-GGUF:Q4_K_M).
         repo: String,
-        /// Arquivo especÃ­fico no repositÃ³rio (prioridade sobre a quant).
+        /// Arquivo especÃƒÂ­fico no repositÃƒÂ³rio (prioridade sobre a quant).
         #[arg(long)]
         file: Option<String>,
     },
@@ -449,16 +685,16 @@ enum ModelsAction {
 
 #[derive(Subcommand, Debug)]
 enum CatalogAction {
-    /// Atualiza o catÃ¡logo.
+    /// Atualiza o catÃƒÂ¡logo.
     Refresh {
         #[arg(long)]
         all: bool,
         #[arg(long)]
         provider: Option<String>,
     },
-    /// Busca no catÃ¡logo.
+    /// Busca no catÃƒÂ¡logo.
     Search { query: String },
-    /// EstatÃ­sticas do catÃ¡logo.
+    /// EstatÃƒÂ­sticas do catÃƒÂ¡logo.
     Stats,
 }
 
@@ -466,7 +702,8 @@ enum CatalogAction {
 enum AgentAction {
     /// Lista os agentes.
     List,
-    /// Cria um perfil de agente (interativo mÃ­nimo via flags).
+    /// Cria um perfil de agente (interativo mÃƒÂ­nimo via flags).
+    /// Cria um perfil de agente.
     Create {
         #[arg(long)]
         id: String,
@@ -474,8 +711,14 @@ enum AgentAction {
         name: Option<String>,
         #[arg(long)]
         prompt: Option<String>,
+        /// Papel/role do agente (ex: "security reviewer").
+        #[arg(long)]
+        role: Option<String>,
+        /// Ferramentas permitidas separadas por vírgula (vazio = todas as não-destrutivas).
+        #[arg(long, value_delimiter = ',')]
+        tools: Vec<String>,
     },
-    /// Executa uma tarefa com um agente (uso Ãºnico ou loop com ferramentas).
+    /// Executa uma tarefa com um agente (uso ÃƒÂºnico ou loop com ferramentas).
     Run {
         /// ID do agente.
         agent: String,
@@ -485,23 +728,23 @@ enum AgentAction {
         provider: Option<String>,
         #[arg(long)]
         model: Option<String>,
-        /// Loop autÃ´nomo com ferramentas (respeita allowed_tools do perfil).
+        /// Loop autÃƒÂ´nomo com ferramentas (respeita allowed_tools do perfil).
         #[arg(long)]
         tools: bool,
         /// Modo: plan | build | debug | review (implica --tools).
         #[arg(long)]
         mode: Option<String>,
-        /// Aprova aÃ§Ãµes destrutivas sem perguntar (uso explÃ­cito e ciente).
+        /// Aprova aÃƒÂ§ÃƒÂµes destrutivas sem perguntar (uso explÃƒÂ­cito e ciente).
         #[arg(long)]
         yes: bool,
-        /// Raiz do workspace (sandbox das ferramentas). PadrÃ£o: diretÃ³rio atual.
+        /// Raiz do workspace (sandbox das ferramentas). PadrÃƒÂ£o: diretÃƒÂ³rio atual.
         #[arg(long)]
         workspace: Option<String>,
-        /// SessÃ£o persistida para retomar/salvar o histÃ³rico.
+        /// SessÃƒÂ£o persistida para retomar/salvar o histÃƒÂ³rico.
         #[arg(long)]
         session: Option<String>,
     },
-    /// Executa o plano padrÃ£o multi-agente (sequencial por dependÃªncias).
+    /// Executa o plano padrão multi-agente (sequencial por dependências).
     RunPlan {
         /// Objetivo.
         goal: String,
@@ -512,9 +755,64 @@ enum AgentAction {
         #[arg(long)]
         workspace: Option<String>,
     },
+    /// Executa vários agentes em paralelo (time/swarm). Aceita tarefa única ou tarefa por agente.
+    Team {
+        /// Objetivo/tarefa padrão (usada quando --assign não especifica tarefa para um agente).
+        task: String,
+        /// IDs dos agentes separados por vírgula (ex: developer,tester,debugger). Vazio = seleção automática.
+        #[arg(long, value_delimiter = ',')]
+        agents: Vec<String>,
+        /// Atribuição por agente: "agent_id=tarefa" (pode repetir). Ex.: --assign "developer=implemente src/"
+        #[arg(long = "assign", value_name = "AGENT=TASK")]
+        assigns: Vec<String>,
+        /// Quantidade máxima de agentes no time (1-50). Usado na seleção automática.
+        #[arg(long, default_value_t = 5)]
+        count: usize,
+        /// Modo: plan | build | debug | review.
+        #[arg(long)]
+        mode: Option<String>,
+        /// Aprova ações destrutivas sem perguntar.
+        #[arg(long)]
+        yes: bool,
+        /// Raiz do workspace.
+        #[arg(long)]
+        workspace: Option<String>,
+        /// Provedor para todos os agentes (override).
+        #[arg(long)]
+        provider: Option<String>,
+        /// Modelo para todos os agentes (override).
+        #[arg(long)]
+        model: Option<String>,
+        /// Mostrar saída completa de cada agente.
+        #[arg(long)]
+        verbose: bool,
+        /// Isola cada agente em um git worktree (quando o repo for git).
+        #[arg(long)]
+        isolate_worktree: bool,
+    },
+    /// Lista execucoes de agentes (instancias/runs com estado e sessao).
+    Runs {
+        /// Limite de runs exibidos.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Mostra detalhes de uma execucao (run) e seus eventos.
+    RunInfo {
+        /// run_id (ou prefixo)
+        id: String,
+    },
+    /// Cancela uma execucao de agente (cooperativo).
+    CancelRun {
+        /// run_id (ou prefixo)
+        id: String,
+    },
+    /// Mostra fila persistida de runs.
+    Queue,
+    /// Limpa worktrees isolados criados pelo team.
+    WorktreesClean,
     /// Para processos gerenciados (agentes em background via daemon).
     Stop,
-    /// Status dos agentes e plano padrÃ£o.
+    /// Status dos agentes e plano padrão.
     Status,
     /// Configura provedor/modelo de um agente.
     Config {
@@ -522,6 +820,7 @@ enum AgentAction {
         target: String,
     },
 }
+
 
 #[derive(Subcommand, Debug)]
 enum DaemonAction {
@@ -534,17 +833,16 @@ enum DaemonAction {
     /// Status do daemon.
     Status,
 }
-
 #[derive(Subcommand, Debug)]
 enum ToolsAction {
-    /// Lista as ferramentas disponÃ­veis.
+    /// Lista as ferramentas disponÃƒÂ­veis.
     List,
-    /// Lista diretÃ³rio do workspace.
+    /// Lista diretÃƒÂ³rio do workspace.
     ListDir {
         #[arg(default_value = ".")]
         path: String,
     },
-    /// LÃª um arquivo do workspace.
+    /// LÃƒÂª um arquivo do workspace.
     Read { path: String },
     /// Busca texto no workspace.
     Search { query: String },
@@ -564,28 +862,28 @@ enum ToolsAction {
     GitStash { action: String },
     /// Desfaz write/patch restaurando o backup `.aoryu-bak`.
     Undo { path: String },
-    /// GET HTTP/HTTPS direto (invocaÃ§Ã£o explÃ­cita do usuÃ¡rio).
+    /// GET HTTP/HTTPS direto (invocaÃƒÂ§ÃƒÂ£o explÃƒÂ­cita do usuÃƒÂ¡rio).
     HttpGet { url: String },
 }
 
 #[derive(Subcommand, Debug)]
 enum SessionsAction {
-    /// Lista sessÃµes salvas.
+    /// Lista sessÃƒÂµes salvas.
     List,
-    /// Cria uma sessÃ£o vazia e imprime o id.
+    /// Cria uma sessÃƒÂ£o vazia e imprime o id.
     New {
-        #[arg(long, default_value = "Nova sessÃ£o")]
+        #[arg(long, default_value = "Nova sessÃƒÂ£o")]
         title: String,
     },
-    /// Mostra mensagens de uma sessÃ£o (id ou tÃ­tulo).
+    /// Mostra mensagens de uma sessÃƒÂ£o (id ou tÃƒÂ­tulo).
     Show { id: String },
-    /// Apaga uma sessÃ£o (id ou tÃ­tulo).
+    /// Apaga uma sessÃƒÂ£o (id ou tÃƒÂ­tulo).
     Delete { id: String },
 }
 
 #[derive(Subcommand, Debug)]
 enum PluginsAction {
-    /// Lista manifestos vÃ¡lidos encontrados.
+    /// Lista manifestos vÃƒÂ¡lidos encontrados.
     List,
     /// Valida um manifesto TOML de plugin.
     Validate { path: String },
@@ -611,9 +909,25 @@ enum McpAction {
     },
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    // `aoryu providers list | head` nÃ£o deve panicar com broken pipe.
+fn main() -> Result<()> {
+    // Thread com pilha grande: em debug (-O0) o parse do Clap (Ã¡rvore de
+    // subcomandos) estourava a pilha padrÃ£o da thread principal.
+    let handle = std::thread::Builder::new()
+        .name("aoryu-main".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+            rt.block_on(real_main())
+        })
+        .expect("falha ao criar a thread principal do aoryu");
+    match handle.join() {
+        Ok(r) => r,
+        Err(e) => std::panic::resume_unwind(e),
+    }
+}
+
+async fn real_main() -> Result<()> {
+    // `aoryu providers list | head` nÃƒÂ£o deve panicar com broken pipe.
     reset_sigpipe();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -624,17 +938,34 @@ async fn main() -> Result<()> {
 
     // -p/--prompt direto
     if let Some(p) = cli.prompt.clone() {
-        return cmd_chat(p, None, None, false, None, None, None, false, "developer".to_string(), false, None).await;
+        return cmd_chat(p, None, None, false, cli.resume_session.clone(), None, None, false, "developer".to_string(), false, None).await;
     }
 
     match cli.command {
-        None => cmd_tui().await,
+        None => {
+            if let Some(sid) = cli.resume_session.clone() {
+                cmd_repl(None, None, Some(sid), None, false, "developer".to_string(), false, None).await
+            } else {
+                cmd_tui().await
+            }
+        },
         Some(Command::Init) => cmd_init(),
         Some(Command::Doctor) => cmd_doctor().await,
-        Some(Command::Status) => cmd_status().await,
+        Some(Command::Status { url, json }) => cmd_status(url, json).await,
+        Some(Command::Connect { tool, url, key, key_env, model, context, write, yes, show_key, check, output }) => {
+            connect::cmd_connect(connect::ConnectOpts {
+                tool, url, key, key_env, model, context, write, yes, show_key, check,
+                output_json: output.as_deref() == Some("json"),
+            }).await
+        }
+        Some(Command::Launch { plan, status, stop, yes, no_tui, open, family, model, port }) => {
+            launch::cmd_launch(launch::LaunchOpts { plan, status, stop, yes, no_tui, open, family, model, port }).await
+        }
+        Some(Command::Monitor { url, once, json, interval }) => launch::cmd_monitor(url, once, json, interval).await,
         Some(Command::Config { set }) => cmd_config(set),
         Some(Command::Logs { lines }) => cmd_logs(lines),
         Some(Command::Chat { message, provider, model, stream, session, max_context_chars, mode, tools, agent, yes, workspace }) => {
+            let session = session.or(cli.resume_session.clone());
             match message {
                 Some(msg) => cmd_chat(msg, provider, model, stream, session, max_context_chars, mode, tools, agent, yes, workspace).await,
                 None => cmd_repl(provider, model, session, mode, tools, agent, yes, workspace).await,
@@ -647,12 +978,15 @@ async fn main() -> Result<()> {
         Some(Command::Agent { action }) => cmd_agent(action).await,
         Some(Command::Daemon { action }) => cmd_daemon(action).await,
         Some(Command::Tools { action }) => cmd_tools(action),
+        Some(Command::Skydive { action }) => cmd_skydive(action),
         Some(Command::Sessions { action }) => cmd_sessions(action),
         Some(Command::Usage) => cmd_usage(),
         Some(Command::Plugins { action }) => cmd_plugins(action),
         Some(Command::Mcp { action }) => cmd_mcp(action),
         Some(Command::Engines { action }) => cmd_engines(action).await,
         Some(Command::Engine { action }) => cmd_engine(action),
+        Some(Command::Image { action }) => cmd_image(action).await,
+        Some(Command::Audio { action }) => cmd_audio(action).await,
     }
 }
 
@@ -664,7 +998,7 @@ fn load_config() -> Result<AoryuConfig> {
     AoryuConfig::load_or_default().map_err(anyhow::Error::from)
 }
 
-/// RaÃ­zes `provider-registry/` encontradas a partir do cwd e do executÃ¡vel
+/// RaÃƒÂ­zes `provider-registry/` encontradas a partir do cwd e do executÃƒÂ¡vel
 /// (para `target\debug\aoryu.exe` achar `<repo>/provider-registry` de
 /// qualquer terminal). Carregamento recursivo por categoria, sem recompilar.
 fn provider_registry_roots() -> Vec<std::path::PathBuf> {
@@ -692,18 +1026,18 @@ fn provider_registry_roots() -> Vec<std::path::PathBuf> {
 
 fn load_registry() -> ProviderRegistry {
     let mut reg = ProviderRegistry::builtin();
-    // Customizados do usuÃ¡rio (config) + packs profissionais do repo
+    // Customizados do usuÃƒÂ¡rio (config) + packs profissionais do repo
     // (provider-registry/{official,gateways,local,specialized,custom}/**),
-    // sem recompilar â€” Â§2/Â§7.4 do prompt mestre. Arquivos do repo vencem o
-    // builtin pelo mesmo id; invÃ¡lidos viram aviso em stderr (nunca somem).
+    // sem recompilar Ã¢â‚¬â€ Ã‚Â§2/Ã‚Â§7.4 do prompt mestre. Arquivos do repo vencem o
+    // builtin pelo mesmo id; invÃƒÂ¡lidos viram aviso em stderr (nunca somem).
     let report = reg.load_dir_recursive(&aoryu_core::config_dir().join("providers"));
     for e in &report.errors {
-        eprintln!("aviso: provider invÃ¡lido (config): {e}");
+        eprintln!("aviso: provider invÃƒÂ¡lido (config): {e}");
     }
     for root in provider_registry_roots() {
         let report = reg.load_dir_recursive(&root);
         for e in &report.errors {
-            eprintln!("aviso: provider invÃ¡lido: {e}");
+            eprintln!("aviso: provider invÃƒÂ¡lido: {e}");
         }
     }
     reg
@@ -726,7 +1060,7 @@ fn copy_to_clipboard(text: &str) -> Result<()> {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .context("não foi possível executar clip.exe")?;
+            .context("nÃ£o foi possÃ­vel executar clip.exe")?;
         if let Some(mut stdin) = child.stdin.take() {
             use std::io::Write;
             stdin.write_all(text.as_bytes()).context("falha ao escrever no clipboard")?;
@@ -760,7 +1094,7 @@ fn copy_to_clipboard(text: &str) -> Result<()> {
                 return Ok(());
             }
         }
-        Err(anyhow::anyhow!("nenhum utilitário de clipboard encontrado (wl-copy/xclip/pbcopy)"))
+        Err(anyhow::anyhow!("nenhum utilitÃ¡rio de clipboard encontrado (wl-copy/xclip/pbcopy)"))
     }
 }
 
@@ -777,7 +1111,7 @@ fn prompt_line(label: &str) -> String {
 }
 
 fn mask_fingerprint(fp: &Option<String>) -> String {
-    fp.clone().map(|f| format!("â€¦{f}")).unwrap_or_else(|| "â€”".to_string())
+    fp.clone().map(|f| format!("Ã¢â‚¬Â¦{f}")).unwrap_or_else(|| "Ã¢â‚¬â€".to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -804,20 +1138,20 @@ fn cmd_init() -> Result<()> {
 }
 
 async fn cmd_doctor() -> Result<()> {
-    println!("AORYU AI â€” DOCTOR\n");
+    println!("AORYU AI Ã¢â‚¬â€ DOCTOR\n");
     let sys = sysinfo::collect();
     println!("Sistema: {} ({})", sys.os, sys.arch);
-    println!("CPU: {} â€” {} nÃºcleos", sys.cpu_name, sys.cpu_cores);
+    println!("CPU: {} Ã¢â‚¬â€ {} nÃƒÂºcleos", sys.cpu_name, sys.cpu_cores);
     println!("RAM: {}", sys.ram_label());
-    println!("GPU: {} (VRAM {})", sys.gpu_name.clone().unwrap_or_else(|| "nÃ£o detectada".into()), sys.vram_label());
-    println!("Rust: {}", std::env::var("RUSTC_VERSION").unwrap_or_else(|_| "n/a (binÃ¡rio compilado)".into()));
+    println!("GPU: {} (VRAM {})", sys.gpu_name.clone().unwrap_or_else(|| "nÃƒÂ£o detectada".into()), sys.vram_label());
+    println!("Rust: {}", std::env::var("RUSTC_VERSION").unwrap_or_else(|_| "n/a (binÃƒÂ¡rio compilado)".into()));
 
     let cfg = load_config()?;
     println!("\nConfig: {:?}", AoryuConfig::config_path());
     println!("Contas configuradas: {}", cfg.providers.instances.len());
 
     // Rede: models.dev
-    println!("\nVerificando rede (models.dev)â€¦");
+    println!("\nVerificando rede (models.dev)Ã¢â‚¬Â¦");
     match reqwest::Client::new().get("https://models.dev/api.json?type=all").send().await {
         Ok(r) if r.status().is_success() => println!("  models.dev: OK"),
         Ok(r) => println!("  models.dev: HTTP {}", r.status()),
@@ -833,27 +1167,43 @@ async fn cmd_doctor() -> Result<()> {
         println!("  instale Ollama ou llama.cpp e rode `aoryu models scan` novamente.");
     } else {
         for r in &detected {
-            println!("  {} {} â€” {} modelos", r.kind, r.base_url, r.models.len());
+            println!("  {} {} Ã¢â‚¬â€ {} modelos", r.kind, r.base_url, r.models.len());
         }
     }
-    println!("\nDoctor concluÃ­do.");
+    println!("\nDoctor concluÃƒÂ­do.");
     Ok(())
 }
 
-async fn cmd_status() -> Result<()> {
+async fn cmd_status(url: Option<String>, as_json: bool) -> Result<()> {
+    if let Some(u) = url {
+        return launch::cmd_status_url(&u, as_json).await;
+    }
     let cfg = load_config()?;
+    if as_json {
+        let catalog = load_catalog().await;
+        let stats = catalog.stats();
+        println!("{}", serde_json::json!({
+            "default_provider": cfg.models.default_provider,
+            "default_model": cfg.models.default_model,
+            "providers_registered": load_registry().len(),
+            "models_in_catalog": stats.total_models,
+            "daemon": format!("{}:{}", cfg.daemon.host, cfg.daemon.port),
+            "version": aoryu_core::VERSION,
+        }));
+        return Ok(());
+    }
     let reg = load_registry();
     let catalog = load_catalog().await;
     let stats = catalog.stats();
     let sys = sysinfo::collect();
 
-    println!("AORYU AI â€” STATUS");
+    println!("AORYU AI Ã¢â‚¬â€ STATUS");
     println!("  ENGINE          ONLINE (v{})", aoryu_core::VERSION);
-    println!("  PROVIDERS       {} registrados Â· {} contas", reg.len(), cfg.providers.instances.len());
-    println!("  MODELS          {} no catÃ¡logo ({} provedores, {} locais)", stats.total_models, stats.providers, stats.local_models);
+    println!("  PROVIDERS       {} registrados Ã‚Â· {} contas", reg.len(), cfg.providers.instances.len());
+    println!("  MODELS          {} no catÃƒÂ¡logo ({} provedores, {} locais)", stats.total_models, stats.providers, stats.local_models);
     println!("  DEFAULT         {} / {}", cfg.models.default_provider, cfg.models.default_model);
     println!("  DAEMON          {}:{}", cfg.daemon.host, cfg.daemon.port);
-    println!("  GPU             {}", sys.gpu_name.clone().unwrap_or_else(|| "â€”".to_string()));
+    println!("  GPU             {}", sys.gpu_name.clone().unwrap_or_else(|| "Ã¢â‚¬â€".to_string()));
     println!("  CPU             {}", sys.cpu_name);
     println!("  RAM             {}", sys.ram_label());
     println!("  VRAM            {}", sys.vram_label());
@@ -869,16 +1219,16 @@ fn cmd_config(set: Option<String>) -> Result<()> {
         match key.trim() {
             "models.default_model" => cfg.models.default_model = value.trim().to_string(),
             "models.default_provider" => cfg.models.default_provider = value.trim().to_string(),
-            "daemon.port" => cfg.daemon.port = value.trim().parse().context("porta invÃ¡lida")?,
+            "daemon.port" => cfg.daemon.port = value.trim().parse().context("porta invÃƒÂ¡lida")?,
             "daemon.host" => cfg.daemon.host = value.trim().to_string(),
             "routing.default_strategy" => cfg.routing.default_strategy = value.trim().to_string(),
             "interface.animations" => cfg.interface.animations = value.trim().parse().unwrap_or(true),
             "interface.reduced_motion" => cfg.interface.reduced_motion = value.trim().parse().unwrap_or(false),
             "security.allow_external_network" => cfg.security.allow_external_network = value.trim().parse().unwrap_or(false),
-            other => anyhow::bail!("chave desconhecida: {other} (use models.default_model, daemon.port, routing.default_strategyâ€¦)"),
+            other => anyhow::bail!("chave desconhecida: {other} (use models.default_model, daemon.port, routing.default_strategyÃ¢â‚¬Â¦)"),
         }
         cfg.save()?;
-        println!("ConfiguraÃ§Ã£o atualizada: {key} = {value}");
+        println!("ConfiguraÃƒÂ§ÃƒÂ£o atualizada: {key} = {value}");
         return Ok(());
     }
     let path = AoryuConfig::config_path();
@@ -950,15 +1300,16 @@ async fn cmd_repl(
     let mut current_agent = agent_id;
     let mut current_session = session;
     let mut current_mode = mode.unwrap_or_else(|| "build".to_string());
-    let mut tools_on = true; // REPL padrão: agente de código
+    let mut tools_on = true; // REPL padrÃ£o: agente de cÃ³digo
     let mut last_answer = String::new();
+    let mut pending_images: Vec<String> = Vec::new();
     let mut auto_yes = yes;
     let mut thinking_mode = "default".to_string();
     let ws = workspace;
 
-    println!("AORYU AI — REPL (agente de código)");
+    println!("AORYU AI â€” REPL (agente de cÃ³digo)");
     println!("Digite uma mensagem ou um comando. /help para comandos.");
-    if let Some(m) = &current_model { println!("Modelo: {m}"); } else { println!("Modelo: (não definido) — use /models ou /connect"); }
+    if let Some(m) = &current_model { println!("Modelo: {m}"); } else { println!("Modelo: (nÃ£o definido) â€” use /models ou /connect"); }
     println!("Agente: {} | modo: {} | ferramentas: {}", current_agent, current_mode, if tools_on { "on" } else { "off" });
 
     let rx = start_stdin_reader();
@@ -979,20 +1330,26 @@ async fn cmd_repl(
         let mut raw = first.trim_end_matches(&['\r','\n'][..]).to_string();
         let mut trimmed = raw.trim().to_string();
 
-        // Detecta colagem grande (burst): se mais linhas chegam logo após a primeira,
-        // agrupa tudo em um único input e salva como arquivo temporário.
+        // Detecta colagem grande (burst): se mais linhas chegam logo apÃ³s a primeira,
+        // agrupa tudo em um Ãºnico input e salva como arquivo temporÃ¡rio.
+        // No terminal Windows uma colagem grande pode chegar em blocos; por isso
+        // espera atÃ© 250 ms pela prÃ³xima linha antes de tratar como envio Ãºnico.
         if !paste_mode && !trimmed.starts_with('/') {
             let mut burst: Vec<String> = vec![raw.clone()];
             let mut got_more = false;
             loop {
-                match rx.recv_timeout(std::time::Duration::from_millis(60)) {
+                match rx.recv_timeout(std::time::Duration::from_millis(250)) {
                     Ok(next) => {
                         got_more = true;
                         burst.push(next.trim_end_matches(&['\r','\n'][..]).to_string());
-                        // continua coletando enquanto vier rápido
-                        while let Ok(more) = rx.recv_timeout(std::time::Duration::from_millis(80)) {
-                            burst.push(more.trim_end_matches(&['\r','\n'][..]).to_string());
-                            if burst.len() > 4000 { break; }
+                        // continua coletando enquanto vier rÃ¡pido
+                        while burst.len() < 20_000 {
+                            match rx.recv_timeout(std::time::Duration::from_millis(120)) {
+                                Ok(more) => {
+                                    burst.push(more.trim_end_matches(&['\r','\n'][..]).to_string());
+                                }
+                                Err(_) => break,
+                            }
                         }
                         break;
                     }
@@ -1005,12 +1362,12 @@ async fn cmd_repl(
                 if char_count > 300 || burst.len() > 2 {
                     let path = save_paste_temp(&joined);
                     println!("[colar detectado: {} chars, {} linhas] salvo em {}", char_count, burst.len(), path.display());
-                    raw = format!("[Texto colado pelo usuário — salvo em {} ({} chars)]\n\n{}", path.display(), char_count, joined);
+                    raw = format!("[Texto colado pelo usuÃ¡rio â€” salvo em {} ({} chars)]\n\n{}", path.display(), char_count, joined);
                     trimmed = raw.clone();
                 } else {
-                    // burst pequeno: trata como linhas normais? usa só a primeira
-                    // e reprocessa as demais como se fossem digitadas depois é complexo;
-                    // então junta em uma única mensagem.
+                    // burst pequeno: trata como linhas normais? usa sÃ³ a primeira
+                    // e reprocessa as demais como se fossem digitadas depois Ã© complexo;
+                    // entÃ£o junta em uma Ãºnica mensagem.
                     raw = joined;
                     trimmed = raw.trim().to_string();
                 }
@@ -1025,14 +1382,14 @@ async fn cmd_repl(
                 if msg.is_empty() { println!("(paste vazio)"); continue; }
                 {
                     let message_text = msg;
-                    if current_model.is_none() { println!("Defina um modelo primeiro: /models ou /model <id> (e /connect se não houver conta)."); continue; }
+                    if current_model.is_none() { println!("Defina um modelo primeiro: /models ou /model <id> (e /connect se nÃ£o houver conta)."); continue; }
                     let agent_mode = if tools_on { AgentMode::from_str(&current_mode).or(Some(AgentMode::Build)) } else { None };
                     if let Some(m) = agent_mode {
-                        let profile = match load_agent_profile(&current_agent) { Some(p)=>p, None=>{ println!("Agente não encontrado: {current_agent}. Use /agent"); continue; } };
+                        let profile = match load_agent_profile(&current_agent) { Some(p)=>p, None=>{ println!("Agente nÃ£o encontrado: {current_agent}. Use /agent"); continue; } };
                         let ws_path = ws.as_ref().map(std::path::PathBuf::from).unwrap_or_else(workspace_root);
                         let before = git_snapshot(&ws_path);
                         match run_one_agent(&cfg, &profile, current_provider.as_deref(), current_model.as_deref(), Some(m), message_text.clone(), None, auto_yes, ws.as_deref(), current_session.as_deref(), None, Some(default_event_sink())).await {
-                            Ok(result) => { println!("\n{}", result.final_text); last_answer = result.final_text.clone(); if !result.tool_calls_made.is_empty() { eprintln!("[{} etapas · ferramentas: {}]", result.steps, result.tool_calls_made.join(", ")); } print_git_change_report(&ws_path, &before); }
+                            Ok(result) => { println!("\n{}", result.final_text); last_answer = result.final_text.clone(); if !result.tool_calls_made.is_empty() { eprintln!("[{} etapas Â· ferramentas: {}]", result.steps, result.tool_calls_made.join(", ")); } print_git_change_report(&ws_path, &before); }
                             Err(e) => { eprintln!("Erro: {e}"); }
                         }
                     } else {
@@ -1054,7 +1411,16 @@ async fn cmd_repl(
             let cmd = parts.next().unwrap_or("").to_ascii_lowercase();
             let arg = parts.next().unwrap_or("").trim().to_string();
             match cmd.as_str() {
-                "/quit" | "/exit" | "/q" => { println!("Até mais."); break; }
+                "/quit" | "/exit" | "/q" => {
+                    println!("AtÃ© mais.");
+                    if let Some(sid) = &current_session {
+                        println!("
+  Session
+  Continue  aoryu chat --session {sid}
+");
+                    }
+                    break;
+                }
                 "/help" | "/h" => {
                     println!("Comandos:");
                     println!("  /connect                 Conecta uma conta/provedor (API key)");
@@ -1062,44 +1428,54 @@ async fn cmd_repl(
                     println!("  /model <id>              Define modelo atual");
                     println!("  /providers [filtro]      Lista provedores");
                     println!("  /agent <id>              Define perfil de agente (developer, architect...)");
+                    println!("  /team <tarefa>           Roda time de agentes em paralelo (até 50). Ex: /team --count 5 revisar projeto");
+                    println!("  /runs                    Lista runs/instancias de agentes (sessao+estado)");
+                    println!("  /run <id>                Mostra detalhes/eventos de um run de agente");
+                    println!("  /agents                  Lista agentes (builtin + custom)");
                     println!("  /mode <plan|build|debug|review>  Define modo");
                     println!("  /tools on|off            Liga/desliga ferramentas");
-                    println!("  /session <nome>          Define sessão persistida");
+                    println!("  /session <nome>          Define sessÃ£o persistida");
                     println!("  /status                  Mostra estado atual");
-                    println!("  /yes on|off              Aprovação automática de ações destrutivas");
-                    println!("  /new                     Nova sessão (zera contexto)");
-                    println!("  /reset                   Reseta sessão/contexto atual");
-                    println!("  /compact                 Compacta o contexto da sessão atual no disco");
-                    println!("  /sessions                Lista sessões salvas");
-                    println!("  /use <id|título>         Troca para uma sessão existente");
-                    println!("  /history [n]             Mostra últimas mensagens da sessão");
-                    println!("  /rename <título>         Renomeia a sessão atual");
-                    println!("  /fork [título]           Faz fork da sessão atual");
-                    println!("  /export [arquivo]        Exporta sessão atual para JSON");
-                    println!("  /import <arquivo.json>   Importa sessão de JSON");
+                    println!("  /yes on|off              AprovaÃ§Ã£o automÃ¡tica de aÃ§Ãµes destrutivas");
+                    println!("  /new                     Nova sessÃ£o (zera contexto)");
+                    println!("  /reset                   Reseta sessÃ£o/contexto atual");
+                    println!("  /compact                 Compacta o contexto da sessÃ£o atual no disco");
+                    println!("  /sessions                Lista sessÃµes salvas");
+                    println!("  /use <id|tÃ­tulo>         Troca para uma sessÃ£o existente");
+                    println!("  /history [n]             Mostra Ãºltimas mensagens da sessÃ£o");
+                    println!("  /rename <tÃ­tulo>         Renomeia a sessÃ£o atual");
+                    println!("  /fork [tÃ­tulo]           Faz fork da sessÃ£o atual");
+                    println!("  /export [arquivo]        Exporta sessÃ£o atual para JSON");
+                    println!("  /import <arquivo.json>   Importa sessÃ£o de JSON");
                     println!("  /diff                    Mostra git diff do workspace");
                     println!("  /init                    Cria .aoryu/ no projeto (agents, skills, plugins, sessions, prompts)");
-                    println!("  /memory                  Mostra a memória global persistente (MEMORY.md)");
-                    println!("  /memory clear            Apaga TODA a memória global (MEMORY.md)");
-                    println!("  /remember <texto>        Grava na memória global (vale em todas as sessões)");
-                    println!("  /skills                  Lista skills disponíveis");
+                    println!("  /memory                  Mostra a memÃ³ria global persistente (MEMORY.md)");
+                    println!("  /memory clear            Apaga TODA a memÃ³ria global (MEMORY.md)");
+                    println!("  /remember <texto>        Grava na memÃ³ria global (vale em todas as sessÃµes)");
+                    println!("  /skills                  Lista skills disponÃ­veis");
                     println!("  /skill <nome>            Carrega uma skill (SKILL.md) e mostra/injeta no contexto");
                     println!("  /mcp                     Lista servidores MCP configurados");
                     println!("  /mcp tools <cmd>         Lista tools de um servidor MCP (stdio)");
                     println!("  /mcp call <cmd> <tool> [json]  Chama tool MCP");
+                    println!("  Colar (Ctrl+V)           Prompt grande/multilinha: linhas coladas viram uma mensagem unica");
                     println!("  /paste                   Modo colar texto grande (termine com /end)");
-                    println!("  /file <caminho> [pergunta] Envia conteúdo de arquivo como contexto");
-                    println!("  /copy                    Copia a última resposta para a área de transferência");
-                    println!("  /last                    Reimprime a última resposta (para copiar)");
+                    println!("  /file <caminho> [pergunta] Envia conteÃºdo de arquivo como contexto");
+                    println!("  /image <path|url>        Anexa imagem Ã  prÃ³xima mensagem (multimodal)");
+                    println!("  /image clear             Remove imagens pendentes");
+                    println!("  /copy                    Copia a Ãºltima resposta para a Ã¡rea de transferÃªncia");
+                    println!("  /last                    Reimprime a Ãºltima resposta (para copiar)");
                     println!("  /thinking [off|default|low|high|max|on]  Controla pensamento/reasoning");
-                    println!("  /thinking <off|default|low|high|max>  Define força do raciocínio (thinking)");
+                    println!("  /thinking <off|default|low|high|max>  Define forÃ§a do raciocÃ­nio (thinking)");
+                    println!("  /thinking <off|default|low|high|max>  Define forÃ§a do raciocÃ­nio (thinking)");
+                    println!("  /monitor                 Painel do daemon (/metrics) um quadro");
+                    println!("  /appconnect [ferramenta] Setup de app externo (opencode|codex|claude-code|omp|pi|hermes|openclaw)");
                     println!("  /clear                   Limpa a tela");
                     println!("  /quit                    Sai");
-                    println!("Qualquer outro texto é enviado ao agente.");
+                    println!("Qualquer outro texto Ã© enviado ao agente.");
                 }
                 "/status" => {
-                    println!("provider: {}", current_provider.clone().unwrap_or_else(|| "(padrão/config)".into()));
-                    println!("model:    {}", current_model.clone().unwrap_or_else(|| "(não definido)".into()));
+                    println!("provider: {}", current_provider.clone().unwrap_or_else(|| "(padrÃ£o/config)".into()));
+                    println!("model:    {}", current_model.clone().unwrap_or_else(|| "(nÃ£o definido)".into()));
                     println!("agent:    {current_agent}");
                     println!("mode:     {current_mode}");
                     println!("tools:    {}", if tools_on { "on" } else { "off" });
@@ -1118,37 +1494,95 @@ async fn cmd_repl(
                 "/mode" => {
                     if arg.is_empty() { println!("Modo atual: {current_mode}. Use /mode plan|build|debug|review"); }
                     else if AgentMode::from_str(&arg).is_some() { current_mode = arg.to_ascii_lowercase(); println!("Modo: {current_mode}"); }
-                    else { println!("Modo inválido. Use plan|build|debug|review"); }
+                    else { println!("Modo invÃ¡lido. Use plan|build|debug|review"); }
+                }
+                "/agents" => { let _ = cmd_agent(AgentAction::List).await; }
+                "/runs" => { let _ = cmd_agent(AgentAction::Runs { limit: 20 }).await; }
+                "/run" => {
+                    let id = arg.trim().to_string();
+                    if id.is_empty() { println!("Uso: /run <run_id>"); }
+                    else { let _ = cmd_agent(AgentAction::RunInfo { id }).await; }
+                }
+                "/team" | "/swarm" => {
+                    if arg.is_empty() {
+                        println!("Uso: /team <tarefa>  (roda time de agentes em paralelo)");
+                        println!("     /team --agents developer,tester <tarefa>");
+                        println!("     /team --count 10 <tarefa>  (até 50 agentes)");
+                        println!("     /swarm <tarefa>  (alias)");
+                    } else {
+                        let mut agents: Vec<String> = Vec::new();
+                        let mut count: usize = 5;
+                        let mut parts = arg.split_whitespace().peekable();
+                        let mut task_parts: Vec<String> = Vec::new();
+                        while let Some(p) = parts.next() {
+                            if p == "--agents" {
+                                if let Some(v) = parts.next() {
+                                    agents = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                                }
+                            } else if p == "--count" {
+                                if let Some(v) = parts.next() { count = v.parse().unwrap_or(5); }
+                            } else {
+                                task_parts.push(p.to_string());
+                            }
+                        }
+                        let task_text = task_parts.join(" ");
+                        if task_text.is_empty() {
+                            println!("Faltou a tarefa. Ex: /team revisar segurança do projeto");
+                        } else {
+                            if let Err(e) = cmd_agent(AgentAction::Team {
+                                task: task_text,
+                                agents,
+                                assigns: Vec::new(),
+                                count,
+                                mode: Some(current_mode.clone()),
+                                yes: auto_yes,
+                                workspace: ws.clone(),
+                                provider: current_provider.clone(),
+                                model: current_model.clone(),
+                                verbose: false,
+                                isolate_worktree: false,
+                            }).await {
+                                eprintln!("Erro no team: {e}");
+                            }
+                        }
+                    }
                 }
                 "/tools" => {
                     match arg.as_str() { "on" => { tools_on = true; println!("Ferramentas: on"); }, "off" => { tools_on = false; println!("Ferramentas: off"); }, _ => println!("Uso: /tools on|off (atual: {})", if tools_on {"on"} else {"off"}) }
                 }
                 "/yes" => {
-                    match arg.as_str() { "on" => { auto_yes = true; println!("Auto-approve: on (ações destrutivas sem confirmação)"); }, "off" => { auto_yes = false; println!("Auto-approve: off"); }, _ => println!("Uso: /yes on|off (atual: {})", if auto_yes {"on"} else {"off"}) }
+                    match arg.as_str() { "on" => { auto_yes = true; println!("Auto-approve: on (aÃ§Ãµes destrutivas sem confirmaÃ§Ã£o)"); }, "off" => { auto_yes = false; println!("Auto-approve: off"); }, _ => println!("Uso: /yes on|off (atual: {})", if auto_yes {"on"} else {"off"}) }
                 }
                 "/session" => {
-                    if arg.is_empty() { println!("Sessão atual: {}. Uso: /session <nome>", current_session.clone().unwrap_or_else(|| "(nenhuma)".into())); }
-                    else { current_session = Some(arg.clone()); println!("Sessão: {arg}"); }
+                    if arg.is_empty() { println!("SessÃ£o atual: {}. Uso: /session <nome>", current_session.clone().unwrap_or_else(|| "(nenhuma)".into())); }
+                    else { current_session = Some(arg.clone()); println!("SessÃ£o: {arg}"); }
+                }
+                "/monitor" => {
+                    if let Err(e) = launch::cmd_monitor(None, true, false, None).await { println!("monitor: {e}"); }
+                }
+                "/appconnect" => {
+                    let tool = if arg.trim().is_empty() { None } else { Some(arg.trim().to_string()) };
+                    if let Err(e) = connect::cmd_connect(connect::ConnectOpts { tool, ..Default::default() }).await { println!("appconnect: {e}"); }
                 }
                 "/copy" => {
                     if last_answer.is_empty() { println!("Nada para copiar ainda."); }
-                    else { match copy_to_clipboard(&last_answer) { Ok(()) => println!("Resposta copiada para a área de transferência."), Err(e) => println!("Falha ao copiar: {e}") } }
+                    else { match copy_to_clipboard(&last_answer) { Ok(()) => println!("Resposta copiada para a Ã¡rea de transferÃªncia."), Err(e) => println!("Falha ao copiar: {e}") } }
                 }
                 "/last" => {
                     if last_answer.is_empty() { println!("Nenhuma resposta ainda."); }
-                    else { println!("--- última resposta ---\n{}\n--- fim ---", last_answer); }
+                    else { println!("--- Ãºltima resposta ---\n{}\n--- fim ---", last_answer); }
                 }
                 "/new" | "/reset" => {
-                    // nova sessão = novo id; contexto anterior fica salvo no disco
+                    // nova sessÃ£o = novo id; contexto anterior fica salvo no disco
                     let fresh = format!("sess-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
                     current_session = Some(fresh.clone());
                     last_answer.clear();
-                    println!("Nova sessão: {fresh} (contexto zerado).");
+                    println!("Nova sessÃ£o: {fresh} (contexto zerado).");
                 }
                 "/compact" => {
                     let sid = match &current_session {
                         Some(s) => s.clone(),
-                        None => { println!("Nenhuma sessão ativa. Use /session <nome> ou envie uma mensagem primeiro."); continue; }
+                        None => { println!("Nenhuma sessÃ£o ativa. Use /session <nome> ou envie uma mensagem primeiro."); continue; }
                     };
                     match session::load(&sid) {
                         Ok(mut s) => {
@@ -1158,27 +1592,27 @@ async fn cmd_repl(
                             s.messages = session::compact(&s.messages, max);
                             s.updated_at = chrono::Utc::now().to_rfc3339();
                             session::save(&s)?;
-                            println!("Sessão {sid} compactada: {} -> {} msgs, ~{} -> ~{} chars", before, s.messages.len(), before_chars, s.approx_chars());
+                            println!("SessÃ£o {sid} compactada: {} -> {} msgs, ~{} -> ~{} chars", before, s.messages.len(), before_chars, s.approx_chars());
                         }
-                        Err(e) => println!("Não foi possível compactar '{sid}': {e}"),
+                        Err(e) => println!("NÃ£o foi possÃ­vel compactar '{sid}': {e}"),
                     }
                 }
                 "/sessions" => {
                     match session::list() {
                         Ok(list) => {
-                            if list.is_empty() { println!("Nenhuma sessão salva."); }
+                            if list.is_empty() { println!("Nenhuma sessÃ£o salva."); }
                             for s in list.iter().take(30) {
                                 let mark = if current_session.as_deref() == Some(&s.id) { "*" } else { " " };
                                 println!("{mark} {:24} {:>3} msgs  {}", s.id, s.messages, s.title);
                             }
                         }
-                        Err(e) => println!("Erro ao listar sessões: {e}"),
+                        Err(e) => println!("Erro ao listar sessÃµes: {e}"),
                     }
                 }
                 "/use" => {
-                    if arg.is_empty() { println!("Uso: /use <id|título>"); }
+                    if arg.is_empty() { println!("Uso: /use <id|tÃ­tulo>"); }
                     else {
-                        // aceita id exato ou título
+                        // aceita id exato ou tÃ­tulo
                         let mut chosen = Some(arg.clone());
                         if session::load(&arg).is_err() {
                             if let Ok(list) = session::list() {
@@ -1186,17 +1620,17 @@ async fn cmd_repl(
                             }
                         }
                         match chosen {
-                            Some(id) if session::load(&id).is_ok() => { current_session = Some(id.clone()); println!("Sessão ativa: {id}"); }
-                            _ => println!("Sessão não encontrada: {arg}"),
+                            Some(id) if session::load(&id).is_ok() => { current_session = Some(id.clone()); println!("SessÃ£o ativa: {id}"); }
+                            _ => println!("SessÃ£o nÃ£o encontrada: {arg}"),
                         }
                     }
                 }
                 "/history" => {
-                    let sid = match &current_session { Some(s)=>s.clone(), None=>{ println!("Nenhuma sessão ativa."); continue; } };
+                    let sid = match &current_session { Some(s)=>s.clone(), None=>{ println!("Nenhuma sessÃ£o ativa."); continue; } };
                     let n: usize = arg.parse().unwrap_or(12);
                     match session::load(&sid) {
                         Ok(s) => {
-                            println!("Sessão {} — {} mensagens (~{} chars)", s.id, s.messages.len(), s.approx_chars());
+                            println!("SessÃ£o {} â€” {} mensagens (~{} chars)", s.id, s.messages.len(), s.approx_chars());
                             for m in s.messages.iter().rev().take(n).collect::<Vec<_>>().into_iter().rev() {
                                 let role = match m.role { Role::System=>"sys", Role::User=>"user", Role::Assistant=>"asst", Role::Tool=>"tool" };
                                 let text = m.content.chars().take(160).collect::<String>() .replace('\n'," ");
@@ -1207,15 +1641,15 @@ async fn cmd_repl(
                     }
                 }
                 "/rename" => {
-                    if arg.is_empty() { println!("Uso: /rename <novo título>"); continue; }
-                    let sid = match &current_session { Some(s)=>s.clone(), None=>{ println!("Nenhuma sessão ativa."); continue; } };
+                    if arg.is_empty() { println!("Uso: /rename <novo tÃ­tulo>"); continue; }
+                    let sid = match &current_session { Some(s)=>s.clone(), None=>{ println!("Nenhuma sessÃ£o ativa."); continue; } };
                     match session::load(&sid) {
-                        Ok(mut s) => { s.title = arg.clone(); s.updated_at = chrono::Utc::now().to_rfc3339(); session::save(&s)?; println!("Sessão renomeada: {arg}"); }
+                        Ok(mut s) => { s.title = arg.clone(); s.updated_at = chrono::Utc::now().to_rfc3339(); session::save(&s)?; println!("SessÃ£o renomeada: {arg}"); }
                         Err(e) => println!("Erro: {e}"),
                     }
                 }
                 "/fork" => {
-                    let sid = match &current_session { Some(s)=>s.clone(), None=>{ println!("Nenhuma sessão ativa."); continue; } };
+                    let sid = match &current_session { Some(s)=>s.clone(), None=>{ println!("Nenhuma sessÃ£o ativa."); continue; } };
                     let title = if arg.is_empty() { None } else { Some(arg.clone()) };
                     match aoryu_core::session::fork(&sid, title) {
                         Ok(s) => { current_session = Some(s.id.clone()); println!("Fork criado: {} ({})", s.id, s.title); }
@@ -1223,11 +1657,11 @@ async fn cmd_repl(
                     }
                 }
                 "/export" => {
-                    let sid = match &current_session { Some(s)=>s.clone(), None=>{ println!("Nenhuma sessão ativa."); continue; } };
+                    let sid = match &current_session { Some(s)=>s.clone(), None=>{ println!("Nenhuma sessÃ£o ativa."); continue; } };
                     match aoryu_core::session::export_json(&sid) {
                         Ok(json) => {
                             let out = if arg.is_empty() { std::env::current_dir().unwrap_or_default().join(format!("{sid}.json")) } else { std::path::PathBuf::from(&arg) };
-                            match std::fs::write(&out, &json) { Ok(_) => println!("Sessão exportada: {}", out.display()), Err(e)=> println!("Erro ao salvar: {e}") }
+                            match std::fs::write(&out, &json) { Ok(_) => println!("SessÃ£o exportada: {}", out.display()), Err(e)=> println!("Erro ao salvar: {e}") }
                         }
                         Err(e) => println!("Erro ao exportar: {e}"),
                     }
@@ -1236,7 +1670,7 @@ async fn cmd_repl(
                     if arg.is_empty() { println!("Uso: /import <arquivo.json>"); continue; }
                     match std::fs::read_to_string(arg.trim()) {
                         Ok(text) => match aoryu_core::session::import_json(&text) {
-                            Ok(s) => { current_session = Some(s.id.clone()); println!("Sessão importada: {} ({})", s.id, s.title); }
+                            Ok(s) => { current_session = Some(s.id.clone()); println!("SessÃ£o importada: {} ({})", s.id, s.title); }
                             Err(e) => println!("Erro ao importar: {e}"),
                         },
                         Err(e) => println!("Erro ao ler arquivo: {e}"),
@@ -1261,13 +1695,13 @@ async fn cmd_repl(
                     for d in ["agents","skills","plugins","sessions","prompts"] { std::fs::create_dir_all(base.join(d))?; }
                     let readme = base.join("README.md");
                     if !readme.exists() {
-                        std::fs::write(&readme, "# .aoryu\n\nPasta local do projeto para o AORYU.\n\n- agents/: agentes locais do projeto (*.toml)\n- skills/: skills locais (*.md ou pasta/SKILL.md)\n- plugins/: plugins/manifests locais\n- sessions/: sessões locais (opcional)\n- prompts/: prompts locais\n")?;
+                        std::fs::write(&readme, "# .aoryu\n\nPasta local do projeto para o AORYU.\n\n- agents/: agentes locais do projeto (*.toml)\n- skills/: skills locais (*.md ou pasta/SKILL.md)\n- plugins/: plugins/manifests locais\n- sessions/: sessÃµes locais (opcional)\n- prompts/: prompts locais\n")?;
                     }
                     let gitignore = base.join(".gitignore");
                     if !gitignore.exists() {
                         std::fs::write(&gitignore, "sessions/\n*.log\n")?;
                     }
-                    // garante também estrutura global
+                    // garante tambÃ©m estrutura global
                     let _ = aoryu_core::ensure_dirs();
                     cfg = load_config()?;
                     println!("Projeto inicializado: {}", base.display());
@@ -1281,7 +1715,7 @@ async fn cmd_repl(
                 "/memory" => {
                     if arg.trim().eq_ignore_ascii_case("clear") || arg.trim().eq_ignore_ascii_case("reset") {
                         let path = aoryu_core::memory_md::clear_memory()?;
-                        println!("Memória global apagada: {}", path.display());
+                        println!("MemÃ³ria global apagada: {}", path.display());
                     } else {
                         println!("{}", aoryu_core::memory_md::for_display());
                     }
@@ -1290,7 +1724,7 @@ async fn cmd_repl(
                     if arg.is_empty() { println!("Uso: /remember <texto a guardar>"); }
                     else {
                         let path = aoryu_core::memory_md::append_memory(&arg)?;
-                        println!("Memória gravada em {} (vale para todas as sessões).", path.display());
+                        println!("MemÃ³ria gravada em {} (vale para todas as sessÃµes).", path.display());
                     }
                 }
                 "/paste" => {
@@ -1314,11 +1748,11 @@ async fn cmd_repl(
                             let agent_mode = if tools_on { AgentMode::from_str(&current_mode).or(Some(AgentMode::Build)) } else { None };
                             if current_model.is_none() { println!("Defina um modelo primeiro: /models ou /model <id>"); continue; }
                             if let Some(m) = agent_mode {
-                                let profile = match load_agent_profile(&current_agent) { Some(p)=>p, None=>{ println!("Agente não encontrado: {current_agent}. Use /agent"); continue; } };
+                                let profile = match load_agent_profile(&current_agent) { Some(p)=>p, None=>{ println!("Agente nÃ£o encontrado: {current_agent}. Use /agent"); continue; } };
                                 let ws_path = ws.as_ref().map(std::path::PathBuf::from).unwrap_or_else(workspace_root);
                                 let before = git_snapshot(&ws_path);
                                 match run_one_agent(&cfg, &profile, current_provider.as_deref(), current_model.as_deref(), Some(m), msg, None, auto_yes, ws.as_deref(), current_session.as_deref(), None, Some(default_event_sink())).await {
-                                    Ok(result) => { println!("\n{}", result.final_text); last_answer = result.final_text.clone(); if !result.tool_calls_made.is_empty() { eprintln!("[{} etapas · ferramentas: {}]", result.steps, result.tool_calls_made.join(", ")); } print_git_change_report(&ws_path, &before); }
+                                    Ok(result) => { println!("\n{}", result.final_text); last_answer = result.final_text.clone(); if !result.tool_calls_made.is_empty() { eprintln!("[{} etapas Â· ferramentas: {}]", result.steps, result.tool_calls_made.join(", ")); } print_git_change_report(&ws_path, &before); }
                                     Err(e) => { eprintln!("Erro: {e}"); }
                                 }
                             } else {
@@ -1326,7 +1760,7 @@ async fn cmd_repl(
                             }
                             continue;
                         }
-                        Err(e) => { println!("Não foi possível ler arquivo '{path}': {e}"); continue; }
+                        Err(e) => { println!("NÃ£o foi possÃ­vel ler arquivo '{path}': {e}"); continue; }
                     }
                 }
                 "/mcp" => {
@@ -1340,11 +1774,11 @@ async fn cmd_repl(
                         let tools = client.list_tools().context("tools/list")?;
                         println!("{}", serde_json::to_string_pretty(&tools).unwrap_or_else(|_| init.to_string()));
                     } else if let Some(rest) = arg.strip_prefix("call ") {
-                        // formato: <cmd> :: <tool> :: <json?>  (cmd pode ter espaços, então use :: como separador)
+                        // formato: <cmd> :: <tool> :: <json?>  (cmd pode ter espaÃ§os, entÃ£o use :: como separador)
                         let parts: Vec<&str> = rest.splitn(3, "::").map(|x| x.trim()).collect();
                         if parts.len() < 2 { println!("Uso: /mcp call <cmd> :: <tool> :: {{json args}}"); }
                         else {
-                            let args_json: serde_json::Value = if parts.len() == 3 && !parts[2].is_empty() { serde_json::from_str(parts[2]).context("json inválido")? } else { serde_json::json!({}) };
+                            let args_json: serde_json::Value = if parts.len() == 3 && !parts[2].is_empty() { serde_json::from_str(parts[2]).context("json invÃ¡lido")? } else { serde_json::json!({}) };
                             let (mut client, _init) = aoryu_agent::mcp::McpClient::start(parts[0]).context("handshake MCP")?;
                             let result = client.call_tool(parts[1], args_json)?;
                             println!("{}", aoryu_agent::mcp::extract_text(&result));
@@ -1372,11 +1806,11 @@ async fn cmd_repl(
                             let shown: String = text.chars().take(max).collect();
                             println!("Skill '{}' carregada de {} ({} chars).", name, p.display(), text.chars().count());
                             println!("---\n{}\n---", shown);
-                            // guarda como nota na memória da sessão via arquivo de sessão? não: apenas mostra.
-                            // dica prática: o usuário pode colar/usar como contexto; o agente também pode ler o arquivo.
+                            // guarda como nota na memÃ³ria da sessÃ£o via arquivo de sessÃ£o? nÃ£o: apenas mostra.
+                            // dica prÃ¡tica: o usuÃ¡rio pode colar/usar como contexto; o agente tambÃ©m pode ler o arquivo.
                             last_answer = shown;
                         }
-                        None => println!("Skill não encontrada: {name}"),
+                        None => println!("Skill nÃ£o encontrada: {name}"),
                     }
                 }
                 "/skills" => {
@@ -1399,33 +1833,37 @@ async fn cmd_repl(
                     let agents_md = workspace_root().join("AGENTS.md");
                     if agents_md.exists() { println!("AGENTS.md: {}", agents_md.display()); }
                     if found.is_empty() {
-                        println!("Nenhuma skill de diretório encontrada (procurei .opencode/skills e .claude/skills). Use o Agent Skill do OpenCode via /... quando disponível.");
+                        println!("Nenhuma skill de diretÃ³rio encontrada (procurei .opencode/skills e .claude/skills). Use o Agent Skill do OpenCode via /... quando disponÃ­vel.");
                     } else {
                         println!("Skills encontradas:");
                         for n in &found { println!("  - {n}"); }
                     }
-                    println!("Dica: peça ao agente 'use a skill <nome>' ou mencione a tarefa; a memória global fica em /memory.");
+                    println!("Dica: peÃ§a ao agente 'use a skill <nome>' ou mencione a tarefa; a memÃ³ria global fica em /memory.");
                 }
-                "/thinking" => {
-                    let v = arg.trim().to_ascii_lowercase();
-                    match v.as_str() {
-                        "" => println!("thinking atual: {thinking_mode} (use off|default|low|high|max|on)"),
-                        "on" | "default" => { thinking_mode = "default".into(); std::env::set_var("AORYU_THINKING_MODE", &thinking_mode); println!("thinking: default"); }
-                        "off" | "none" => { thinking_mode = "off".into(); std::env::set_var("AORYU_THINKING_MODE", &thinking_mode); println!("thinking: off"); }
-                        "low" | "high" | "max" => { thinking_mode = v.clone(); std::env::set_var("AORYU_THINKING_MODE", &thinking_mode); println!("thinking: {thinking_mode}"); }
-                        _ => println!("Uso: /thinking [off|default|low|high|max|on]"),
+                "/image" => {
+                    let a = arg.trim();
+                    if a.is_empty() || a.eq_ignore_ascii_case("list") {
+                        if pending_images.is_empty() { println!("Nenhuma imagem pendente. Uso: /image <caminho|url>"); }
+                        else { for (i,img) in pending_images.iter().enumerate() { println!("  {}. {}", i+1, img); } }
+                    } else if a.eq_ignore_ascii_case("clear") {
+                        pending_images.clear(); println!("Imagens pendentes removidas.");
+                    } else {
+                        let ok = if a.starts_with("http://") || a.starts_with("https://") || a.starts_with("data:") { true }
+                        else { std::path::Path::new(a).exists() || workspace_root().join(a).exists() };
+                        if !ok { println!("Imagem nÃ£o encontrada: {a}"); }
+                        else { pending_images.push(a.to_string()); println!("Imagem anexada ({} pendente). SerÃ¡ incluÃ­da na prÃ³xima mensagem.", pending_images.len()); }
                     }
                 }
                 "/thinking" => {
                     let v = arg.trim().to_ascii_lowercase();
                     let allowed = ["off","default","low","high","max","on"];
                     if v.is_empty() {
-                        let cur = cfg.models.thinking.clone();
-                        println!("thinking atual: {cur} (use /thinking off|default|low|high|max)");
+                        println!("thinking atual: {thinking_mode} (use off|default|low|high|max|on)");
                     } else if !allowed.contains(&v.as_str()) {
-                        println!("valor inválido: {v}. Use off|default|low|high|max");
+                        println!("valor inválido: {v}. Use off|default|low|high|max|on");
                     } else {
                         let normalized = if v == "on" { "default".to_string() } else { v.clone() };
+                        thinking_mode = normalized.clone();
                         cfg.models.thinking = normalized.clone();
                         cfg.save()?;
                         std::env::set_var("AORYU_THINKING_MODE", &normalized);
@@ -1439,7 +1877,7 @@ async fn cmd_repl(
                         current_model = Some(arg.clone());
                         cfg.models.default_model = arg.clone();
                         cfg.save()?;
-                        println!("Modelo padrão definido: {arg}");
+                        println!("Modelo padrÃ£o definido: {arg}");
                     }
                 }
                 "/providers" => {
@@ -1456,7 +1894,7 @@ async fn cmd_repl(
                     let mut cat = ModelCatalog::new();
                     let _ = cat.load_cache();
                     if cat.is_empty() {
-                        println!("Catálogo vazio. Buscando de models.dev (pode demorar)...");
+                        println!("CatÃ¡logo vazio. Buscando de models.dev (pode demorar)...");
                         let _ = cat.refresh_from_models_dev().await;
                         let _ = cat.save_cache();
                     }
@@ -1480,7 +1918,7 @@ async fn cmd_repl(
                             println!("{marker} {:>3}. {:28} {}", i+1, m.provider_id, m.id);
                         }
                         if items.len() > show.len() { println!("  ... {} mais (refine com /models <filtro>)", items.len() - show.len()); }
-                        print!("Selecione número (ou Enter para cancelar): ");
+                        print!("Selecione nÃºmero (ou Enter para cancelar): ");
                         let _ = std::io::stdout().flush();
                         let mut sel = String::new();
                         let _ = stdin.lock().read_line(&mut sel);
@@ -1494,7 +1932,7 @@ async fn cmd_repl(
                                 cfg.models.default_model = full.clone();
                                 cfg.save()?;
                                 println!("Modelo selecionado: {full}");
-                            } else { println!("Seleção inválida."); }
+                            } else { println!("SeleÃ§Ã£o invÃ¡lida."); }
                         } else if !sel.is_empty() {
                             // permite digitar o id direto
                             current_model = Some(sel.to_string());
@@ -1519,7 +1957,7 @@ async fn cmd_repl(
                         let mut b = String::new(); let _ = stdin.lock().read_line(&mut b); let b = b.trim();
                         if b.is_empty() { if default_base.is_empty() { None } else { Some(default_base) } } else { Some(b.to_string()) }
                     } else { Some(default_base) };
-                    print!("API key (vazio se não precisar / runtime local): ");
+                    print!("API key (vazio se nÃ£o precisar / runtime local): ");
                     let _ = std::io::stdout().flush();
                     let mut key = String::new(); let _ = stdin.lock().read_line(&mut key); let key = key.trim().to_string();
                     let mut creds = CredentialManager::new()?;
@@ -1527,7 +1965,7 @@ async fn cmd_repl(
                     cfg.save()?;
                     current_provider = Some(instance.provider.clone());
                     println!("Conta conectada: {} (provider={})", instance.id, instance.provider);
-                    // Teste rápido
+                    // Teste rÃ¡pido
                     match creds.get_secret(instance.credential_ref.as_deref().unwrap_or("")) {
                         Ok(Some(_)) => println!("Credencial salva."),
                         Ok(None) => println!("Sem credencial salva (ok para runtime local sem auth)."),
@@ -1540,20 +1978,30 @@ async fn cmd_repl(
             continue;
         }
 
-        // Mensagem normal: roda como agente de código.
+        // Mensagem normal: roda como agente de cÃ³digo.
         if current_model.is_none() {
-            println!("Defina um modelo primeiro: /models ou /model <id> (e /connect se não houver conta).");
+            println!("Defina um modelo primeiro: /models ou /model <id> (e /connect se nÃ£o houver conta).");
             continue;
         }
         let agent_mode = if tools_on { AgentMode::from_str(&current_mode).or(Some(AgentMode::Build)) } else { None };
         if let Some(m) = agent_mode {
             let profile = match load_agent_profile(&current_agent) {
                 Some(p) => p,
-                None => { println!("Agente não encontrado: {current_agent}. Use /agent"); continue; }
+                None => { println!("Agente nÃ£o encontrado: {current_agent}. Use /agent"); continue; }
             };
             let ws_path = ws.as_ref().map(std::path::PathBuf::from).unwrap_or_else(workspace_root);
             let before = git_snapshot(&ws_path);
-            match run_one_agent(&cfg, &profile, current_provider.as_deref(), current_model.as_deref(), Some(m), line.clone(), None, auto_yes, ws.as_deref(), current_session.as_deref(), None, Some(default_event_sink())).await {
+            let mut msg_text = line.clone();
+            if !pending_images.is_empty() {
+                msg_text.push_str("
+
+[imagens anexadas]
+");
+                for img in &pending_images { msg_text.push_str(&format!("- {img}
+")); }
+                pending_images.clear();
+            }
+            match run_one_agent(&cfg, &profile, current_provider.as_deref(), current_model.as_deref(), Some(m), msg_text, None, auto_yes, ws.as_deref(), current_session.as_deref(), None, Some(default_event_sink())).await {
                 Ok(result) => {
                     // Mostrar resumo final em markdown
                     println!("\n---\n**Resumo Final**\n{}", result.final_text);
@@ -1561,7 +2009,7 @@ async fn cmd_repl(
                     last_answer = result.final_text.clone();
                     // Mostrar etapas e ferramentas
                     if !result.tool_calls_made.is_empty() {
-                        eprintln!("[{} etapas · ferramentas: {}]", result.steps, result.tool_calls_made.join(", "));
+                        eprintln!("[{} etapas Â· ferramentas: {}]", result.steps, result.tool_calls_made.join(", "));
                     } else {
                         eprintln!("[{} etapa(s)]", result.steps);
                     }
@@ -1598,7 +2046,7 @@ async fn cmd_chat(
     if let Some(m) = agent_mode {
         let cfg = load_config()?;
         let profile = load_agent_profile(&agent_id)
-            .context(format!("agente não encontrado: {agent_id} (use `aoryu agent list`)"))?;
+            .context(format!("agente nÃ£o encontrado: {agent_id} (use `aoryu agent list`)"))?;
         let ws_path = workspace.as_ref().map(std::path::PathBuf::from).unwrap_or_else(workspace_root);
         let before = git_snapshot(&ws_path);
         let result = run_one_agent(
@@ -1621,7 +2069,7 @@ async fn cmd_chat(
         println!("---\n");
         // Mostrar etapas e ferramentas
         if !result.tool_calls_made.is_empty() {
-            eprintln!("[{} etapas · ferramentas: {}]", result.steps, result.tool_calls_made.join(", "));
+            eprintln!("[{} etapas Â· ferramentas: {}]", result.steps, result.tool_calls_made.join(", "));
         } else {
             eprintln!("[{} etapa(s)]", result.steps);
         }
@@ -1636,7 +2084,7 @@ async fn cmd_chat(
     let _ = catalog.load_cache();
     let gateway = ApiGateway::new(cfg.clone(), creds).with_catalog(Arc::new(tokio::sync::Mutex::new(catalog)));
 
-    // Resolve instância: flag > padrão do config > primeira conta habilitada.
+    // Resolve instÃ¢ncia: flag > padrÃ£o do config > primeira conta habilitada.
     let instance = resolve_instance(&cfg, provider.as_deref())
         .context("nenhuma conta configurada. Rode `aoryu accounts add <provedor>` primeiro")?
         .clone();
@@ -1646,7 +2094,7 @@ async fn cmd_chat(
         .or_else(|| if !cfg.models.default_model.is_empty() { Some(cfg.models.default_model.clone()) } else { None })
         .context("nenhum modelo definido. Use --model <id> ou `aoryu models use <provedor/modelo>`")?;
 
-    // Sessão: carrega (ou cria) e monta o histórico enviado.
+    // SessÃ£o: carrega (ou cria) e monta o histÃ³rico enviado.
     let mut sess: Option<session::Session> = None;
     let mut prior: Vec<ChatMessage> = Vec::new();
     if let Some(sid) = &session_id {
@@ -1676,7 +2124,7 @@ async fn cmd_chat(
         }
     };
     messages.push(ChatMessage::user(user_msg));
-    // Compactação: limite explícito > contexto do modelo no catálogo (≈4 chars/token) > 200k.
+    // CompactaÃ§Ã£o: limite explÃ­cito > contexto do modelo no catÃ¡logo (â‰ˆ4 chars/token) > 200k.
     let limit = max_context_chars.unwrap_or_else(|| {
         gateway_catalog_context(&gateway, &instance.provider, &model_id).map(|c| (c.saturating_mul(4)) as usize).unwrap_or(200_000)
     });
@@ -1689,7 +2137,7 @@ async fn cmd_chat(
     let memory_path = dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("aoryu").join("MEMORY.md");
     if let Ok(memory_content) = std::fs::read_to_string(&memory_path) {
         if !memory_content.trim().is_empty() {
-            eprintln!("[memória carregada: {}]", memory_path.display());
+            eprintln!("[memÃ³ria carregada: {}]", memory_path.display());
         }
     }
     let mut req = ChatRequest::new(&model_id, compacted);
@@ -1704,8 +2152,8 @@ async fn cmd_chat(
     let tokens_streamed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let ts = tokens_streamed.clone();
     if stream {
-        // Streaming incremental real: deltas chegam à tela conforme gerados;
-        // raciocínio (<think>/reasoning_content) vai para stderr com marca.
+        // Streaming incremental real: deltas chegam Ã  tela conforme gerados;
+        // raciocÃ­nio (<think>/reasoning_content) vai para stderr com marca.
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let acc = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let acc2 = acc.clone();
@@ -1749,7 +2197,7 @@ async fn cmd_chat(
         let resp = gateway.chat(&instance, &req).await?;
         println!("{}", resp.text);
         if let Some(u) = resp.usage.input_tokens {
-            eprintln!("[tokens entrada={u} saída={}]", resp.usage.output_tokens.unwrap_or(0));
+            eprintln!("[tokens entrada={u} saÃ­da={}]", resp.usage.output_tokens.unwrap_or(0));
         }
         answer_text = Some(resp.text.clone());
     }
@@ -1765,14 +2213,14 @@ async fn cmd_chat(
         s.provider_id = instance.provider.clone();
         s.model_id = model_id.clone();
         session::save(&s)?;
-        eprintln!("[sessão {} salva · {} mensagens]", &s.id[..8.min(s.id.len())], s.messages.len());
+        eprintln!("[sessÃ£o {} salva Â· {} mensagens]", &s.id[..8.min(s.id.len())], s.messages.len());
     }
     Ok(())
 }
 
 fn gateway_catalog_context(gateway: &ApiGateway, provider: &str, model: &str) -> Option<u64> {
-    // O catÃ¡logo Ã© carregado em cmd_chat; aqui apenas reutilizamos via arquivo
-    // da sessÃ£o de gateway nÃ£o Ã© trivial â€” buscamos no cache em disco (barato o bastante).
+    // O catÃƒÂ¡logo ÃƒÂ© carregado em cmd_chat; aqui apenas reutilizamos via arquivo
+    // da sessÃƒÂ£o de gateway nÃƒÂ£o ÃƒÂ© trivial Ã¢â‚¬â€ buscamos no cache em disco (barato o bastante).
     let _ = (gateway, provider, model);
     let mut cat = ModelCatalog::new();
     let _ = cat.load_cache();
@@ -1811,8 +2259,8 @@ fn add_account_flow(
     let reg = load_registry();
     let descriptor = reg.get(provider).cloned();
     if provider != "custom" && descriptor.is_none() {
-        // Permite provedores ainda nÃ£o catalogados como customizados.
-        eprintln!("Aviso: '{provider}' nÃ£o estÃ¡ no catÃ¡logo builtin; serÃ¡ registrado como endpoint personalizado.");
+        // Permite provedores ainda nÃƒÂ£o catalogados como customizados.
+        eprintln!("Aviso: '{provider}' nÃƒÂ£o estÃƒÂ¡ no catÃƒÂ¡logo builtin; serÃƒÂ¡ registrado como endpoint personalizado.");
     }
     let account_name = name.unwrap_or_else(|| "Main".to_string());
     let instance_id = instance_opt.unwrap_or_else(|| {
@@ -1825,17 +2273,17 @@ fn add_account_flow(
     });
     // Unicidade
     if cfg.providers.instances.iter().any(|i| i.id == instance_id) {
-        anyhow::bail!("instÃ¢ncia '{instance_id}' jÃ¡ existe. Use --instance <novo-id>.");
+        anyhow::bail!("instÃƒÂ¢ncia '{instance_id}' jÃƒÂ¡ existe. Use --instance <novo-id>.");
     }
 
     let mut secret: Option<String> = api_key;
     let mut env_name = env_var;
     if secret.is_none() && env_name.is_none() {
-        // Interativo apenas quando hÃ¡ TTY; em CI falha com mensagem clara.
+        // Interativo apenas quando hÃƒÂ¡ TTY; em CI falha com mensagem clara.
         let from_env = std::env::var(format!("{}_API_KEY", provider.to_ascii_uppercase().replace('-', "_")));
         if let Ok(v) = from_env {
             secret = Some(v);
-            println!("Chave obtida da variÃ¡vel de ambiente.");
+            println!("Chave obtida da variÃƒÂ¡vel de ambiente.");
         } else {
             let entered = prompt_line(&format!("API key para {provider} (Enter para pular/env var): "));
             if !entered.is_empty() {
@@ -1845,7 +2293,7 @@ fn add_account_flow(
     }
     if env_name.is_none() {
         if let Some(sec) = &secret {
-            // Se o usuÃ¡rio passou via env explicitamente, mantemos referÃªncia.
+            // Se o usuÃƒÂ¡rio passou via env explicitamente, mantemos referÃƒÂªncia.
             let _ = sec;
         }
     }
@@ -1861,7 +2309,7 @@ fn add_account_flow(
     }
     cfg.providers.instances.push(inst.clone());
     cfg.save()?;
-    // ReferÃªncia para env_var fica no CredentialManager; limpa variÃ¡vel temporÃ¡ria.
+    // ReferÃƒÂªncia para env_var fica no CredentialManager; limpa variÃƒÂ¡vel temporÃƒÂ¡ria.
     let _ = &mut env_name;
     Ok(inst)
 }
@@ -1871,7 +2319,7 @@ async fn test_instance(cfg: &AoryuConfig, creds: CredentialManager, instance: &P
     let ctx = gateway.build_context(instance).await?;
     let adapter = gateway.adapter_for(instance);
     let report = adapter.validate_connection(&ctx).await?;
-    println!("{}: {} â€” {} (latÃªncia {:?} ms, {} modelos)", instance.id, report.status.as_str(), report.message, report.latency_ms, report.models_found);
+    println!("{}: {} Ã¢â‚¬â€ {} (latÃƒÂªncia {:?} ms, {} modelos)", instance.id, report.status.as_str(), report.message, report.latency_ms, report.models_found);
     Ok(())
 }
 
@@ -1883,10 +2331,10 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
             if connected {
                 println!("Contas conectadas/configuradas:");
                 if cfg.providers.instances.is_empty() {
-                    println!("  (nenhuma) â€” use `aoryu providers add <provedor>`");
+                    println!("  (nenhuma) Ã¢â‚¬â€ use `aoryu providers add <provedor>`");
                 }
                 for inst in &cfg.providers.instances {
-                    println!("  {} ({}) â€” {}", inst.id, inst.provider, if inst.enabled { "habilitado" } else { "desabilitado" });
+                    println!("  {} ({}) Ã¢â‚¬â€ {}", inst.id, inst.provider, if inst.enabled { "habilitado" } else { "desabilitado" });
                 }
             } else {
                 println!("PROVEDORES NO REGISTRY ({}):\n", reg.len());
@@ -1899,12 +2347,12 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
                         p.default_base_url.clone().unwrap_or_default()
                     );
                 }
-                println!("\nEstados: catalog_only Â· planned Â· experimental Â· partial Â· fully_tested Â· deprecated");
-                println!("Apenas provedores com adaptador real executam inferÃªncia; os demais aguardam integraÃ§Ã£o.");
+                println!("\nEstados: catalog_only Ã‚Â· planned Ã‚Â· experimental Ã‚Â· partial Ã‚Â· fully_tested Ã‚Â· deprecated");
+                println!("Apenas provedores com adaptador real executam inferÃƒÂªncia; os demais aguardam integraÃƒÂ§ÃƒÂ£o.");
             }
         }
         ProvidersAction::Catalog => {
-            println!("CatÃ¡logo de provedores ({} entradas):\n", reg.len());
+            println!("CatÃƒÂ¡logo de provedores ({} entradas):\n", reg.len());
             let mut cats: Vec<&str> = reg.list().iter().map(|p| p.category.as_str()).collect();
             cats.sort();
             cats.dedup();
@@ -1923,7 +2371,7 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
                 println!("Nenhum provedor encontrado para '{query}'.");
             } else {
                 for p in results {
-                    println!("{} â€” {} [{}] {}", p.id, p.name, p.status.as_str(), p.description);
+                    println!("{} Ã¢â‚¬â€ {} [{}] {}", p.id, p.name, p.status.as_str(), p.description);
                 }
             }
         }
@@ -1939,16 +2387,16 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
                 };
                 let mut creds = CredentialManager::new()?;
                 let inst = add_account_flow(&mut cfg, &mut creds, &format!("custom-{}", cname.to_ascii_lowercase().replace(' ', "-")), Some(cname), Some(curl), region, ckey, env_var, instance)?;
-                println!("Provedor customizado '{}' adicionado como instÃ¢ncia '{}'.", inst.provider, inst.id);
+                println!("Provedor customizado '{}' adicionado como instÃƒÂ¢ncia '{}'.", inst.provider, inst.id);
             } else {
                 let mut creds = CredentialManager::new()?;
                 let inst = add_account_flow(&mut cfg, &mut creds, &provider, name, base_url, region, api_key, env_var, instance)?;
                 println!("Conta '{}' ({}) adicionada.", inst.id, inst.provider);
-                println!("Teste a conexÃ£o: aoryu providers test {}", inst.id);
+                println!("Teste a conexÃƒÂ£o: aoryu providers test {}", inst.id);
             }
         }
         ProvidersAction::Connect { provider, name, base_url, region, api_key, env_var, instance } => {
-            // `connect` = add + teste de conexÃ£o (seÃ§Ã£o 22 do prompt).
+            // `connect` = add + teste de conexÃƒÂ£o (seÃƒÂ§ÃƒÂ£o 22 do prompt).
             let target_id = instance.clone().unwrap_or_else(|| provider.clone());
             Box::pin(cmd_providers(ProvidersAction::Add { provider, name, base_url, region, api_key, env_var, instance })).await?;
             let cfg2 = load_config()?;
@@ -1956,7 +2404,7 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
             match resolve_instance(&cfg2, Some(&target_id)) {
                 Some(inst) => {
                     let inst = inst.clone();
-                    println!("Testando conexÃ£oâ€¦");
+                    println!("Testando conexÃƒÂ£oÃ¢â‚¬Â¦");
                     test_instance(&cfg2, creds, &inst).await?;
                 }
                 None => println!("Conta criada; teste depois com `aoryu providers test {target_id}`."),
@@ -1970,7 +2418,7 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
                     test_instance(&cfg, creds, &inst).await?;
                 }
                 None => {
-                    // Tenta testar por provider_id com base_url padrÃ£o (sem conta salva).
+                    // Tenta testar por provider_id com base_url padrÃƒÂ£o (sem conta salva).
                     match reg.get(&target) {
                         Some(d) => {
                             let mut inst = ProviderInstance::new(target.clone(), target.clone(), "test");
@@ -1978,7 +2426,7 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
                             inst.credential_ref = None;
                             test_instance(&cfg, creds, &inst).await?;
                         }
-                        None => anyhow::bail!("provedor/instÃ¢ncia nÃ£o encontrado: {target}"),
+                        None => anyhow::bail!("provedor/instÃƒÂ¢ncia nÃƒÂ£o encontrado: {target}"),
                     }
                 }
             }
@@ -1986,14 +2434,14 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
         ProvidersAction::Refresh => {
             let mut catalog = load_catalog().await;
             match catalog.refresh_from_models_dev().await {
-                Ok(n) => println!("models.dev: {n} modelos sincronizados. Total no catÃ¡logo: {}", catalog.len()),
+                Ok(n) => println!("models.dev: {n} modelos sincronizados. Total no catÃƒÂ¡logo: {}", catalog.len()),
                 Err(e) => println!("models.dev: {e}"),
             }
         }
         ProvidersAction::Info { provider } => {
             match reg.get(&provider) {
                 Some(d) => {
-                    println!("{} â€” {}", d.id, d.name);
+                    println!("{} Ã¢â‚¬â€ {}", d.id, d.name);
                     println!("  categoria: {}", d.category.label());
                     println!("  status: {}", d.status.as_str());
                     println!("  website: {}", d.website);
@@ -2003,14 +2451,14 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
                     println!("  auth: {}", d.auth_methods.join(", "));
                     println!("  modalidades: {:?}", d.modalities.iter().map(|m| m.as_str()).collect::<Vec<_>>());
                     println!("  descoberta: {}", d.discovery);
-                    println!("  gateway: {} Â· requer deployment: {}", d.is_gateway, d.requires_deployment);
+                    println!("  gateway: {} Ã‚Â· requer deployment: {}", d.is_gateway, d.requires_deployment);
                     let accounts: Vec<_> = cfg.providers.instances.iter().filter(|i| i.provider == provider).collect();
                     println!("  contas configuradas: {}", accounts.len());
                     for a in accounts {
                         println!("    - {} ({})", a.id, a.account_name);
                     }
                 }
-                None => anyhow::bail!("provedor nÃ£o encontrado no catÃ¡logo: {provider}"),
+                None => anyhow::bail!("provedor nÃƒÂ£o encontrado no catÃƒÂ¡logo: {provider}"),
             }
         }
         ProvidersAction::Status => {
@@ -2018,7 +2466,7 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
                 println!("Nenhuma conta configurada.");
             } else {
                 for inst in &cfg.providers.instances {
-                    println!("{} ({}) â€” {}", inst.id, inst.provider, if inst.enabled { "habilitado" } else { "desabilitado" });
+                    println!("{} ({}) Ã¢â‚¬â€ {}", inst.id, inst.provider, if inst.enabled { "habilitado" } else { "desabilitado" });
                 }
             }
         }
@@ -2031,7 +2479,7 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
                 }
             }
             if !found {
-                anyhow::bail!("instÃ¢ncia nÃ£o encontrada: {target}");
+                anyhow::bail!("instÃƒÂ¢ncia nÃƒÂ£o encontrada: {target}");
             }
             cfg.save()?;
             println!("'{target}' desabilitado (credencial preservada; use `remove` para apagar).");
@@ -2040,7 +2488,7 @@ async fn cmd_providers(action: ProvidersAction) -> Result<()> {
             let before = cfg.providers.instances.len();
             cfg.providers.instances.retain(|i| i.id != target && i.provider != target);
             if cfg.providers.instances.len() == before {
-                anyhow::bail!("instÃ¢ncia nÃ£o encontrada: {target}");
+                anyhow::bail!("instÃƒÂ¢ncia nÃƒÂ£o encontrada: {target}");
             }
             let mut creds = CredentialManager::new()?;
             let _ = creds.remove(&format!("credential:{target}"));
@@ -2064,11 +2512,11 @@ async fn cmd_accounts(action: AccountsAction) -> Result<()> {
                 let entry = inst.credential_ref.as_deref().and_then(|r| creds.get_entry(r));
                 let fp = entry.and_then(|e| e.fingerprint.clone());
                 println!(
-                    "{} ({}) conta='{}' auth={} fingerprint={} padrÃ£o={}",
+                    "{} ({}) conta='{}' auth={} fingerprint={} padrÃƒÂ£o={}",
                     inst.id,
                     inst.provider,
                     inst.account_name,
-                    entry.map(|e| e.auth_method.as_str()).unwrap_or("â€”"),
+                    entry.map(|e| e.auth_method.as_str()).unwrap_or("Ã¢â‚¬â€"),
                     mask_fingerprint(&fp),
                     inst.is_default_account
                 );
@@ -2087,7 +2535,7 @@ async fn cmd_accounts(action: AccountsAction) -> Result<()> {
                     let inst = inst.clone();
                     test_instance(&cfg, creds, &inst).await?;
                 }
-                None => anyhow::bail!("conta nÃ£o encontrada: {account}"),
+                None => anyhow::bail!("conta nÃƒÂ£o encontrada: {account}"),
             }
         }
         AccountsAction::SetDefault { account } => {
@@ -2100,16 +2548,16 @@ async fn cmd_accounts(action: AccountsAction) -> Result<()> {
                 }
             }
             if !found {
-                anyhow::bail!("conta nÃ£o encontrada: {account}");
+                anyhow::bail!("conta nÃƒÂ£o encontrada: {account}");
             }
             cfg.save()?;
-            println!("Conta padrÃ£o definida: {account}");
+            println!("Conta padrÃƒÂ£o definida: {account}");
         }
         AccountsAction::Remove { account } => {
             let before = cfg.providers.instances.len();
             cfg.providers.instances.retain(|i| i.id != account);
             if cfg.providers.instances.len() == before {
-                anyhow::bail!("conta nÃ£o encontrada: {account}");
+                anyhow::bail!("conta nÃƒÂ£o encontrada: {account}");
             }
             let mut creds = CredentialManager::new()?;
             let _ = creds.remove(&format!("credential:{account}"));
@@ -2124,8 +2572,8 @@ async fn cmd_accounts(action: AccountsAction) -> Result<()> {
 // Models / Catalog
 // ---------------------------------------------------------------------------
 
-/// Baixa um GGUF do Hugging Face (resumÃ­vel via curl) para o diretÃ³rio local
-/// padrÃ£o (`[models] local_model_dirs[0]` ou `~/models`).
+/// Baixa um GGUF do Hugging Face (resumÃƒÂ­vel via curl) para o diretÃƒÂ³rio local
+/// padrÃƒÂ£o (`[models] local_model_dirs[0]` ou `~/models`).
 async fn cmd_models_download(cfg: &AoryuConfig, repo_quant: &str, file_override: Option<&str>) -> Result<()> {
     let (repo, quant) = match repo_quant.rsplit_once(':') {
         Some((r, q)) if !q.is_empty() && !r.contains(' ') => (r.to_string(), Some(q.to_string())),
@@ -2176,13 +2624,13 @@ async fn cmd_models_download(cfg: &AoryuConfig, repo_quant: &str, file_override:
     std::fs::create_dir_all(&dir)?;
     let dest = dir.join(&file_name);
     let dl_url = format!("https://huggingface.co/{repo}/resolve/main/{rfilename}");
-    println!("Baixando {rfilename} â†’ {}", dest.display());
+    println!("Baixando {rfilename} Ã¢â€ â€™ {}", dest.display());
     let status = std::process::Command::new("curl")
         .args(["-L", "-C", "-", "--retry", "5", "--retry-delay", "5", "-o"])
         .arg(&dest)
         .arg(&dl_url)
         .status()
-        .context("curl nÃ£o encontrado no PATH (instale curl ou use `hf download`)")?;
+        .context("curl nÃƒÂ£o encontrado no PATH (instale curl ou use `hf download`)")?;
     if !status.success() {
         anyhow::bail!("curl falhou com exit {:?}", status.code());
     }
@@ -2192,9 +2640,107 @@ async fn cmd_models_download(cfg: &AoryuConfig, repo_quant: &str, file_override:
             eprintln!("AVISO: tamanho final {got} difere do esperado {exp} (download pode estar incompleto; rode de novo para resumir).");
         }
     }
-    println!("Download concluÃ­do: {}", dest.display());
-    println!("PrÃ³ximo: aoryu models scan Â· aoryu models load {} --auto-fit", dest.display());
+    println!("Download concluÃƒÂ­do: {}", dest.display());
+    println!("PrÃƒÂ³ximo: aoryu models scan Ã‚Â· aoryu models load {} --auto-fit", dest.display());
     Ok(())
+}
+
+fn pick_instance(cfg: &AoryuConfig, provider_hint: Option<&str>) -> Result<ProviderInstance> {
+    if let Some(hint) = provider_hint {
+        if let Some(inst) = cfg.providers.instances.iter().find(|p| p.id == hint || p.provider == hint) {
+            return Ok(inst.clone());
+        }
+        anyhow::bail!("provider/inst?ncia n?o encontrada: {hint}");
+    }
+    if let Some(inst) = cfg.default_instance() { return Ok(inst.clone()); }
+    if let Some(inst) = cfg.providers.instances.first() { return Ok(inst.clone()); }
+    anyhow::bail!("nenhum provider configurado. Use oryu providers add <provider> --api-key ...")
+}
+
+async fn cmd_image(action: ImageAction) -> Result<()> {
+    let cfg = load_config()?;
+    match action {
+        ImageAction::Generate { prompt, model, provider, size, quality, n, response_format, out } => {
+            let instance = pick_instance(&cfg, provider.as_deref())?;
+            let model = model
+                .or_else(|| cfg.models.default_model.clone().into())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "dall-e-3".to_string());
+            let creds = CredentialManager::new()?;
+            let gw = ApiGateway::new(cfg.clone(), creds);
+            let mut req = aoryu_core::ImageGenerationRequest::new(model.clone(), prompt);
+            req.size = size;
+            req.quality = quality;
+            req.n = n;
+            req.response_format = response_format;
+            let resp = gw.generate_image(&instance, &req).await
+                .with_context(|| format!("falha ao gerar imagem via {} ({})", instance.provider, model))?;
+            if resp.images.is_empty() {
+                println!("(nenhuma imagem retornada)");
+                return Ok(());
+            }
+            std::fs::create_dir_all(".aoryu").ok();
+            for (i, img) in resp.images.iter().enumerate() {
+                if let Some(url) = &img.url {
+                    println!("image[{i}] url: {url}");
+                }
+                if let Some(b64) = &img.b64_json {
+                    use base64::Engine as _;
+                    let bytes = base64::engine::general_purpose::STANDARD.decode(b64)
+                        .context("b64_json inv?lido na resposta")?;
+                    let path = if let Some(ref o) = out {
+                        if resp.images.len() == 1 { o.clone() } else { format!("{o}.{i}.png") }
+                    } else {
+                        format!(".aoryu/generated-image-{}-{i}.png", chrono::Utc::now().format("%Y%m%d-%H%M%S"))
+                    };
+                    std::fs::write(&path, &bytes).with_context(|| format!("falha ao salvar {path}"))?;
+                    println!("image[{i}] salvo em: {path}");
+                }
+                if let Some(rp) = &img.revised_prompt {
+                    println!("image[{i}] revised_prompt: {rp}");
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn cmd_audio(action: AudioAction) -> Result<()> {
+    let cfg = load_config()?;
+    match action {
+        AudioAction::Speak { text, model, provider, voice, format, speed, instructions, out } => {
+            let instance = pick_instance(&cfg, provider.as_deref())?;
+            let model = model.unwrap_or_else(|| "tts-1".to_string());
+            let creds = CredentialManager::new()?;
+            let gw = ApiGateway::new(cfg.clone(), creds);
+            let mut req = aoryu_core::AudioSpeechRequest::new(model.clone(), text);
+            req.voice = voice;
+            req.format = format.clone();
+            req.speed = speed;
+            req.instructions = instructions;
+            let resp = gw.generate_speech(&instance, &req).await
+                .with_context(|| format!("falha ao gerar ?udio via {} ({})", instance.provider, model))?;
+            let ext = resp.format.clone().unwrap_or_else(|| format.clone().unwrap_or_else(|| "mp3".to_string()));
+            let path = out.unwrap_or_else(|| format!(".aoryu/generated-audio-{}.{}", chrono::Utc::now().format("%Y%m%d-%H%M%S"), ext));
+            if let Some(parent) = std::path::Path::new(&path).parent() { std::fs::create_dir_all(parent).ok(); }
+            std::fs::write(&path, &resp.audio).with_context(|| format!("falha ao salvar {path}"))?;
+            println!("?udio salvo em: {path} ({} bytes, {})", resp.audio.len(), resp.mime.clone().unwrap_or_default());
+            Ok(())
+        }
+        AudioAction::Transcribe { file, model, provider, language, prompt } => {
+            let instance = pick_instance(&cfg, provider.as_deref())?;
+            let model = model.unwrap_or_else(|| "whisper-1".to_string());
+            let bytes = std::fs::read(&file).with_context(|| format!("falha ao ler arquivo: {file}"))?;
+            let filename = std::path::Path::new(&file).file_name().and_then(|s| s.to_str()).unwrap_or("audio.bin").to_string();
+            let creds = CredentialManager::new()?;
+            let gw = ApiGateway::new(cfg.clone(), creds);
+            let req = aoryu_core::AudioTranscriptionRequest { model: model.clone(), filename, audio: bytes, language, prompt, temperature: None, provider_options: Default::default() };
+            let resp = gw.transcribe_audio(&instance, &req).await
+                .with_context(|| format!("falha ao transcrever via {} ({})", instance.provider, model))?;
+            println!("{}", resp.text);
+            Ok(())
+        }
+    }
 }
 
 fn cmd_engine(action: EngineAction) -> Result<()> {
@@ -2202,25 +2748,109 @@ fn cmd_engine(action: EngineAction) -> Result<()> {
         EngineAction::Info { model } => {
             let path = std::path::Path::new(&model);
             let g = aoryu_engine::GgufFile::open(path)
-                .with_context(|| format!("nÃ£o foi possÃ­vel abrir o GGUF {model}"))?;
+                .with_context(|| format!("nÃƒÂ£o foi possÃƒÂ­vel abrir o GGUF {model}"))?;
             let cfg = aoryu_engine::ModelConfig::from_gguf(&g)?;
-            println!("GGUF v{} â€” {} ({} bytes)", g.version, model, g.data.len());
+            println!("GGUF v{} Ã¢â‚¬â€ {} ({} bytes)", g.version, model, g.data.len());
             println!(
-                "  arquitetura: {} Â· {} camadas Â· {} dim Â· {} FF Â· {} heads ({} KV) Â· head_dim {} Â· ctx {} Â· rope_theta {}",
+                "  arquitetura: {} Ã‚Â· {} camadas Ã‚Â· {} dim Ã‚Â· {} FF Ã‚Â· {} heads ({} KV) Ã‚Â· head_dim {} Ã‚Â· ctx {} Ã‚Â· rope_theta {}",
                 cfg.architecture, cfg.n_layer, cfg.n_embd, cfg.n_ff, cfg.n_head, cfg.n_head_kv, cfg.head_dim, cfg.context_length, cfg.rope_theta
             );
-            println!("  vocabulÃ¡rio: {} tokens Â· eos={:?}", cfg.vocab_size, g.meta_u64("tokenizer.ggml.eos_token_id"));
+            println!("  vocabulÃƒÂ¡rio: {} tokens Ã‚Â· eos={:?}", cfg.vocab_size, g.meta_u64("tokenizer.ggml.eos_token_id"));
             let mut by_type: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
             for t in &g.tensors {
                 *by_type.entry(t.ty.name()).or_insert(0) += 1;
             }
             println!("  tensores: {} ({:?})", g.tensors.len(), by_type);
-            println!("  motor nativo (aoryu-engine): CPU, Qwen2/Llama, quantizaÃ§Ãµes F32/F16/Q4_K/Q6_K/Q8_0/Q4_0");
+            println!("  motor nativo (aoryu-engine): CPU, Qwen2/Llama, quantizaÃƒÂ§ÃƒÂµes F32/F16/Q4_K/Q6_K/Q8_0/Q4_0");
             for t in &g.tensors {
                 if t.name.starts_with("blk.0.") || t.name == "token_embd.weight" || t.name == "output.weight" {
                     println!("    {} {:?} {}", t.name, t.dims, t.ty.name());
                 }
             }
+        }
+        EngineAction::Inspect { model } => {
+            let path = std::path::Path::new(&model);
+            let g = aoryu_engine::GgufFile::open(path)
+                .with_context(|| format!("nao foi possivel abrir o GGUF {model}"))?;
+            println!("GGUF v{} - {} ({} bytes)", g.version, model, g.data.len());
+            let arch = g.meta_str("general.architecture").unwrap_or("?").to_string();
+            println!("  arquitetura: {arch} | nome: {:?}", g.meta_str("general.name"));
+            let mut keys: Vec<&String> = g.metadata.keys().collect();
+            keys.sort();
+            println!("  metadados ({} chaves):", keys.len());
+            for k in keys {
+                if k.contains("tokens") || k.contains("merges") || k.contains("scores") {
+                    continue;
+                }
+                println!("    {k} = {}", g.metadata[k].summary());
+            }
+            let mut total_elems: u64 = 0;
+            let mut by_ty: std::collections::BTreeMap<String, (usize, u64, usize)> = Default::default();
+            for t in &g.tensors {
+                total_elems += t.n_elements;
+                let e = by_ty.entry(t.ty.name()).or_insert((0, 0, 0));
+                e.0 += 1;
+                e.1 += t.n_elements;
+                e.2 += t.byte_size;
+            }
+            println!("  tensores: {} | parametros: {} ({:.3}B)", g.tensors.len(), total_elems, total_elems as f64 / 1e9);
+            for (ty, (n, elems, bytes)) in &by_ty {
+                println!("    {ty}: {n} tensores, {elems} elementos, {:.2} MiB", *bytes as f64 / 1048576.0);
+            }
+            for t in &g.tensors {
+                if t.name.starts_with("blk.0.") || t.name.starts_with("blk.3.") || t.name == "token_embd.weight" || t.name == "output.weight" {
+                    println!("    {} {:?} {} ({:.2} MiB)", t.name, t.dims, t.ty.name(), t.byte_size as f64 / 1048576.0);
+                }
+            }
+            match aoryu_engine::ModelConfig::from_gguf(&g) {
+                Ok(cfg) => println!("  motor nativo: EXECUTAVEL ({} camadas, dim {}, ctx {}, vocab {})", cfg.n_layer, cfg.n_embd, cfg.context_length, cfg.vocab_size),
+                Err(e) => println!("  motor nativo: NAO executavel ainda ({e}); dados acima servem p/ extracao/destilacao"),
+            }
+        }
+        EngineAction::Quantize { input, output, qtype } => {
+            let kind = aoryu_engine::QuantizeKind::parse(&qtype)
+                .ok_or_else(|| anyhow::anyhow!("--type invalido: '{qtype}' (use q4_k|q6_k|q4_k_m|q8_0|q4_0)"))?;
+            let t0 = std::time::Instant::now();
+            let rep = aoryu_engine::quantize_gguf(std::path::Path::new(&input), std::path::Path::new(&output), kind)
+                .with_context(|| format!("falha ao quantizar {input}"))?;
+            println!("Quantizado ({}) -> {}", kind.label(), output);
+            println!("  entrada: {:.2} MiB | saida: {:.2} MiB | parametros: {:.3}B | tempo: {:.1}s", rep.input_bytes as f64 / 1048576.0, rep.output_bytes as f64 / 1048576.0, rep.total_params as f64 / 1e9, t0.elapsed().as_secs_f64());
+            let mut types: Vec<_> = rep.by_out_type.iter().collect();
+            types.sort();
+            for (ty, (n, elems)) in types {
+                println!("    {ty}: {n} tensores, {elems} elementos");
+            }
+            println!("  Valide com: aoryu engine info {output} && aoryu engine run {output} -m \"...\"");
+        }
+        EngineAction::Dlss => {
+            let cfg = load_config()?;
+            let rep = aoryu_engine::dlss::detect_dlss();
+            println!("DLSS / NVIDIA NGX - relatorio (aoryu-engine):");
+            println!("  GPU: {} | geracao RTX: {:?}", rep.gpu_name.clone().unwrap_or_else(|| "-".into()), rep.rtx_generation);
+            println!("  nvngx.dll: {}", rep.ngx_dll_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "nao encontrado".into()));
+            println!("  nvngx_dlssg.dll (frame gen): {}", rep.dlssg_dll_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "nao encontrado".into()));
+            let backends: Vec<&str> = ["CUDA", "D3D11", "D3D12", "VULKAN"]
+                .into_iter()
+                .filter(|b| rep.has_backend(b))
+                .collect();
+            println!("  simbolos NGX probados: {} | backends: {}", rep.ngx_symbols.len(), if backends.is_empty() { "-".into() } else { backends.join(", ") });
+            println!("  DLSS Super Resolution: {}", if rep.sr_supported { "suportado (runtime NGX presente)" } else { "indisponivel" });
+            println!("  DLSS Frame Generation: {}", if rep.frame_gen_supported { "suportado (RTX 40+)" } else { "nao suportado (requer RTX 40+)" });
+            for n in &rep.notes {
+                println!("  nota: {n}");
+            }
+            let pid = cfg.resources.dlss_project_id.clone().or_else(|| std::env::var("AORYU_DLSS_PROJECT_ID").ok());
+            println!("  config [resources]: modo={} preset={} sharpness={} frame_gen={} project_id={}",
+                cfg.resources.dlss_mode, cfg.resources.dlss_preset, cfg.resources.dlss_sharpness,
+                cfg.resources.dlss_frame_generation,
+                if pid.is_some() { "configurado" } else { "ausente (registre em developer.nvidia.com p/ NGX temporal)" });
+            println!("  presets (render -> saida 2560x1440 / 3840x2160):");
+            for preset in [aoryu_engine::DlssPreset::UltraPerformance, aoryu_engine::DlssPreset::Performance, aoryu_engine::DlssPreset::Balanced, aoryu_engine::DlssPreset::Quality, aoryu_engine::DlssPreset::UltraQuality, aoryu_engine::DlssPreset::Dlaa] {
+                let (w1, h1) = aoryu_engine::render_resolution(2560, 1440, preset);
+                let (w2, h2) = aoryu_engine::render_resolution(3840, 2160, preset);
+                println!("    {:18} escala {:.3} | {}x{} | {}x{}", preset.label(), preset.render_scale(), w1, h1, w2, h2);
+            }
+            println!("  fallback sem NGX/superficie: upscaler espacial Catmull-Rom + sharpen (aoryu_engine::upscale_rgba).");
         }
         EngineAction::Devices => {
             let cfg = load_config()?;
@@ -2242,6 +2872,18 @@ fn cmd_engine(action: EngineAction) -> Result<()> {
                 if rep.vulkan_available { "runtime vulkan-1.dll detectado" } else { "indisponivel" }
             );
             println!("  padrao --device auto: usa CUDA se os pesos couberem no teto de VRAM; senao CPU.");
+            let dlss_backends: Vec<&str> = ["CUDA", "D3D11", "D3D12", "VULKAN"]
+                .into_iter()
+                .filter(|b| rep.dlss.has_backend(b))
+                .collect();
+            println!(
+                "  dlss: {} | frame-gen: {} | NGX: {} | config: preset={} modo={}",
+                if rep.dlss.sr_supported { "SR suportado" } else { "indisponivel" },
+                if rep.dlss.frame_gen_supported { "suportado" } else { "nao (requer RTX 40+)" },
+                if dlss_backends.is_empty() { "-".to_string() } else { dlss_backends.join(",") },
+                cfg.resources.dlss_preset,
+                cfg.resources.dlss_mode
+            );
         }
         EngineAction::Run { model, message, system, max_tokens, ctx, temperature, top_p, seed, raw, threads, device } => {
             let device = aoryu_engine::DevicePreference::parse(&device)
@@ -2262,7 +2904,7 @@ fn cmd_engine(action: EngineAction) -> Result<()> {
             }
             eprintln!("dispositivo: {}", engine.device);
             eprintln!(
-                "motor nativo aoryu-engine v{} Â· {} Â· {} camadas Â· ctx {}/{} Â· threads {} Â· carregado em {:.2}s",
+                "motor nativo aoryu-engine v{} Ã‚Â· {} Ã‚Â· {} camadas Ã‚Â· ctx {}/{} Ã‚Â· threads {} Ã‚Â· carregado em {:.2}s",
                 aoryu_core::VERSION, c.architecture, c.n_layer, ctx, engine.max_seq(), engine.threads(), t0.elapsed().as_secs_f32()
             );
             let prompt_tokens = if raw {
@@ -2270,7 +2912,7 @@ fn cmd_engine(action: EngineAction) -> Result<()> {
             } else {
                 engine.tokenizer.chatml_encode(system.as_deref(), &message)
             };
-            eprintln!("prompt: {} tokens Â· gerando atÃ© {} tokens", prompt_tokens.len(), max_tokens);
+            eprintln!("prompt: {} tokens Ã‚Â· gerando atÃƒÂ© {} tokens", prompt_tokens.len(), max_tokens);
             let opts = aoryu_engine::GenerateOptions { max_tokens, temperature, top_p, seed };
             let t1 = std::time::Instant::now();
             let mut on_text = |t: &str| aoryu_engine::print_stream(t);
@@ -2295,16 +2937,16 @@ async fn cmd_engines(action: EnginesAction) -> Result<()> {
                             aoryu_runtime::manager::preferred_backend(sys.gpu_name.as_deref()).to_string()
                         }
                     };
-                    println!("Instalando llama.cpp (backend {be}) em {}â€¦", aoryu_core::data_dir().join("engines").join("llama.cpp").display());
+                    println!("Instalando llama.cpp (backend {be}) em {}Ã¢â‚¬Â¦", aoryu_core::data_dir().join("engines").join("llama.cpp").display());
                     let path = aoryu_runtime::manager::install_llama_cpp(&be).await?;
                     println!("llama-server instalado: {}", path.display());
                     println!("Verifique: \"{}\" --version", path.display());
                 }
                 "strata" | "rustingstrata" => {
                     if let Some(p) = aoryu_runtime::manager::find_strata_executable() {
-                        println!("RustingStrata jÃ¡ instalado: {}", p.display());
+                        println!("RustingStrata jÃƒÂ¡ instalado: {}", p.display());
                     } else {
-                        anyhow::bail!("RustingStrata nÃ£o encontrado. Instale pelo instalador oficial e rode `aoryu engines path`.");
+                        anyhow::bail!("RustingStrata nÃƒÂ£o encontrado. Instale pelo instalador oficial e rode `aoryu engines path`.");
                     }
                 }
                 other => anyhow::bail!("motor desconhecido: '{other}' (use llama|strata)"),
@@ -2314,11 +2956,11 @@ async fn cmd_engines(action: EnginesAction) -> Result<()> {
         EnginesAction::Path => {
             match aoryu_runtime::manager::find_llama_server() {
                 Some(p) => println!("llama-server: {}", p.display()),
-                None => println!("llama-server: nÃ£o encontrado (instale com `aoryu engines install llama`)"),
+                None => println!("llama-server: nÃƒÂ£o encontrado (instale com `aoryu engines install llama`)"),
             }
             match aoryu_runtime::manager::find_strata_executable() {
                 Some(p) => println!("rustingstrata: {}", p.display()),
-                None => println!("rustingstrata: nÃ£o encontrado"),
+                None => println!("rustingstrata: nÃƒÂ£o encontrado"),
             }
             Ok(())
         }
@@ -2338,20 +2980,20 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
             };
             let results = catalog.search(&q);
             if results.is_empty() {
-                println!("Nenhum modelo no catÃ¡logo local. Rode `aoryu catalog refresh --all` ou `aoryu models scan`.");
+                println!("Nenhum modelo no catÃƒÂ¡logo local. Rode `aoryu catalog refresh --all` ou `aoryu models scan`.");
                 return Ok(());
             }
             for m in results.iter().take(300) {
                 let price = match m.price_input_per_1m {
                     Some(p) => format!("${p:.2}/1M in"),
-                    None => "preÃ§o â€”".to_string(),
+                    None => "preÃƒÂ§o Ã¢â‚¬â€".to_string(),
                 };
-                let ctx = m.context_window.map(|c| format!("{c} ctx")).unwrap_or_else(|| "ctx â€”".into());
-                let access = if m.accessible { "acessÃ­vel" } else if m.is_local { "local" } else { "pÃºblico" };
-                println!("  [{access}] {}/{} â€” {} Â· {} Â· {}", m.provider_id, m.id, m.name, ctx, price);
+                let ctx = m.context_window.map(|c| format!("{c} ctx")).unwrap_or_else(|| "ctx Ã¢â‚¬â€".into());
+                let access = if m.accessible { "acessÃƒÂ­vel" } else if m.is_local { "local" } else { "pÃƒÂºblico" };
+                println!("  [{access}] {}/{} Ã¢â‚¬â€ {} Ã‚Â· {} Ã‚Â· {}", m.provider_id, m.id, m.name, ctx, price);
             }
             if results.len() > 300 {
-                println!("â€¦e mais {} (use search para filtrar)", results.len() - 300);
+                println!("Ã¢â‚¬Â¦e mais {} (use search para filtrar)", results.len() - 300);
             }
         }
         ModelsAction::Search { query, provider, vision, tools, local, free, context_min, max_price } => {
@@ -2367,27 +3009,27 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
             };
             let results = catalog.search(&q);
             if results.is_empty() {
-                println!("Nenhum modelo para '{query}'. Atualize o catÃ¡logo: `aoryu catalog refresh --all`.");
+                println!("Nenhum modelo para '{query}'. Atualize o catÃƒÂ¡logo: `aoryu catalog refresh --all`.");
                 return Ok(());
             }
             for m in results.iter().take(100) {
-                println!("  {}/{} â€” {} ({})", m.provider_id, m.id, m.name, m.source);
+                println!("  {}/{} Ã¢â‚¬â€ {} ({})", m.provider_id, m.id, m.name, m.source);
             }
         }
         ModelsAction::Scan => {
             let mgr = RuntimeManager::new(cfg.clone());
-            println!("Detectando runtimes locaisâ€¦");
+            println!("Detectando runtimes locaisÃ¢â‚¬Â¦");
             let detected = mgr.detect().await;
             if detected.is_empty() {
                 println!("  nenhum runtime respondendo (Ollama/llama.cpp/LM Studio/vLLM).");
             }
             for r in &detected {
-                println!("  {} {} â€” {} modelos", r.kind, r.base_url, r.models.len());
+                println!("  {} {} Ã¢â‚¬â€ {} modelos", r.kind, r.base_url, r.models.len());
                 for m in &r.models {
                     catalog.add_or_update(m.clone());
                 }
             }
-            println!("\nArquivos de modelo em diretÃ³rios configurados/padrÃ£o:");
+            println!("\nArquivos de modelo em diretÃƒÂ³rios configurados/padrÃƒÂ£o:");
             let files = mgr.scan_model_dirs();
             if files.is_empty() {
                 println!("  nenhum .gguf/.safetensors encontrado. Configure [models] local_model_dirs no config.toml.");
@@ -2408,7 +3050,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                     Ok(n) => println!("openrouter: {n} modelos."),
                     Err(e) => println!("openrouter: {e}"),
                 }
-                println!("Total no catÃ¡logo: {}", catalog.len());
+                println!("Total no catÃƒÂ¡logo: {}", catalog.len());
             } else if let Some(p) = provider {
                 // Descoberta direta via conta conectada, quando suportada.
                 let creds = CredentialManager::new()?;
@@ -2425,7 +3067,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                                 let _ = catalog.save_cache();
                                 println!("{p}: {n} modelos descobertos pela conta.");
                             }
-                            Err(e) => println!("{p}: {e} (cadastro manual ou catÃ¡logo pÃºblico podem ser usados)"),
+                            Err(e) => println!("{p}: {e} (cadastro manual ou catÃƒÂ¡logo pÃƒÂºblico podem ser usados)"),
                         }
                     }
                     None => println!("Nenhuma conta para '{p}'. Conecte com `aoryu accounts add {p}`."),
@@ -2435,17 +3077,17 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
         ModelsAction::Inspect { model } => {
             match catalog.get(&model) {
                 Some(m) => {
-                    println!("{} â€” {}", m.id, m.name);
-                    println!("  provedor: {} Â· criador: {}", m.provider_id, m.creator.clone().unwrap_or_else(|| "â€”".into()));
-                    println!("  famÃ­lia: {} Â· tipo: {}", m.family.clone().unwrap_or_else(|| "â€”".into()), m.model_type.clone().unwrap_or_else(|| "â€”".into()));
-                    println!("  contexto: {} Â· saÃ­da mÃ¡x: {}", m.context_window.map(|c| c.to_string()).unwrap_or_else(|| "â€”".into()), m.max_output_tokens.map(|c| c.to_string()).unwrap_or_else(|| "â€”".into()));
-                    println!("  entrada: {:?} Â· saÃ­da: {:?}", m.input_modalities.iter().map(|x| x.as_str()).collect::<Vec<_>>(), m.output_modalities.iter().map(|x| x.as_str()).collect::<Vec<_>>());
-                    println!("  reasoning: {:?} Â· tools: {:?} Â· streaming: {:?} Â· vision: {:?} Â· json: {:?} Â· structured: {:?}", m.supports_reasoning, m.supports_tools, m.supports_streaming, m.supports_vision, m.supports_json_mode, m.supports_structured_output);
-                    println!("  preÃ§o in/out por 1M: {:?} / {:?} USD", m.price_input_per_1m, m.price_output_per_1m);
-                    println!("  local: {} Â· gratuito: {:?} Â· acessÃ­vel: {}", m.is_local, m.is_free, m.accessible);
-                    println!("  fonte: {} Â· confianÃ§a: {:?} Â· atualizado: {}", m.source, m.confidence, m.updated_at.clone().unwrap_or_else(|| "â€”".into()));
+                    println!("{} Ã¢â‚¬â€ {}", m.id, m.name);
+                    println!("  provedor: {} Ã‚Â· criador: {}", m.provider_id, m.creator.clone().unwrap_or_else(|| "Ã¢â‚¬â€".into()));
+                    println!("  famÃƒÂ­lia: {} Ã‚Â· tipo: {}", m.family.clone().unwrap_or_else(|| "Ã¢â‚¬â€".into()), m.model_type.clone().unwrap_or_else(|| "Ã¢â‚¬â€".into()));
+                    println!("  contexto: {} Ã‚Â· saÃƒÂ­da mÃƒÂ¡x: {}", m.context_window.map(|c| c.to_string()).unwrap_or_else(|| "Ã¢â‚¬â€".into()), m.max_output_tokens.map(|c| c.to_string()).unwrap_or_else(|| "Ã¢â‚¬â€".into()));
+                    println!("  entrada: {:?} Ã‚Â· saÃƒÂ­da: {:?}", m.input_modalities.iter().map(|x| x.as_str()).collect::<Vec<_>>(), m.output_modalities.iter().map(|x| x.as_str()).collect::<Vec<_>>());
+                    println!("  reasoning: {:?} Ã‚Â· tools: {:?} Ã‚Â· streaming: {:?} Ã‚Â· vision: {:?} Ã‚Â· json: {:?} Ã‚Â· structured: {:?}", m.supports_reasoning, m.supports_tools, m.supports_streaming, m.supports_vision, m.supports_json_mode, m.supports_structured_output);
+                    println!("  preÃƒÂ§o in/out por 1M: {:?} / {:?} USD", m.price_input_per_1m, m.price_output_per_1m);
+                    println!("  local: {} Ã‚Â· gratuito: {:?} Ã‚Â· acessÃƒÂ­vel: {}", m.is_local, m.is_free, m.accessible);
+                    println!("  fonte: {} Ã‚Â· confianÃƒÂ§a: {:?} Ã‚Â· atualizado: {}", m.source, m.confidence, m.updated_at.clone().unwrap_or_else(|| "Ã¢â‚¬â€".into()));
                 }
-                None => println!("Modelo nÃ£o encontrado no catÃ¡logo local: {model}\nAtualize: aoryu catalog refresh --all"),
+                None => println!("Modelo nÃƒÂ£o encontrado no catÃƒÂ¡logo local: {model}\nAtualize: aoryu catalog refresh --all"),
             }
         }
         ModelsAction::Compare { a, b } => {
@@ -2455,16 +3097,16 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                 (Some(x), Some(y)) => {
                     println!("{:<22} {:<28} {:<28}", "", x.id, y.id);
                     println!("{:<22} {:<28} {:<28}", "provedor", x.provider_id, y.provider_id);
-                    println!("{:<22} {:<28} {:<28}", "contexto", x.context_window.map(|c| c.to_string()).unwrap_or_else(|| "â€”".into()), y.context_window.map(|c| c.to_string()).unwrap_or_else(|| "â€”".into()));
-                    println!("{:<22} {:<28} {:<28}", "preÃ§o in/1M", x.price_input_per_1m.map(|p| format!("${p:.2}")).unwrap_or_else(|| "â€”".into()), y.price_input_per_1m.map(|p| format!("${p:.2}")).unwrap_or_else(|| "â€”".into()));
-                    println!("{:<22} {:<28} {:<28}", "preÃ§o out/1M", x.price_output_per_1m.map(|p| format!("${p:.2}")).unwrap_or_else(|| "â€”".into()), y.price_output_per_1m.map(|p| format!("${p:.2}")).unwrap_or_else(|| "â€”".into()));
+                    println!("{:<22} {:<28} {:<28}", "contexto", x.context_window.map(|c| c.to_string()).unwrap_or_else(|| "Ã¢â‚¬â€".into()), y.context_window.map(|c| c.to_string()).unwrap_or_else(|| "Ã¢â‚¬â€".into()));
+                    println!("{:<22} {:<28} {:<28}", "preÃƒÂ§o in/1M", x.price_input_per_1m.map(|p| format!("${p:.2}")).unwrap_or_else(|| "Ã¢â‚¬â€".into()), y.price_input_per_1m.map(|p| format!("${p:.2}")).unwrap_or_else(|| "Ã¢â‚¬â€".into()));
+                    println!("{:<22} {:<28} {:<28}", "preÃƒÂ§o out/1M", x.price_output_per_1m.map(|p| format!("${p:.2}")).unwrap_or_else(|| "Ã¢â‚¬â€".into()), y.price_output_per_1m.map(|p| format!("${p:.2}")).unwrap_or_else(|| "Ã¢â‚¬â€".into()));
                     println!("{:<22} {:<28} {:<28}", "tools", format!("{:?}", x.supports_tools), format!("{:?}", y.supports_tools));
                     println!("{:<22} {:<28} {:<28}", "vision", format!("{:?}", x.supports_vision), format!("{:?}", y.supports_vision));
                     println!("{:<22} {:<28} {:<28}", "reasoning", format!("{:?}", x.supports_reasoning), format!("{:?}", y.supports_reasoning));
                     println!("{:<22} {:<28} {:<28}", "local", x.is_local, y.is_local);
                     println!("{:<22} {:<28} {:<28}", "fonte", x.source, y.source);
                 }
-                _ => println!("Um dos modelos nÃ£o estÃ¡ no catÃ¡logo local. Rode `aoryu catalog refresh --all` primeiro."),
+                _ => println!("Um dos modelos nÃƒÂ£o estÃƒÂ¡ no catÃƒÂ¡logo local. Rode `aoryu catalog refresh --all` primeiro."),
             }
         }
         ModelsAction::Use { model } => {
@@ -2475,7 +3117,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                 cfg.models.default_model = model.clone();
             }
             cfg.save()?;
-            println!("Modelo padrÃ£o: {} / {}", cfg.models.default_provider, cfg.models.default_model);
+            println!("Modelo padrÃƒÂ£o: {} / {}", cfg.models.default_provider, cfg.models.default_model);
         }
         ModelsAction::Status => {
             let mgr = RuntimeManager::new(cfg.clone());
@@ -2484,7 +3126,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                 println!("Nenhum runtime local respondendo.");
             }
             for r in &detected {
-                println!("{} {} â€” saudÃ¡vel={} modelos={}", r.kind, r.base_url, r.healthy, r.models.len());
+                println!("{} {} Ã¢â‚¬â€ saudÃƒÂ¡vel={} modelos={}", r.kind, r.base_url, r.healthy, r.models.len());
             }
             let procs = mgr.list_processes().await;
             println!("\nProcessos gerenciados: {}", procs.len());
@@ -2499,7 +3141,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
             auto_unload, llama_server, no_install, force, extra_args,
         } => {
             if !std::path::Path::new(&model).is_file() {
-                anyhow::bail!("arquivo de modelo nÃ£o encontrado: {model}");
+                anyhow::bail!("arquivo de modelo nÃƒÂ£o encontrado: {model}");
             }
             if let Some(p) = &llama_server {
                 if !p.exists() {
@@ -2519,9 +3161,9 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
             let gguf_info = aoryu_runtime::gguf::parse_gguf_header(std::path::Path::new(&model)).ok();
             let file_size_mb = std::fs::metadata(&model).map(|m| m.len() / 1024 / 1024).unwrap_or(0);
 
-            // --- Plano de carga (transparente) + guardrail de produÃ§Ã£o ---
-            // Footprint estimado: pesos Ã—1.25 (buffers) deve caber em
-            // RAM(teto) + VRAM(teto); caso contrÃ¡rio RECUSA sem --force.
+            // --- Plano de carga (transparente) + guardrail de produÃƒÂ§ÃƒÂ£o ---
+            // Footprint estimado: pesos Ãƒâ€”1.25 (buffers) deve caber em
+            // RAM(teto) + VRAM(teto); caso contrÃƒÂ¡rio RECUSA sem --force.
             let footprint_mb = (file_size_mb as f64 * 1.25) as u64;
             let combined_budget: Option<u64> = match (ram_budget > 0, vram_budget) {
                 (true, Some(v)) => Some(ram_budget + v),
@@ -2532,17 +3174,17 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
             if let (Some(budget), true) = (combined_budget, file_size_mb > 0) {
                 if footprint_mb > budget && !force {
                     anyhow::bail!(
-                        "recusado pelos tetos de recursos: modelo ~{file_size_mb} MB (footprint ~{footprint_mb} MB) excede o orÃ§amento combinado RAM+VRAM de {budget} MB (RAM teto {ram_budget} MB Â· VRAM teto {:?} MB). Aumente [resources] no config ou use --force ciente do risco.",
+                        "recusado pelos tetos de recursos: modelo ~{file_size_mb} MB (footprint ~{footprint_mb} MB) excede o orÃƒÂ§amento combinado RAM+VRAM de {budget} MB (RAM teto {ram_budget} MB Ã‚Â· VRAM teto {:?} MB). Aumente [resources] no config ou use --force ciente do risco.",
                         vram_budget.unwrap_or(0)
                     );
                 }
                 if footprint_mb > budget {
-                    eprintln!("AVISO: --force ativo; footprint estimado excede o orÃ§amento ({footprint_mb} > {budget} MB).");
+                    eprintln!("AVISO: --force ativo; footprint estimado excede o orÃƒÂ§amento ({footprint_mb} > {budget} MB).");
                 }
             }
 
             // Backend/GPU: auto = CUDA em RTX 2060+ (Turing+), Vulkan nas
-            // demais GPUs, CPU sem GPU. Flag explÃ­cita vence.
+            // demais GPUs, CPU sem GPU. Flag explÃƒÂ­cita vence.
             let gpu_name = sys.gpu_name.clone();
             let backend_arg = backend.clone().unwrap_or_else(|| "auto".to_string()).to_ascii_lowercase();
             let mut resolved_backend = if backend_arg == "auto" {
@@ -2550,7 +3192,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
             } else {
                 backend_arg.clone()
             };
-            // Threads de CPU para a parte que roda fora da GPU (hÃ­brido).
+            // Threads de CPU para a parte que roda fora da GPU (hÃƒÂ­brido).
             let cores = sys.cpu_cores.max(1);
             let default_threads = if cores > 1 { cores - 1 } else { 1 };
             let threads_eff = threads.map(|t| t.clamp(1, cores));
@@ -2558,7 +3200,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
             let engine_l = engine.to_ascii_lowercase();
             if engine_l == "strata" {
                 // Strata: --gpu roda na GPU e manda para CPU/RAM os experts que
-                // nÃ£o cabem na VRAM; os tetos de recursos sÃ£o repassados.
+                // nÃƒÂ£o cabem na VRAM; os tetos de recursos sÃƒÂ£o repassados.
                 let be = resolved_backend.clone();
                 let ctx_eff = ctx_size.unwrap_or(8192);
                 let (max_ram_opt, ram_margin_opt) = if let Some(m) = max_ram {
@@ -2603,9 +3245,9 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                 // Localiza o llama-server; se ausente, instala o release oficial.
                 if aoryu_runtime::manager::find_llama_server().is_none() {
                     if no_install {
-                        anyhow::bail!("llama-server nÃ£o encontrado (use --llama-server <caminho>, AORYU_LLAMA_SERVER, ou `aoryu engines install llama`)");
+                        anyhow::bail!("llama-server nÃƒÂ£o encontrado (use --llama-server <caminho>, AORYU_LLAMA_SERVER, ou `aoryu engines install llama`)");
                     }
-                    println!("llama-server nÃ£o encontrado; baixando release oficial do llama.cpp (backend {resolved_backend})â€¦");
+                    println!("llama-server nÃƒÂ£o encontrado; baixando release oficial do llama.cpp (backend {resolved_backend})Ã¢â‚¬Â¦");
                     let installed = aoryu_runtime::manager::install_llama_cpp(&resolved_backend).await?;
                     println!("llama-server instalado em {}", installed.display());
                 }
@@ -2630,11 +3272,11 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                         extra.push(flag.to_string());
                         extra.push(value.to_string());
                     } else if explicit {
-                        eprintln!("AVISO: llama-server instalado nÃ£o anuncia '{hint}'; ignorando {flag} {value}.");
+                        eprintln!("AVISO: llama-server instalado nÃƒÂ£o anuncia '{hint}'; ignorando {flag} {value}.");
                     }
                 };
 
-                // ResoluÃ§Ã£o do -ngl: flag > auto-fit do GGUF (padrÃ£o) > auto do
+                // ResoluÃƒÂ§ÃƒÂ£o do -ngl: flag > auto-fit do GGUF (padrÃƒÂ£o) > auto do
                 // llama.cpp (--fit). A maior parte das camadas vai para a GPU
                 // que couber no teto de VRAM; o resto roda no CPU/RAM.
                 let ctx_for_est = ctx_size.map(|c| c as u64).unwrap_or(8192);
@@ -2657,7 +3299,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                     );
                     Some(n.to_string())
                 } else if auto_fit {
-                    eprintln!("Auto-fit indisponÃ­vel (metadados GGUF/orÃ§amento); usando -ngl auto do llama.cpp (--fit).");
+                    eprintln!("Auto-fit indisponÃƒÂ­vel (metadados GGUF/orÃƒÂ§amento); usando -ngl auto do llama.cpp (--fit).");
                     Some("auto".to_string())
                 } else {
                     None
@@ -2683,7 +3325,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                     } else if let Some(d) = aoryu_runtime::manager::pick_llama_device(&resolved_backend) {
                         device_eff = Some(d);
                     } else if resolved_backend != "auto" {
-                        // Build nÃ£o anunciou o dispositivo: pede o backend mesmo assim.
+                        // Build nÃƒÂ£o anunciou o dispositivo: pede o backend mesmo assim.
                         let upper = match resolved_backend.as_str() {
                             "cuda" => "CUDA0",
                             "vulkan" => "Vulkan0",
@@ -2697,7 +3339,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                 if let Some(d) = &device_eff {
                     push_flag(&mut extra, "--device", d, "--device", true);
                 }
-                // --fit/--fit-target: sÃ³ quando o build anuncia (novo o bastante).
+                // --fit/--fit-target: sÃƒÂ³ quando o build anuncia (novo o bastante).
                 if supports("--fit-target") {
                     extra.push("--fit-target".to_string());
                     extra.push(res.vram_reserve_mb.to_string());
@@ -2706,7 +3348,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                     extra.push("-c".to_string());
                     extra.push(n.to_string());
                 }
-                // Threads de CPU: explÃ­citas ou padrÃ£o (cores-1) no offload parcial.
+                // Threads de CPU: explÃƒÂ­citas ou padrÃƒÂ£o (cores-1) no offload parcial.
                 let llama_threads = threads_eff.or(if partial_offload || resolved_backend == "cpu" {
                     Some(default_threads)
                 } else {
@@ -2720,7 +3362,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                     extra.push("-np".to_string());
                     extra.push(n.to_string());
                 }
-                // MoE: experts pesados no CPU/RAM (VRAM fica para atenÃ§Ã£o/densas).
+                // MoE: experts pesados no CPU/RAM (VRAM fica para atenÃƒÂ§ÃƒÂ£o/densas).
                 if cpu_moe && supports("--cpu-moe") {
                     extra.push("--cpu-moe".to_string());
                 }
@@ -2730,7 +3372,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                 if let Some(n) = moe_cache_mib {
                     push_flag(&mut extra, "--moe-cache-mib", &n.to_string(), "--moe-cache-mib", true);
                 }
-                // KV quantizado (regra de produÃ§Ã£o: menos VRAM, perda desprezÃ­vel).
+                // KV quantizado (regra de produÃƒÂ§ÃƒÂ£o: menos VRAM, perda desprezÃƒÂ­vel).
                 if supports("--cache-type-k") {
                     extra.push("-ctk".to_string());
                     extra.push(kv_effective.clone());
@@ -2827,7 +3469,7 @@ async fn cmd_catalog(action: CatalogAction) -> Result<()> {
             }
             let stats = catalog.stats();
             println!("Total: {} modelos de {} provedores ({} locais, {} gratuitos)", stats.total_models, stats.providers, stats.local_models, stats.free_models);
-            println!("Ãšltima atualizaÃ§Ã£o dos metadados: {}", stats.last_refresh.clone().unwrap_or_else(|| "â€”".into()));
+            println!("ÃƒÅ¡ltima atualizaÃƒÂ§ÃƒÂ£o dos metadados: {}", stats.last_refresh.clone().unwrap_or_else(|| "Ã¢â‚¬â€".into()));
         }
         CatalogAction::Search { query } => {
             let q = ModelQuery { text: query.clone(), ..Default::default() };
@@ -2836,15 +3478,15 @@ async fn cmd_catalog(action: CatalogAction) -> Result<()> {
                 println!("Nada para '{query}'. Rode `aoryu catalog refresh --all`.");
             } else {
                 for m in results.iter().take(100) {
-                    println!("  {}/{} â€” {}", m.provider_id, m.id, m.name);
+                    println!("  {}/{} Ã¢â‚¬â€ {}", m.provider_id, m.id, m.name);
                 }
             }
         }
         CatalogAction::Stats => {
             let s = catalog.stats();
-            println!("Modelos: {} Â· Provedores: {} Â· Locais: {} Â· Gratuitos: {}", s.total_models, s.providers, s.local_models, s.free_models);
+            println!("Modelos: {} Ã‚Â· Provedores: {} Ã‚Â· Locais: {} Ã‚Â· Gratuitos: {}", s.total_models, s.providers, s.local_models, s.free_models);
             println!("Fontes: {}", s.sources.join(", "));
-            println!("Ãšltima atualizaÃ§Ã£o: {}", s.last_refresh.clone().unwrap_or_else(|| "â€”".into()));
+            println!("ÃƒÅ¡ltima atualizaÃƒÂ§ÃƒÂ£o: {}", s.last_refresh.clone().unwrap_or_else(|| "Ã¢â‚¬â€".into()));
         }
     }
     Ok(())
@@ -2881,7 +3523,7 @@ fn chat_catalog(cfg_model: &str, cfg_provider: &str) -> Arc<tokio::sync::Mutex<M
 fn parse_agent_mode(mode_arg: Option<&str>, with_tools: bool) -> Result<Option<AgentMode>> {
     if let Some(m) = mode_arg {
         let mode = AgentMode::from_str(m)
-            .ok_or_else(|| anyhow::anyhow!("modo invÃ¡lido: '{m}' (use plan | build | debug | review)"))?;
+            .ok_or_else(|| anyhow::anyhow!("modo invÃƒÂ¡lido: '{m}' (use plan | build | debug | review)"))?;
         return Ok(Some(mode));
     }
     if with_tools {
@@ -2892,7 +3534,7 @@ fn parse_agent_mode(mode_arg: Option<&str>, with_tools: bool) -> Result<Option<A
 
 fn stdin_approver() -> Arc<dyn Fn(&str) -> bool + Send + Sync> {
     Arc::new(|desc: &str| {
-        print!("\nAprovar aÃ§Ã£o destrutiva?\n  {desc}\n[s/N] ");
+        print!("\nAprovar aÃƒÂ§ÃƒÂ£o destrutiva?\n  {desc}\n[s/N] ");
         let _ = std::io::stdout().flush();
         let mut s = String::new();
         let _ = std::io::stdin().lock().read_line(&mut s);
@@ -2947,7 +3589,7 @@ fn load_agent_profile(id: &str) -> Option<aoryu_agent::agents::AgentProfile> {
     Some(profile)
 }
 
-/// Resolve (instÃ¢ncia, modelo) de um agente: flags > perfil > config padrÃ£o.
+/// Resolve (instÃƒÂ¢ncia, modelo) de um agente: flags > perfil > config padrÃƒÂ£o.
 fn resolve_agent_target(
     cfg: &AoryuConfig,
     profile: &aoryu_agent::agents::AgentProfile,
@@ -2957,7 +3599,7 @@ fn resolve_agent_target(
     let provider_hint = provider_arg
         .filter(|s| !s.is_empty())
         .or(if profile.provider_id.is_empty() { None } else { Some(profile.provider_id.as_str()) });
-    // Conta autorizada do perfil tem precedÃªncia sobre o provedor genÃ©rico.
+    // Conta autorizada do perfil tem precedÃƒÂªncia sobre o provedor genÃƒÂ©rico.
     let instance = if !profile.account_id.is_empty() {
         cfg.providers.instances.iter().find(|i| i.id == profile.account_id && i.enabled)
     } else {
@@ -2970,12 +3612,12 @@ fn resolve_agent_target(
         .filter(|m| !m.is_empty())
         .map(|s| s.to_string())
         .or_else(|| if !profile.model_id.is_empty() { Some(profile.model_id.clone()) } else if !cfg.models.default_model.is_empty() { Some(cfg.models.default_model.clone()) } else { None })
-        .context("defina --model, o modelo do perfil ou o modelo padrÃ£o (`aoryu models use â€¦`)")?;
+        .context("defina --model, o modelo do perfil ou o modelo padrÃƒÂ£o (`aoryu models use Ã¢â‚¬Â¦`)")?;
     Ok((instance, model_id))
 }
 
 /// Hook de eventos do loop para a UI (formato `start:<tool>:<detalhe>` /
-/// `end:<tool>:<ok|erro>`). Por padrÃ£o imprime em stderr.
+/// `end:<tool>:<ok|erro>`). Por padrÃƒÂ£o imprime em stderr.
 fn default_event_sink() -> Arc<dyn Fn(&str) + Send + Sync> {
     Arc::new(|msg: &str| {
         if let Some(rest) = msg.strip_prefix("start:") {
@@ -2984,19 +3626,19 @@ fn default_event_sink() -> Arc<dyn Fn(&str) + Send + Sync> {
                 None => (rest.to_string(), String::new()),
             };
             if detail.is_empty() {
-                eprintln!("  â†’ {tool}");
+                eprintln!("  Ã¢â€ â€™ {tool}");
             } else {
-                eprintln!("  â†’ {tool} {detail}");
+                eprintln!("  Ã¢â€ â€™ {tool} {detail}");
             }
         } else if let Some(rest) = msg.strip_prefix("end:") {
-            eprintln!("  âœ“ {rest}");
+            eprintln!("  Ã¢Å“â€œ {rest}");
         } else {
-            eprintln!("  Â· {msg}");
+            eprintln!("  Ã‚Â· {msg}");
         }
     })
 }
 
-/// Executa um agente: sem modo/tools = turno Ãºnico (legado); com modo = loop.
+/// Executa um agente: sem modo/tools = turno ÃƒÂºnico (legado); com modo = loop.
 /// `cancel` interrompe entre etapas; `on_event` recebe eventos de ferramenta.
 #[allow(clippy::too_many_arguments)]
 async fn run_one_agent(
@@ -3018,7 +3660,7 @@ async fn run_one_agent(
     let gateway = ApiGateway::new(cfg.clone(), creds).with_catalog(chat_catalog(&model_id, &instance.provider));
     let executor = GatewayExecutor { gateway, instance: instance.clone(), cancel: cancel.clone() };
 
-    // SessÃ£o opcional: histÃ³rico anterior entra como contexto (apÃ³s o system).
+    // SessÃƒÂ£o opcional: histÃƒÂ³rico anterior entra como contexto (apÃƒÂ³s o system).
     let mut sess: Option<session::Session> = None;
     let mut prior: Vec<ChatMessage> = Vec::new();
     if let Some(sid) = session_arg {
@@ -3037,14 +3679,14 @@ async fn run_one_agent(
             run_agent_loop(&executor, profile, &model_id, &ctx, mode, task, context_note, prior, Some(hook_ref), cancel).await?
         }
         None => {
-            // Turno Ãºnico sem ferramentas (comportamento original do CLI).
+            // Turno ÃƒÂºnico sem ferramentas (comportamento original do CLI).
             // Carrega MEMORY.md se existir
             let memory_path = dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("aoryu").join("MEMORY.md");
             let memory_content = std::fs::read_to_string(&memory_path).unwrap_or_default();
             let system_prompt = if memory_content.trim().is_empty() {
-                format!("{}\n\n--- MEMÓRIA PERSISTENTE ---\nPara lembrar de algo que o usuário pedir, use a ferramenta write_file para gravar em MEMORY.md (em {}: ~/.local/share/aoryu/MEMORY.md no Linux, %LOCALAPPDATA%\\aoryu\\MEMORY.md no Windows). Leia o arquivo antes de escrever para não perder conteúdo.", profile.system_prompt, memory_path.display())
+                format!("{}\n\n--- MEMÃ“RIA PERSISTENTE ---\nPara lembrar de algo que o usuÃ¡rio pedir, use a ferramenta write_file para gravar em MEMORY.md (em {}: ~/.local/share/aoryu/MEMORY.md no Linux, %LOCALAPPDATA%\\aoryu\\MEMORY.md no Windows). Leia o arquivo antes de escrever para nÃ£o perder conteÃºdo.", profile.system_prompt, memory_path.display())
             } else {
-                format!("{}\n\n--- MEMÓRIA PERSISTENTE ---\n{}\n\nPara lembrar de mais algo, use write_file para gravar em {} (leia antes de escrever para não perder conteúdo).", profile.system_prompt, memory_content, memory_path.display())
+                format!("{}\n\n--- MEMÃ“RIA PERSISTENTE ---\n{}\n\nPara lembrar de mais algo, use write_file para gravar em {} (leia antes de escrever para nÃ£o perder conteÃºdo).", profile.system_prompt, memory_content, memory_path.display())
             };
             let mut messages = vec![ChatMessage::system(system_prompt.clone())];
             messages.extend(prior);
@@ -3070,7 +3712,7 @@ async fn run_one_agent(
 
     if let Some(mut s) = sess {
         // Persiste apenas user/assistant/tool (o system prompt muda por agente).
-        // Assistente vazio de turno de tool-call nÃ£o polui a sessÃ£o.
+        // Assistente vazio de turno de tool-call nÃƒÂ£o polui a sessÃƒÂ£o.
         for m in result.history.iter().filter(|m| {
             m.role != Role::System
                 && !(m.role == Role::Assistant && m.content.trim().is_empty())
@@ -3080,12 +3722,12 @@ async fn run_one_agent(
         s.provider_id = instance.provider.clone();
         s.model_id = model_id.clone();
         session::save(&s)?;
-        eprintln!("[sessÃ£o {} salva Â· {} mensagens]", &s.id[..8.min(s.id.len())], s.messages.len());
+        eprintln!("[sessÃƒÂ£o {} salva Ã‚Â· {} mensagens]", &s.id[..8.min(s.id.len())], s.messages.len());
     }
     Ok(result)
 }
 
-/// Snapshot git (porcelain) para diffs de arquivos apÃ³s tasks.
+/// Snapshot git (porcelain) para diffs de arquivos apÃƒÂ³s tasks.
 fn git_snapshot(ws: &std::path::Path) -> Vec<String> {
     let out = std::process::Command::new("git")
         .args(["status", "--porcelain"])
@@ -3100,7 +3742,7 @@ fn git_snapshot(ws: &std::path::Path) -> Vec<String> {
     }
 }
 
-/// Linhas do relatÃ³rio git (status + diff --stat) para linhas novas/alteradas.
+/// Linhas do relatÃƒÂ³rio git (status + diff --stat) para linhas novas/alteradas.
 fn git_change_lines(ws: &std::path::Path, before: &[String]) -> Vec<String> {
     let after = git_snapshot(ws);
     let mut lines: Vec<String> = Vec::new();
@@ -3134,7 +3776,7 @@ fn print_git_change_report(ws: &std::path::Path, before: &[String]) {
     if lines.is_empty() {
         return;
     }
-    println!("\nâ”€â”€ Arquivos modificados â”€â”€");
+    println!("\nÃ¢â€â‚¬Ã¢â€â‚¬ Arquivos modificados Ã¢â€â‚¬Ã¢â€â‚¬");
     for l in &lines {
         println!("{l}");
     }
@@ -3145,34 +3787,69 @@ async fn cmd_agent(action: AgentAction) -> Result<()> {
     match action {
         AgentAction::List => {
             let reg = AgentRegistry::builtin();
+            let mut count = 0usize;
+            println!("=== Agentes (builtin) ===");
             for a in reg.list() {
                 println!("  {:22} {:<28} tools={}", a.id, a.name, a.allowed_tools.join(","));
+                count += 1;
             }
+            let agents_dir = aoryu_core::config_dir().join("agents");
+            let mut custom: Vec<aoryu_agent::agents::AgentProfile> = Vec::new();
+            if let Ok(entries) = std::fs::read_dir(&agents_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|s| s.to_str()) != Some("toml") { continue; }
+                    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                    if name.ends_with(".override") { continue; }
+                    if reg.get(&name).is_some() { continue; }
+                    if let Ok(text) = std::fs::read_to_string(&path) {
+                        if let Ok(p) = toml::from_str::<aoryu_agent::agents::AgentProfile>(&text) {
+                            custom.push(p);
+                        }
+                    }
+                }
+            }
+            if !custom.is_empty() {
+                println!("=== Agentes (custom) ===");
+                for a in &custom {
+                    println!("  {:22} {:<28} tools={}", a.id, a.name, a.allowed_tools.join(","));
+                    count += 1;
+                }
+            }
+            println!("Total: {} agente(s). (máx 50 em team/swarm)", count);
         }
-        AgentAction::Create { id, name, prompt } => {
-            // Persiste como perfil customizado em config_dir/agents/<id>.toml
+        AgentAction::Create { id, name, prompt, role, tools } => {
             let dir = aoryu_core::config_dir().join("agents");
             std::fs::create_dir_all(&dir)?;
+            // limite prático: evita bagunça acidental
+            let existing = std::fs::read_dir(&dir).ok().into_iter().flat_map(|d| d.flatten()).filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("toml")).count();
+            if existing >= 100 && !dir.join(format!("{id}.toml")).exists() {
+                anyhow::bail!("limite de agentes custom atingido (100 arquivos em agents/). Remova alguns antes de criar novos.");
+            }
             let name = name.unwrap_or_else(|| id.clone());
-            let prompt = prompt.unwrap_or_else(|| "VocÃª Ã© um agente AORYU personalizado.".to_string());
+            let role = role.unwrap_or_else(|| "Personalizado".to_string());
+            let prompt = prompt.unwrap_or_else(|| "Você é um agente AORYU personalizado.".to_string());
+            let tools_toml = if tools.is_empty() { "[]".to_string() } else {
+                let items = tools.iter().map(|t| format!("\"{}\"", t.replace('"', ""))).collect::<Vec<_>>().join(", ");
+                format!("[{}]", items)
+            };
             let text = format!(
-                "id = \"{id}\"\nname = \"{name}\"\nrole = \"Personalizado\"\nsystem_prompt = \"{prompt}\"\nprovider_id = \"\"\nmodel_id = \"\"\naccount_id = \"\"\nallowed_tools = []\napproval_required = true\nmax_steps = 25\n"
+                "id = \"{id}\"\nname = \"{name}\"\nrole = \"{role}\"\nsystem_prompt = \"\"\"{prompt}\"\"\"\nprovider_id = \"\"\nmodel_id = \"\"\naccount_id = \"\"\nallowed_tools = {tools_toml}\napproval_required = true\nmax_steps = 25\n"
             );
             std::fs::write(dir.join(format!("{id}.toml")), text)?;
             println!("Agente '{id}' criado em {:?}", dir.join(format!("{id}.toml")));
         }
         AgentAction::Run { agent, task, provider, model, tools, mode, yes, workspace, session: session_arg } => {
-            let profile = load_agent_profile(&agent).context(format!("agente nÃ£o encontrado: {agent} (use `aoryu agent list`)"))?;
+            let profile = load_agent_profile(&agent).context(format!("agente não encontrado: {agent} (use `aoryu agent list`)"))?;
             let mode = parse_agent_mode(mode.as_deref(), tools)?;
             let ws_path = workspace.as_ref().map(std::path::PathBuf::from).unwrap_or_else(workspace_root);
             let before = git_snapshot(&ws_path);
             let result = run_one_agent(&cfg, &profile, provider.as_deref(), model.as_deref(), mode, task, None, yes, workspace.as_deref(), session_arg.as_deref(), None, None).await?;
-            // Mostrar resumo final em markdown
             println!("\n---\n**Resumo Final**\n{}", result.final_text);
             println!("---\n");
             // Mostrar etapas e ferramentas
             if !result.tool_calls_made.is_empty() {
-                eprintln!("[{} etapas · ferramentas: {}]", result.steps, result.tool_calls_made.join(", "));
+                eprintln!("[{} etapas Â· ferramentas: {}]", result.steps, result.tool_calls_made.join(", "));
             } else {
                 eprintln!("[{} etapa(s)]", result.steps);
             }
@@ -3201,7 +3878,7 @@ async fn cmd_agent(action: AgentAction) -> Result<()> {
                 } else {
                     Some(format!("Resultados das etapas anteriores:\n{}", summaries.join("\n\n")))
                 };
-                println!("\nâ”€â”€ {} ({}) â”€â”€", st.id, st.agent_id);
+                println!("\nÃ¢â€â‚¬Ã¢â€â‚¬ {} ({}) Ã¢â€â‚¬Ã¢â€â‚¬", st.id, st.agent_id);
                 let result = run_one_agent(&cfg, &profile, None, None, mode, st.prompt.clone(), context, yes, workspace.as_deref(), None, None, None).await?;
                 println!("{}", result.final_text);
                 let summary = format!(
@@ -3213,19 +3890,290 @@ async fn cmd_agent(action: AgentAction) -> Result<()> {
                 summaries.push(summary);
             }
             print_git_change_report(&ws_path, &before_plan);
-            println!("\nPlano concluÃ­do ({} etapas).", summaries.len());
+            println!("\nPlano concluÃƒÂ­do ({} etapas).", summaries.len());
+        }
+        AgentAction::Team { task, agents, assigns, count, mode, yes, workspace, provider, model, verbose, isolate_worktree } => {
+            let count = count.clamp(1, 50);
+            let mode = parse_agent_mode(mode.as_deref(), true)?;
+            let reg = AgentRegistry::builtin();
+            // --assign agent=tarefa (pode repetir) => cada agente recebe tarefa específica
+            let mut assign_map: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+            for a in &assigns {
+                if let Some((id, t)) = a.split_once('=') {
+                    let id = id.trim().to_string();
+                    let t = t.trim().to_string();
+                    if !id.is_empty() && !t.is_empty() { assign_map.insert(id, t); }
+                } else {
+                    eprintln!("[team] --assign ignorado (formato esperado agent=tarefa): {a}");
+                }
+            }
+            let mut available: Vec<aoryu_agent::agents::AgentProfile> = reg.list().iter().cloned().collect();
+            let agents_dir = aoryu_core::config_dir().join("agents");
+            if let Ok(entries) = std::fs::read_dir(&agents_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|s| s.to_str()) != Some("toml") { continue; }
+                    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                    if name.ends_with(".override") { continue; }
+                    if available.iter().any(|a| a.id == name) { continue; }
+                    if let Ok(text) = std::fs::read_to_string(&path) {
+                        if let Ok(p) = toml::from_str::<aoryu_agent::agents::AgentProfile>(&text) {
+                            available.push(p);
+                        }
+                    }
+                }
+            }
+                        let selected: Vec<aoryu_agent::agents::AgentProfile> = if !assign_map.is_empty() && agents.is_empty() {
+                let mut out = Vec::new();
+                for id in assign_map.keys() {
+                    if let Some(p) = load_agent_profile(id) { out.push(p); }
+                    else { eprintln!("[team] agente ignorado (não encontrado): {id}"); }
+                }
+                out
+            } else if !agents.is_empty() {
+                let mut out = Vec::new();
+                for id in &agents {
+                    let id = id.trim();
+                    if id.is_empty() { continue; }
+                    if let Some(p) = load_agent_profile(id) { out.push(p); }
+                    else { eprintln!("[team] agente ignorado (não encontrado): {id}"); }
+                }
+                out
+            } else {
+                available.into_iter().take(count).collect()
+            };
+if selected.is_empty() {
+                anyhow::bail!("nenhum agente selecionado. Use --agents id1,id2 ou crie agentes com `aoryu agent create`.");
+            }
+            if selected.len() > 50 {
+                anyhow::bail!("limite máximo: 50 agentes (recebido {}).", selected.len());
+            }
+            println!("=== AORYU TEAM / SWARM ===");
+            if assign_map.is_empty() {
+                println!("Objetivo: {}", task);
+            } else {
+                println!("Objetivo (padrão): {}", task);
+                println!("Atribuições por agente:");
+                for (id,t) in &assign_map { println!("  - {} => {}", id, t); }
+            }
+            println!("Agentes ({}): {}", selected.len(), selected.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", "));
+            println!("Modo: {}", mode.unwrap_or(AgentMode::Build).as_str());
+            println!();
+            let ws_path = workspace.as_ref().map(std::path::PathBuf::from).unwrap_or_else(workspace_root);
+            let before = git_snapshot(&ws_path);
+            let mut join_set = tokio::task::JoinSet::new();
+            let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(selected.len().clamp(1, 50)));
+            for (idx, profile) in selected.iter().cloned().enumerate() {
+                let cfg2 = cfg.clone();
+                let task2 = assign_map.get(&profile.id).cloned().unwrap_or_else(|| task.clone());
+                let provider2 = provider.clone();
+                let model2 = model.clone();
+                let mut workspace2 = workspace.clone();
+                let sem2 = sem.clone();
+                let agent_num = idx + 1;
+                let total = selected.len();
+                // Isolamento opcional por worktree (evita conflito de escrita entre agentes).
+                if isolate_worktree {
+                    let ws_base = workspace2.clone().unwrap_or_else(|| ws_path.display().to_string());
+                    let short = format!("{}", chrono::Utc::now().timestamp_millis() % 100000);
+                    let wt_dir = std::path::PathBuf::from(&ws_base).join(".aoryu").join("worktrees").join(format!("{}-{}", profile.id, short));
+                    if std::fs::create_dir_all(wt_dir.parent().unwrap_or(std::path::Path::new("."))).is_ok() {
+                        let git = std::process::Command::new("git").args(["worktree","add","--detach"]).arg(&wt_dir).arg("HEAD").current_dir(&ws_base).output();
+                        match git {
+                            Ok(o) if o.status.success() => {
+                                eprintln!("[team {}/{}] worktree isolado: {}", agent_num, total, wt_dir.display());
+                                workspace2 = Some(wt_dir.display().to_string());
+                            }
+                            _ => {
+                                // fallback: copia leve nao feita; usa workspace compartilhado
+                                eprintln!("[team {}/{}] worktree nao criado (git indisponivel?) - usando workspace compartilhado", agent_num, total);
+                            }
+                        }
+                    }
+                }
+                // Cria uma sessao propria para o agente (sessao por agente, estilo OpenCode).
+                let short_task: String = task2.chars().take(60).collect();
+                let sess_title = format!("[team:{}] {} - {}", profile.id, profile.name, short_task);
+                let mut agent_session = session::Session::new(sess_title, provider2.clone().unwrap_or_else(|| cfg2.models.default_provider.clone()), model2.clone().unwrap_or_else(|| cfg2.models.default_model.clone()));
+                agent_session.push(ChatMessage::system(format!("Agente: {} ({})\nPapel: {}\nMissao: membro {}/{} do time AORYU\nObjetivo: {}", profile.id, profile.name, profile.role, agent_num, total, task2)));
+                let _ = session::save(&agent_session);
+                let agent_session_id = agent_session.id.clone();
+                // Cria AgentRun (instancia real) para monitoramento/estado.
+                let mut run = aoryu_core::agent_runs::AgentRun::new(profile.id.clone(), profile.name.clone(), task2.clone(), mode.unwrap_or(AgentMode::Build).as_str().to_string(), provider2.clone().unwrap_or_else(|| cfg2.models.default_provider.clone()), model2.clone().unwrap_or_else(|| cfg2.models.default_model.clone()));
+                run.session_id = Some(agent_session_id.clone());
+                run.status = aoryu_core::agent_runs::AgentRunStatus::Running;
+                run.started_at = Some(chrono::Utc::now().to_rfc3339());
+                let _ = aoryu_core::agent_runs::save(&run);
+                let _ = aoryu_core::agent_runs::append_event(&run.run_id, "started", format!("agent {} started", profile.id), serde_json::json!({"agent":profile.id,"session_id":agent_session_id}));
+                let _ = aoryu_core::agent_runs::enqueue(aoryu_core::agent_runs::QueuedRun { run_id: run.run_id.clone(), agent_id: profile.id.clone(), task: task2.clone(), priority: 0, enqueued_at: chrono::Utc::now().to_rfc3339(), status: "running".into() });
+                let agent_run_id = run.run_id.clone();
+                eprintln!("[team {}/{}] sessao={} run={} agente={}", agent_num, total, agent_session_id, agent_run_id, profile.id);
+
+                let mission = match profile.id.as_str() {
+                    "architect" => "Analise a arquitetura/estrutura e proponha o plano tecnico (arquivos, riscos, decisoes). Nao implemente; entregue o plano.",
+                    "developer" => "Implemente a solucao no codigo (mudancas pequenas e testaveis). Mostre o que mudou.",
+                    "code-reviewer" => "Revise o codigo/mudancas em busca de bugs, regressoes e riscos. Nao edite; entregue achados priorizados.",
+                    "debugger" => "Reproduza/diagnostique falhas e proponha correcao minima com validacao.",
+                    "tester" => "Defina e/ou execute testes para validar o objetivo. Reporte falhas e cobertura.",
+                    "researcher" => "Pesquise no codigo/contexto e traga evidencias (arquivos, funcoes, linhas) relevantes para o objetivo.",
+                    "optimizer" => "Identifique gargalos e proponha/aplique otimizacoes seguras com justificativa.",
+                    "documenter" => "Documente o que foi feito: como usar, limites e proximos passos.",
+                    "master-orchestrator" => "Coordene o time: decomponha o objetivo, identifique dependencias e sintetize um plano de execucao.",
+                    _ => "Atue conforme seu papel e entregue um resultado concreto para o objetivo.",
+                };
+                let prompt = format!(
+                    "Voce e o agente '{}' ({}) - membro {}/{} de um time AORYU trabalhando em PARALELO.\n\nOBJETIVO DO TIME:\n{}\n\nSEU PAPEL: {}\nSUA MISSAO NESTA RODADA: {}\n\nRegras: seja objetivo, nao invente resultados de ferramentas nao executadas, e termine com um RESUMO CURTO (bullets) do que voce fez/encontrou/decidiu.",
+                    profile.id, profile.name, agent_num, total, task2, profile.role, mission
+                );
+                join_set.spawn(async move {
+                    let _permit = sem2.acquire().await.ok();
+                    eprintln!("[team {}/{}] > {} ({}) iniciando...", agent_num, total, profile.id, profile.name);
+                    let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let cancel_watch = cancel_flag.clone();
+                    let run_id_watch = agent_run_id.clone();
+                    tokio::spawn(async move {
+                        loop {
+                            if aoryu_core::agent_runs::is_cancel_requested(&run_id_watch) {
+                                cancel_watch.store(true, std::sync::atomic::Ordering::Relaxed);
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        }
+                    });
+                    let res = run_one_agent(&cfg2, &profile, provider2.as_deref(), model2.as_deref(), mode, prompt, None, yes, workspace2.as_deref(), Some(&agent_session_id), Some(cancel_flag), None).await;
+                    // Atualiza AgentRun (estado final).
+                    match &res {
+                        Ok(r) => {
+                            let _ = aoryu_core::agent_runs::update_status(&agent_run_id, aoryu_core::agent_runs::AgentRunStatus::Completed, Some(r.final_text.chars().take(4000).collect()), None);
+                            if let Ok(mut rr) = aoryu_core::agent_runs::load(&agent_run_id) { rr.steps = r.steps; rr.tool_calls = r.tool_calls_made.clone(); rr.session_id = Some(agent_session_id.clone()); let _ = aoryu_core::agent_runs::save(&rr); }
+                            let _ = aoryu_core::agent_runs::update_queue_status(&agent_run_id, "completed");
+                            let _ = aoryu_core::agent_runs::append_event(&agent_run_id, "completed", "agent completed", serde_json::json!({"steps":r.steps,"tools":r.tool_calls_made}));
+                        }
+                        Err(e) => {
+                            let msg = e.to_string();
+                            let is_cancel = msg.to_lowercase().contains("cancel");
+                            let st = if is_cancel { aoryu_core::agent_runs::AgentRunStatus::Cancelled } else { aoryu_core::agent_runs::AgentRunStatus::Failed };
+                            let _ = aoryu_core::agent_runs::update_status(&agent_run_id, st, None, Some(msg.clone()));
+                            let _ = aoryu_core::agent_runs::update_queue_status(&agent_run_id, if is_cancel { "cancelled" } else { "failed" });
+                            let _ = aoryu_core::agent_runs::append_event(&agent_run_id, if is_cancel { "cancelled" } else { "failed" }, msg, serde_json::json!({}));
+                        }
+                    }
+                    (agent_num, total, profile.id.clone(), profile.name.clone(), agent_session_id, agent_run_id, res)
+                });
+            }
+            let mut reports: Vec<(String, String, String, String, String, bool)> = Vec::new(); // (id,name,session_id,run_id,text,ok)
+            while let Some(joined) = join_set.join_next().await {
+                match joined {
+                    Ok((agent_num, total, id, name, session_id, run_id, res)) => match res {
+                        Ok(r) => {
+                            eprintln!("[team {}/{}] OK {} concluido ({} etapa(s), ferramentas: {}) sessao={} run={}", agent_num, total, id, r.steps, r.tool_calls_made.len(), session_id, run_id);
+                            let text = r.final_text.clone();
+                            if verbose {
+                                println!("\n---\n## Agente: {} ({})\nSessao: {}\nRun: {}\n\n{}\n", name, id, session_id, run_id, text);
+                            } else {
+                                let short: String = text.chars().take(800).collect();
+                                let suffix = if text.chars().count() > 800 { "\n...(resumo truncado, use --verbose)" } else { "" };
+                                println!("\n[{} / {}] sessao={} run={}\n{}{}", name, id, session_id, run_id, short, suffix);
+                            }
+                            reports.push((id, name, session_id, run_id, text, true));
+                        }
+                        Err(e) => {
+                            eprintln!("[team {}/{}] ERRO {}: {}", agent_num, total, id, e);
+                            reports.push((id, name, session_id, run_id, format!("ERRO: {e}"), false));
+                        }
+                    },
+                    Err(e) => { eprintln!("[team] task join falhou: {e}"); }
+                }
+            }
+            let ok_count = reports.iter().filter(|r| r.5).count();
+            let fail_count = reports.len() - ok_count;
+            println!("\n=== RESUMO DO TIME ===");
+            println!("Agentes: {} | OK: {} | Falhas: {}", reports.len(), ok_count, fail_count);
+            for (id, name, session_id, run_id, text, ok) in &reports {
+                let status = if *ok { "OK" } else { "FALHA" };
+                let short: String = text.chars().take(220).collect::<String>().replace('\n', " ");
+                println!("- [{status}] {name} ({id}) run={run_id} sessao={session_id}: {short}");
+            }
+            println!("\nDica: aoryu agent runs  |  aoryu sessions show <session_id>  |  /use <session_id>");
+println!("\nDica: abra a sessao de um agente com: aoryu sessions show <id>  (ou /use <id> no REPL)");
+            print_git_change_report(&ws_path, &before);
+            println!("\n=== FIM DO TIME ===");
+        }
+        AgentAction::Runs { limit } => {
+            let runs = aoryu_core::agent_runs::list(limit)?;
+            if runs.is_empty() {
+                println!("Nenhuma execucao de agente registrada ainda.");
+                println!("Dica: rode `aoryu agent team \"...\"` ou `aoryu agent run <id> --tools \"...\"` para criar runs.");
+                return Ok(());
+            }
+            println!("=== AGENT RUNS (instancias) ===");
+            for r in &runs {
+                let sid = r.session_id.as_deref().unwrap_or("-");
+                let short: String = r.task.chars().take(60).collect::<String>().replace('\n', " ");
+                println!("- [{}] {} run={} session={} agent={} steps={} :: {}", r.status.as_str(), r.updated_at, &r.run_id[..8.min(r.run_id.len())], &sid[..8.min(sid.len())], r.agent_id, r.steps, short);
+            }
+            println!("\nVer detalhes: aoryu agent run-info <run_id>");
+        }
+        AgentAction::RunInfo { id } => {
+            let r = aoryu_core::agent_runs::load(&id)?;
+            println!("=== AGENT RUN ===");
+            println!("run_id: {}", r.run_id);
+            println!("agent: {} ({})", r.agent_name, r.agent_id);
+            println!("status: {}", r.status.as_str());
+            println!("mode: {}", r.mode);
+            println!("provider/model: {} / {}", r.provider, r.model);
+            println!("session_id: {}", r.session_id.as_deref().unwrap_or("-"));
+            println!("created_at: {}", r.created_at);
+            println!("started_at: {}", r.started_at.as_deref().unwrap_or("-"));
+            println!("ended_at: {}", r.ended_at.as_deref().unwrap_or("-"));
+            println!("steps: {}", r.steps);
+            println!("tools: {}", if r.tool_calls.is_empty() { "-".into() } else { r.tool_calls.join(", ") });
+            println!("task: {}", r.task);
+            if let Some(err) = &r.error { println!("error: {err}"); }
+            if !r.summary.is_empty() { println!("\n--- summary ---\n{}\n--- end ---", r.summary); }
+            let events = aoryu_core::agent_runs::read_events(&r.run_id, 50)?;
+            if !events.is_empty() {
+                println!("\nEventos (ultimos {}):", events.len());
+                for ev in events {
+                    println!("- {} {} {}", ev.ts, ev.kind, ev.message);
+                }
+            }
+        }
+        AgentAction::CancelRun { id } => {
+            let r = aoryu_core::agent_runs::request_cancel(&id)?;
+            println!("Run {} marcado como {} (cancelamento cooperativo).", r.run_id, r.status.as_str());
+        }
+        AgentAction::Queue => {
+            let q = aoryu_core::agent_runs::list_queue()?;
+            if q.is_empty() { println!("Fila vazia."); return Ok(()); }
+            println!("=== AGENT QUEUE ===");
+            for it in q { println!("- [{}] prio={} run={} agent={} :: {}", it.status, it.priority, &it.run_id[..8.min(it.run_id.len())], it.agent_id, it.task.chars().take(80).collect::<String>()); }
+        }
+        AgentAction::WorktreesClean => {
+            let base = std::path::PathBuf::from(".aoryu").join("worktrees");
+            if base.exists() {
+                let _ = std::process::Command::new("git").args(["worktree","prune"]).output();
+                for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    let _ = std::process::Command::new("git").args(["worktree","remove","--force"]).arg(&p).output();
+                    let _ = std::fs::remove_dir_all(&p);
+                }
+                println!("Worktrees limpos em {}", base.display());
+            } else {
+                println!("Nenhum worktree em {}", base.display());
+            }
         }
         AgentAction::Stop => {
-            println!("Agentes em background sÃ£o encerrados via daemon/processos gerenciados:");
-            println!("  aoryu daemon stop Â· aoryu models unload <id>");
+            println!("Agentes em background sÃƒÂ£o encerrados via daemon/processos gerenciados:");
+            println!("  aoryu daemon stop Ã‚Â· aoryu models unload <id>");
         }
         AgentAction::Status => {
             let reg = AgentRegistry::builtin();
             let orch = Orchestrator::new(reg.clone(), cfg.agents.max_concurrent);
             let plan = orch.default_feature_plan("(exemplo) implementar funcionalidade");
             println!("Agentes: {}", reg.list().len());
-            println!("ConcorrÃªncia mÃ¡xima: {}", cfg.agents.max_concurrent);
-            println!("Plano padrÃ£o de exemplo:");
+            println!("ConcorrÃƒÂªncia mÃƒÂ¡xima: {}", cfg.agents.max_concurrent);
+            println!("Plano padrÃƒÂ£o de exemplo:");
             for st in &plan.subtasks {
                 println!("  {} [{}] {}", st.id, st.agent_id, st.title);
             }
@@ -3253,14 +4201,14 @@ async fn cmd_daemon(action: DaemonAction) -> Result<()> {
             let _ = catalog.load_cache();
             let creds = CredentialManager::new()?;
             let runtimes = RuntimeManager::new(cfg.clone());
-            let state = aoryu_daemon::DaemonState {
-                config: cfg.clone(),
-                registry: load_registry(),
-                catalog: std::sync::Arc::new(tokio::sync::Mutex::new(catalog)),
-                credentials: std::sync::Arc::new(tokio::sync::Mutex::new(creds)),
-                runtimes: std::sync::Arc::new(runtimes),
-                agents: AgentRegistry::builtin(),
-            };
+            let state = aoryu_daemon::DaemonState::new(
+                cfg.clone(),
+                load_registry(),
+                std::sync::Arc::new(tokio::sync::Mutex::new(catalog)),
+                std::sync::Arc::new(tokio::sync::Mutex::new(creds)),
+                std::sync::Arc::new(runtimes),
+                AgentRegistry::builtin(),
+            );
             println!("AORYU daemon em http://{}:{} (Ctrl+C encerra)", cfg.daemon.host, cfg.daemon.port);
             aoryu_daemon::serve(state).await?;
         }
@@ -3279,14 +4227,14 @@ async fn cmd_daemon(action: DaemonAction) -> Result<()> {
                     let _ = std::fs::remove_file(&pid_path);
                     println!("Daemon (PID {pid}) encerrado.");
                 } else {
-                    println!("PID invÃ¡lido no arquivo; remova {:?}", pid_path);
+                    println!("PID invÃƒÂ¡lido no arquivo; remova {:?}", pid_path);
                 }
             } else {
                 println!("Nenhum daemon registrado ({:?} ausente).", pid_path);
             }
         }
         DaemonAction::Restart => {
-            println!("Reiniciando daemonâ€¦ execute `aoryu daemon stop` e depois `aoryu daemon start`.");
+            println!("Reiniciando daemonÃ¢â‚¬Â¦ execute `aoryu daemon stop` e depois `aoryu daemon start`.");
         }
         DaemonAction::Status => {
             let url = format!("http://{}:{}/health", cfg.daemon.host, cfg.daemon.port);
@@ -3299,12 +4247,253 @@ async fn cmd_daemon(action: DaemonAction) -> Result<()> {
     Ok(())
 }
 
+async fn skydive_agent_loop_owned(
+    cfg: AoryuConfig,
+    session: aoryu_skydive::SkydiveSession,
+    task: String,
+    provider: Option<String>,
+    model: Option<String>,
+    max_steps: usize,
+) -> Result<()> {
+    skydive_agent_loop(&cfg, &session, &task, provider.as_deref(), model.as_deref(), max_steps).await
+}
+
+async fn skydive_agent_loop(
+    cfg: &AoryuConfig,
+    session: &aoryu_skydive::SkydiveSession,
+    task: &str,
+    provider_arg: Option<&str>,
+    model_arg: Option<&str>,
+    max_steps: usize,
+) -> Result<()> {
+    use aoryu_core::{ChatMessage, ChatRequest, ImageInput, Role};
+    use base64::Engine;
+
+    let (provider_id, model_id) = if let Some(m) = model_arg {
+        if let Some(p) = provider_arg { (p.to_string(), m.to_string()) }
+        else if m.contains('/') { let mut s=m.splitn(2,'/'); (s.next().unwrap_or_default().to_string(), s.next().unwrap_or(m).to_string()) }
+        else { (cfg.models.default_provider.clone(), m.to_string()) }
+    } else {
+        (cfg.models.default_provider.clone(), cfg.models.default_model.clone())
+    };
+    let creds = CredentialManager::new()?;
+    let mut catalog = ModelCatalog::new();
+    let _ = catalog.load_cache();
+    let catalog = std::sync::Arc::new(tokio::sync::Mutex::new(catalog));
+    let gateway = ApiGateway::new(cfg.clone(), creds).with_catalog(catalog);
+    let inst = cfg.providers.instances.iter()
+        .find(|p| p.enabled && (p.id == provider_id || p.provider == provider_id) && p.id.contains("vision"))
+        .or_else(|| cfg.providers.instances.iter().find(|p| p.enabled && (p.id == provider_id || p.provider == provider_id)))
+        .or_else(|| cfg.providers.instances.iter().find(|p| p.enabled))
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("nenhum provider configurado"))?;
+
+    session.start();
+    let sys = "Output ONLY one JSON object. No prose. Screen 1280x720. Actions: {\"action\":\"open_url\",\"url\":\"https://...\"} {\"action\":\"focus_window\",\"title\":\"Brave\"} {\"action\":\"move\",\"x\":640,\"y\":360} {\"action\":\"click\",\"button\":\"left\"} {\"action\":\"type\",\"text\":\"hello\"} {\"action\":\"key\",\"key\":\"Enter\"} {\"action\":\"scroll\",\"amount\":-300} {\"action\":\"wait\",\"ms\":500} {\"action\":\"done\",\"summary\":\"ok\"}. Use open_url to open sites. Use move then click.".to_string();
+    let mut history: Vec<ChatMessage> = vec![ChatMessage::system(sys)];
+    println!("skydive agent: tarefa='{task}' modelo={provider_id}/{model_id} max_steps={max_steps}");
+    // a??o determin?stica inicial para garantir resposta imediata
+    let tl = task.to_lowercase();
+    if tl.contains("youtube") {
+        let _ = std::process::Command::new("cmd").args(["/C","start","","https://www.youtube.com/"]).spawn();
+        println!("[skydive] abrindo YouTube...");
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    } else if let Some(url) = task.split_whitespace().find(|w| w.starts_with("http://") || w.starts_with("https://")) {
+        let _ = std::process::Command::new("cmd").args(["/C","start","",url]).spawn();
+        println!("[skydive] abrindo URL {url}...");
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    }
+
+    for step in 1..=max_steps.max(1) {
+        if !session.is_running() { anyhow::bail!("sess?o skydive parada"); }
+        let shot = session.capture_frame()?;
+        // redimensiona para acelerar VLM (1280x720) e mapeia coords de volta
+        let img = image::load_from_memory(&shot.png_bytes).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let small = img.resize(1280, 720, image::imageops::FilterType::Triangle);
+        let mut buf: Vec<u8> = Vec::new();
+        let mut cursor = std::io::Cursor::new(&mut buf);
+        small.write_to(&mut cursor, image::ImageOutputFormat::Png).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+        let mut user = ChatMessage::user(format!("Tarefa: {task}\nPasso {step}/{max_steps}. Responda s? JSON."));
+        user.images = vec![ImageInput { path: None, url: Some(format!("data:image/png;base64,{b64}")), base64: None, mime: Some("image/png".into()) }];
+        let mut msgs = history.clone();
+        msgs.push(user);
+        let mut req = ChatRequest::new(&model_id, msgs);
+        req.max_tokens = Some(80);
+        req.temperature = Some(0.1);
+        let resp = gateway.chat(&inst, &req).await?;
+        let text = resp.text.trim().to_string();
+        println!("[skydive step {step}] {text}");
+        history.push(ChatMessage::assistant(text.clone()));
+        if history.len() > 8 { history = history.into_iter().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect(); }
+
+        let parsed = serde_json::from_str::<serde_json::Value>(extract_json(&text)).ok();
+        let v: serde_json::Value = if let Some(v)=parsed { v } else {
+            // modelo respondeu texto em vez de JSON: pedir de novo
+            history.push(ChatMessage::user(r#"JSON only. Example: {"action":"move","x":640,"y":360}"#.to_string()));
+            continue;
+        };
+        let action = v.get("action").and_then(|x| x.as_str()).unwrap_or("done");
+        let sx = (shot.width as f64 / 1280.0).max(0.1);
+        let sy = (shot.height as f64 / 720.0).max(0.1);
+        match action {
+            "move" => { let x=((v.get("x").and_then(|n| n.as_f64()).unwrap_or(0.0))*sx) as i32; let y=((v.get("y").and_then(|n| n.as_f64()).unwrap_or(0.0))*sy) as i32; session.move_mouse(x,y)?; }
+            "click" => { let b=v.get("button").and_then(|s| s.as_str()).unwrap_or("left"); session.click(parse_btn(b))?; }
+            "double_click" => { session.double_click()?; }
+            "type" => { let t=v.get("text").and_then(|s| s.as_str()).unwrap_or(""); session.type_text(t)?; }
+            "key" => { let k=v.get("key").and_then(|s| s.as_str()).unwrap_or("Enter"); session.press_key(k)?; }
+            "scroll" => { let amount=v.get("amount").and_then(|n| n.as_i64()).unwrap_or(v.get("dy").and_then(|n| n.as_i64()).unwrap_or(-120)) as i32; session.scroll(amount)?; }
+            "wait" => { let ms=v.get("ms").and_then(|n| n.as_u64()).unwrap_or(800); tokio::time::sleep(std::time::Duration::from_millis(ms)).await; }
+            "windows" => {
+                let wins = list_open_windows();
+                println!("[skydive windows]\n{wins}");
+                history.push(ChatMessage::user(format!("Janelas abertas:\n{wins}\nEscolha a pr?xima a??o em JSON.")));
+                continue;
+            }
+            "focus_window" => {
+                let title=v.get("title").and_then(|s| s.as_str()).unwrap_or("");
+                let ok = focus_window_by_title(title);
+                println!("[skydive focus_window] {title} => {ok}");
+                history.push(ChatMessage::user(format!("Resultado focus_window '{title}': {ok}. Pr?xima a??o em JSON.")));
+                continue;
+            }
+            "open_url" => {
+                let url=v.get("url").and_then(|s| s.as_str()).unwrap_or("");
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("cmd").args(["/C","start","",url]).spawn();
+                    println!("[skydive open_url] {url}");
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                }
+                history.push(ChatMessage::user(format!("URL aberta: {url}. Pr?xima a??o em JSON.")));
+                continue;
+            }
+            "done" => { println!("skydive conclu?do: {}", v.get("summary").and_then(|s| s.as_str()).unwrap_or("ok")); return Ok(()); }
+            _ => { println!("a??o desconhecida: {action} (parando)"); return Ok(()); }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    println!("skydive: limite de passos atingido");
+    Ok(())
+}
+
+fn extract_json(s: &str) -> &str {
+    let t = s.trim();
+    if let Some(a) = t.find('{') { if let Some(b) = t.rfind('}') { if b>=a { return &t[a..=b]; } } }
+    t
+}
+fn parse_btn(s: &str) -> aoryu_skydive::MouseButtonKind {
+    match s.to_ascii_lowercase().as_str() { "right" => aoryu_skydive::MouseButtonKind::Right, "middle" => aoryu_skydive::MouseButtonKind::Middle, _ => aoryu_skydive::MouseButtonKind::Left }
+}
+
+fn list_open_windows() -> String {
+    #[cfg(windows)]
+    {
+        let script = r#"Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object -First 40 Id,ProcessName,MainWindowTitle | ForEach-Object { "{0}`t{1}`t{2}" -f $_.Id,$_.ProcessName,$_.MainWindowTitle }"#;
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .output();
+        match out {
+            Ok(o) => {
+                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                if s.is_empty() { "(nenhuma janela encontrada)".to_string() } else { s }
+            }
+            Err(e) => format!("(erro ao listar janelas: {e})"),
+        }
+    }
+    #[cfg(not(windows))]
+    { "(listagem de janelas suportada apenas no Windows por enquanto)".to_string() }
+}
+
+fn focus_window_by_title(title: &str) -> String {
+    #[cfg(windows)]
+    {
+        let safe = title.replace('\'', "''");
+        let script = format!(r#"$w = Get-Process | Where-Object {{$_.MainWindowTitle -like '*{safe}*' -and $_.MainWindowTitle -ne ''}} | Select-Object -First 1; if ($w) {{ $ws = New-Object -ComObject WScript.Shell; $null = $ws.AppActivate($w.Id); "ok:" + $w.MainWindowTitle }} else {{ "not_found" }}"#);
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output();
+        match out {
+            Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+            Err(e) => format!("erro: {e}"),
+        }
+    }
+    #[cfg(not(windows))]
+    { let _ = title; "unsupported".to_string() }
+}
+
+fn cmd_skydive(action: SkydiveAction) -> Result<()> {
+    use aoryu_skydive::{MouseButtonKind, SkydiveSession};
+    let session = SkydiveSession::new().context("falha ao iniciar sessão Skydive")?;
+    session.start();
+    match action {
+        SkydiveAction::Capture { out, monitor, base64 } => {
+            if monitor > 0 {
+                // recria captura com monitor selecionado via sessão simples: captura direta
+            }
+            // captura direta usando API do crate (monitor 0 por padrão)
+            let frame = if monitor == 0 {
+                session.capture_frame()?
+            } else {
+                let mut cap = aoryu_skydive::ScreenCapture::new()?;
+                cap.set_monitor(monitor)?;
+                let f = cap.capture_frame()?;
+                // registra no log como captura manual
+                f
+            };
+            let out_path = out.unwrap_or_else(|| ".aoryu/skydive-capture.png".to_string());
+            let path = std::path::PathBuf::from(&out_path);
+            frame.save_png(&path)?;
+            println!("captura salva: {}", path.display());
+            println!("monitor={} tamanho={}x{} bytes={}", frame.monitor_index, frame.width, frame.height, frame.png_bytes.len());
+            if base64 {
+                println!("{}", frame.base64_png());
+            }
+        }
+        SkydiveAction::Status => {
+            let info = session.status();
+            println!("{}", serde_json::to_string_pretty(&info)?);
+        }
+        SkydiveAction::MouseMove { x, y } => {
+            session.move_mouse(x, y)?;
+            println!("mouse movido para ({x},{y})");
+        }
+        SkydiveAction::Click { button } => {
+            let b = MouseButtonKind::from_str_loose(&button);
+            session.click(b)?;
+            println!("clique: {button}");
+        }
+        SkydiveAction::Type { text } => {
+            session.type_text(&text)?;
+            println!("texto digitado ({} chars)", text.chars().count());
+        }
+        SkydiveAction::Key { key } => {
+            session.press_key(&key)?;
+            println!("tecla pressionada: {key}");
+        }
+        SkydiveAction::Stop { reason } => {
+            session.emergency_stop(&reason);
+            println!("skydive parado: {reason}");
+        }
+        SkydiveAction::Agent { task, provider, model, max_steps } => {
+            let cfg = AoryuConfig::load_or_default()?;
+            let fut = skydive_agent_loop_owned(cfg, session.clone(), task, provider, model, max_steps);
+            if tokio::runtime::Handle::try_current().is_ok() {
+                tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(fut))?;
+            } else {
+                let rt = tokio::runtime::Runtime::new().context("falha ao criar runtime")?;
+                rt.block_on(fut)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn cmd_tools(action: ToolsAction) -> Result<()> {
     let cfg = load_config()?;
     if let ToolsAction::List = action {
-        println!("Ferramentas disponÃ­veis (destrutivas marcadas com â—†):");
+        println!("Ferramentas disponÃƒÂ­veis (destrutivas marcadas com Ã¢â€”â€ ):");
         for name in ToolEngine::tool_names() {
-            let mark = if ToolEngine::is_destructive(name) { "â—†" } else { " " };
+            let mark = if ToolEngine::is_destructive(name) { "Ã¢â€”â€ " } else { " " };
             println!("  {mark} {name}");
         }
         println!("\nUso direto: aoryu tools <list-dir|read|search|git-status|git-diff|undo|http-get>");
@@ -3313,7 +4502,7 @@ fn cmd_tools(action: ToolsAction) -> Result<()> {
     let mut ctx = ToolContext::new(workspace_root());
     ctx.approval_required = cfg.security.require_approval_for_destructive_tools;
     ctx.allow_external_network = cfg.security.allow_external_network;
-    // CLI Ã© interativa: aprova explicitamente (usuÃ¡rio invocou o comando).
+    // CLI ÃƒÂ© interativa: aprova explicitamente (usuÃƒÂ¡rio invocou o comando).
     ctx.approver = Some(stdin_approver());
     let engine = ToolEngine;
     let (tool, args) = match action {
@@ -3330,7 +4519,7 @@ fn cmd_tools(action: ToolsAction) -> Result<()> {
         ToolsAction::GitStash { action } => ("git_stash", serde_json::json!({"action": action})),
         ToolsAction::Undo { path } => ("undo_file", serde_json::json!({"path": path})),
         ToolsAction::HttpGet { url } => {
-            // InvocaÃ§Ã£o direta e explÃ­cita do usuÃ¡rio libera a rede sÃ³ aqui.
+            // InvocaÃƒÂ§ÃƒÂ£o direta e explÃƒÂ­cita do usuÃƒÂ¡rio libera a rede sÃƒÂ³ aqui.
             ctx.allow_external_network = true;
             ("http_get", serde_json::json!({"url": url}))
         }
@@ -3349,12 +4538,12 @@ fn cmd_sessions(action: SessionsAction) -> Result<()> {
         SessionsAction::List => {
             let sessions = session::list()?;
             if sessions.is_empty() {
-                println!("Nenhuma sessÃ£o salva. Crie com `aoryu chat \"...\" --session <nome>` ou `aoryu sessions new`.");
+                println!("Nenhuma sessÃƒÂ£o salva. Crie com `aoryu chat \"...\" --session <nome>` ou `aoryu sessions new`.");
                 return Ok(());
             }
             for s in &sessions {
                 println!(
-                    "  {}  '{}'  {} Â· {} Â· {} msgs Â· {}",
+                    "  {}  '{}'  {} Ã‚Â· {} Ã‚Â· {} msgs Ã‚Â· {}",
                     &s.id[..8.min(s.id.len())],
                     s.title,
                     s.provider_id,
@@ -3367,15 +4556,15 @@ fn cmd_sessions(action: SessionsAction) -> Result<()> {
         SessionsAction::New { title } => {
             let s = session::Session::new(title, "", "");
             session::save(&s)?;
-            println!("SessÃ£o criada: {} (id completo para --session)", s.id);
+            println!("SessÃƒÂ£o criada: {} (id completo para --session)", s.id);
         }
         SessionsAction::Show { id } => {
             let s = session::load(&id)?;
-            println!("SessÃ£o '{}' ({}) Â· {} Â· {} Â· {} msgs", s.title, s.id, s.provider_id, s.model_id, s.messages.len());
+            println!("SessÃƒÂ£o '{}' ({}) Ã‚Â· {} Ã‚Â· {} Ã‚Â· {} msgs", s.title, s.id, s.provider_id, s.model_id, s.messages.len());
             for m in &s.messages {
                 let who = match m.role {
                     Role::System => "sistema",
-                    Role::User => "vocÃª",
+                    Role::User => "vocÃƒÂª",
                     Role::Assistant => "aoryu",
                     Role::Tool => "ferramenta",
                 };
@@ -3385,7 +4574,7 @@ fn cmd_sessions(action: SessionsAction) -> Result<()> {
         }
         SessionsAction::Delete { id } => {
             session::delete(&id)?;
-            println!("SessÃ£o '{id}' apagada.");
+            println!("SessÃƒÂ£o '{id}' apagada.");
         }
     }
     Ok(())
@@ -3396,16 +4585,16 @@ fn cmd_usage() -> Result<()> {
     let loaded = tracker.load_persisted();
     let sum = tracker.summary();
     println!("USO REGISTRADO (persistido em {:?})", UsageTracker::persist_path());
-    println!("  requisiÃ§Ãµes      {} ({} ok Â· {} falhas)", sum.total_requests, sum.successful, sum.failed);
+    println!("  requisiÃƒÂ§ÃƒÂµes      {} ({} ok Ã‚Â· {} falhas)", sum.total_requests, sum.successful, sum.failed);
     println!("  tokens entrada   {}", sum.input_tokens);
-    println!("  tokens saÃ­da     {}", sum.output_tokens);
-    println!("  custo estimado   ${:.6} USD (calculado dos preÃ§os do catÃ¡logo; pode ser None por chamada)", sum.estimated_cost_usd);
+    println!("  tokens saÃƒÂ­da     {}", sum.output_tokens);
+    println!("  custo estimado   ${:.6} USD (calculado dos preÃƒÂ§os do catÃƒÂ¡logo; pode ser None por chamada)", sum.estimated_cost_usd);
     match sum.avg_latency_ms {
-        Some(v) => println!("  latÃªncia mÃ©dia   {v:.0} ms"),
-        None => println!("  latÃªncia mÃ©dia   â€”"),
+        Some(v) => println!("  latÃƒÂªncia mÃƒÂ©dia   {v:.0} ms"),
+        None => println!("  latÃƒÂªncia mÃƒÂ©dia   Ã¢â‚¬â€"),
     }
     if loaded > 0 {
-        println!("\nÃšltimas chamadas:");
+        println!("\nÃƒÅ¡ltimas chamadas:");
         for r in tracker.recent(5) {
             println!(
                 "  {} {} {} {} in={:?} out={:?} custo={:?} {}",
@@ -3444,7 +4633,7 @@ fn cmd_plugins(action: PluginsAction) -> Result<()> {
                     format!(" entrypoint={}", m.plugin.entrypoint)
                 };
                 println!(
-                    "  {} v{} [{}] â€” {} (chat={} streaming={} tools={} net={} fs={} proc={}){}{}",
+                    "  {} v{} [{}] Ã¢â‚¬â€ {} (chat={} streaming={} tools={} net={} fs={} proc={}){}{}",
                     m.plugin.id,
                     m.plugin.version,
                     m.plugin.kind,
@@ -3462,7 +4651,7 @@ fn cmd_plugins(action: PluginsAction) -> Result<()> {
         }
         PluginsAction::Validate { path } => {
             let m = aoryu_core::plugins::PluginManifest::load_from(std::path::Path::new(&path))?;
-            // ValidaÃ§Ã£o cruzada profissional: plugin de provider sÃ³ Ã© vÃ¡lido
+            // ValidaÃƒÂ§ÃƒÂ£o cruzada profissional: plugin de provider sÃƒÂ³ ÃƒÂ© vÃƒÂ¡lido
             // se o provider_id existir no registry (builtin ou TOML).
             let cross = if m.plugin.kind == "provider" {
                 let reg = load_registry();
@@ -3475,7 +4664,7 @@ fn cmd_plugins(action: PluginsAction) -> Result<()> {
                     ),
                     None => {
                         return Err(anyhow::anyhow!(
-                            "plugin.provider_id '{}' nÃ£o encontrado no registry â€” crie provider-registry/<categoria>/{}.toml ou corrija o manifesto",
+                            "plugin.provider_id '{}' nÃƒÂ£o encontrado no registry Ã¢â‚¬â€ crie provider-registry/<categoria>/{}.toml ou corrija o manifesto",
                             m.provider_id(),
                             m.provider_id()
                         ));
@@ -3487,7 +4676,7 @@ fn cmd_plugins(action: PluginsAction) -> Result<()> {
                 String::new()
             };
             println!(
-                "Manifesto vÃ¡lido: {} ({}) v{} [{}] â€” capacidades: discovery={} chat={} streaming={} tools={}{}",
+                "Manifesto vÃƒÂ¡lido: {} ({}) v{} [{}] Ã¢â‚¬â€ capacidades: discovery={} chat={} streaming={} tools={}{}",
                 m.plugin.name,
                 m.plugin.id,
                 m.plugin.version,
@@ -3511,7 +4700,7 @@ fn cmd_mcp(action: McpAction) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&tools).unwrap_or_default());
         }
         McpAction::Call { server, tool, args } => {
-            let parsed: serde_json::Value = serde_json::from_str(&args).context("--args deve ser JSON vÃ¡lido")?;
+            let parsed: serde_json::Value = serde_json::from_str(&args).context("--args deve ser JSON vÃƒÂ¡lido")?;
             let (mut client, _init) = aoryu_agent::mcp::McpClient::start(&server).context("handshake MCP")?;
             let result = client.call_tool(&tool, parsed).context("tools/call")?;
             println!("{}", aoryu_agent::mcp::extract_text(&result));
@@ -3522,13 +4711,13 @@ fn cmd_mcp(action: McpAction) -> Result<()> {
 
 async fn cmd_tui() -> Result<()> {
     let cfg = load_config()?;
-    // Contadores reais para a tela de boot (registry + cache do catÃ¡logo).
+    // Contadores reais para a tela de boot (registry + cache do catÃƒÂ¡logo).
     let providers_count = load_registry().len();
     let mut catalog = ModelCatalog::new();
     let _ = catalog.load_cache();
     let models_count = catalog.len();
 
-    // Modelo/contexto exibidos no cabeÃ§alho e na barra de contexto.
+    // Modelo/contexto exibidos no cabeÃƒÂ§alho e na barra de contexto.
     let model_id = cfg.models.default_model.clone();
     let context_window = if model_id.is_empty() {
         None
@@ -3537,17 +4726,17 @@ async fn cmd_tui() -> Result<()> {
     };
     let model_label = match resolve_instance(&cfg, None) {
         Some(inst) if !model_id.is_empty() => format!("{}/{}", inst.provider, model_id),
-        Some(inst) => format!("{}/â€”", inst.provider),
-        None => "â€”".to_string(),
+        Some(inst) => format!("{}/Ã¢â‚¬â€", inst.provider),
+        None => "Ã¢â‚¬â€".to_string(),
     };
 
-    // Worker do motor em thread prÃ³pria: recebe comandos (submit/steer/cancel)
+    // Worker do motor em thread prÃƒÂ³pria: recebe comandos (submit/steer/cancel)
     // e publica eventos de streaming/ferramentas/diffs; a UI nunca bloqueia.
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<aoryu_tui::UiCommand>();
     let (ev_tx, ev_rx) = std::sync::mpsc::channel::<aoryu_tui::TuiEvent>();
     let worker = tui_runner::spawn_worker(cfg.clone(), cmd_rx, ev_tx);
 
-    println!("Iniciando AORYU AI â€” THE BLUE DRAGONâ€¦");
+    println!("Iniciando AORYU AI Ã¢â‚¬â€ THE BLUE DRAGONÃ¢â‚¬Â¦");
     let bridge = aoryu_tui::TuiBridge {
         commands: cmd_tx.clone(),
         events: ev_rx,
@@ -3579,4 +4768,8 @@ fn reset_sigpipe() {
         signal(SIGPIPE, SIG_DFL);
     }
 }
+
+
+
+
 

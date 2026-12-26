@@ -1,4 +1,4 @@
-//! Worker de tasks da TUI.
+﻿//! Worker de tasks da TUI.
 //!
 //! Roda em thread propria com runtime Tokio. Recebe `UiCommand` (submit,
 //! steer, cancel, shutdown) e publica `TuiEvent` (streaming de pensamento e
@@ -87,6 +87,8 @@ pub fn spawn_worker(
         let mut active: Option<Arc<Control>> = None;
         // Skill .md ativa (definida por /skills <nome> na TUI).
         let mut active_skill: Option<String> = None;
+        // Modelo ativo trocado na TUI (/model, /use).
+        let mut active_model: Option<String> = None;
         // Memoria multi-turno da sessao TUI (sem a mensagem de system).
         let conversation: Arc<Mutex<Vec<ChatMessage>>> = Arc::new(Mutex::new(Vec::new()));
 
@@ -113,6 +115,9 @@ pub fn spawn_worker(
                 UiCommand::SetSkill(name) => {
                     active_skill = name;
                 }
+                UiCommand::SetModel(model) => {
+                    active_model = model;
+                }
                 UiCommand::Submit(req) => {
                     if active.is_some() {
                         let _ = events.send(TuiEvent::TaskDone {
@@ -132,8 +137,9 @@ pub fn spawn_worker(
                     let tid = req.task_id;
                     let conv = conversation.clone();
                     let skill = active_skill.clone();
+                    let model = active_model.clone();
                     rt.spawn(async move {
-                        run_task(cfg2, req, ctrl, ev, conv, skill).await;
+                        run_task(cfg2, req, ctrl, ev, conv, skill, model).await;
                         let _ = dt.send(tid);
                     });
                 }
@@ -215,10 +221,11 @@ async fn run_task(
     events: Sender<TuiEvent>,
     conversation: Arc<Mutex<Vec<ChatMessage>>>,
     active_skill: Option<String>,
+    active_model: Option<String>,
 ) {
     let task_id = req.task_id;
     let _ = events.send(TuiEvent::TaskStarted { task_id });
-    let result = run_task_inner(&cfg, &req, &ctrl, &events, &conversation, active_skill.as_deref()).await;
+    let result = run_task_inner(&cfg, &req, &ctrl, &events, &conversation, active_skill.as_deref(), active_model.as_deref()).await;
     match result {
         Ok((text, steps)) => {
             let _ = events.send(TuiEvent::TaskDone {
@@ -257,6 +264,7 @@ async fn run_task_inner(
     events: &Sender<TuiEvent>,
     conversation: &Arc<Mutex<Vec<ChatMessage>>>,
     active_skill: Option<&str>,
+    active_model: Option<&str>,
 ) -> std::result::Result<(String, u32), TaskFailure> {
     let task_id = req.task_id;
     let send = |ev: TuiEvent| {
@@ -267,11 +275,13 @@ async fn run_task_inner(
         .default_instance()
         .cloned()
         .ok_or_else(|| TaskFailure::Error("Nenhuma conta configurada. Rode `aoryu accounts add <provedor>`.".into()))?;
-    let model_id = if !cfg.models.default_model.is_empty() {
+    let model_id = if let Some(m) = active_model.filter(|m| !m.trim().is_empty()) {
+        m.trim().to_string()
+    } else if !cfg.models.default_model.is_empty() {
         cfg.models.default_model.clone()
     } else {
         return Err(TaskFailure::Error(
-            "Nenhum modelo padrão definido. Rode `aoryu models use <provedor/modelo>`.".into(),
+            "Nenhum modelo padrÃ£o definido. Rode `aoryu models use <provedor/modelo>`.".into(),
         ));
     };
     let creds = CredentialManager::new().map_err(|e| TaskFailure::Error(format!("Erro de credenciais: {e}")))?;
@@ -431,6 +441,7 @@ async fn run_task_inner(
                     ok: false,
                     duration_ms: 0,
                     summary: "bloqueada por perfil/modo".into(),
+                    output: String::new(),
                 });
                 msg
             } else {
@@ -446,12 +457,18 @@ async fn run_task_inner(
                 } else {
                     first_line(r.error.as_deref().unwrap_or("falha desconhecida"), 140)
                 };
+                let tool_output = if r.success {
+                    truncate_chars(&r.output, 8000)
+                } else {
+                    truncate_chars(r.error.as_deref().unwrap_or("falha desconhecida"), 8000)
+                };
                 send(TuiEvent::ToolEnd {
                     task_id,
                     tool: call.name.clone(),
                     ok: r.success,
                     duration_ms: r.duration_ms,
                     summary,
+                    output: tool_output,
                 });
                 if r.success {
                     if let Some(rel) = rel_path {
@@ -485,6 +502,7 @@ async fn run_task_inner(
                 tool_call_id: call.id.clone(),
                 tool_calls: None,
                 parts: None,
+                images: Vec::new(),
             };
             history.push(msg);
         }

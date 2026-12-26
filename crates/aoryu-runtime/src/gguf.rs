@@ -99,8 +99,10 @@ fn scalar_u64<R: Read>(r: &mut Reader<R>, ty: u32) -> Result<Option<u64>> {
 }
 
 pub fn parse_gguf_header(path: &Path) -> Result<GgufInfo> {
-    let mut file = std::fs::File::open(path)?;
+    let file = std::fs::File::open(path)?;
     let file_size_mb = std::fs::metadata(path).map(|m| m.len() / 1024 / 1024).unwrap_or(0);
+    // BufReader: sem ele cada campo vira um syscall (vocab de 250k tokens = ~500k leituras).
+    let mut file = std::io::BufReader::new(file);
     let mut r = Reader { inner: &mut file };
     let magic = r.bytes(4)?;
     if magic != b"GGUF" {

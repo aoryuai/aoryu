@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AORYU Skydive Overlay</title>
+  <style>
+    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:transparent; }
+    body { font-family: Segoe UI, system-ui, sans-serif; }
+    #layer { position:fixed; inset:0; pointer-events:none; }
+    .annotation { position:absolute; border:2px solid #00A3FF; box-shadow:0 0 0 2px rgba(0,163,255,.15); border-radius:6px; }
+    .annotation .label { position:absolute; top:-28px; left:0; background:#08131f; color:#dff6ff; border:1px solid #00A3FF; padding:3px 8px; border-radius:6px; font-size:12px; white-space:nowrap; }
+    .arrow { position:absolute; height:2px; background:#00A3FF; transform-origin:0 50%; }
+    .arrow::after { content:""; position:absolute; right:-2px; top:-4px; border-left:8px solid #00A3FF; border-top:5px solid transparent; border-bottom:5px solid transparent; }
+    #cursor { position:absolute; width:22px; height:22px; margin-left:-2px; margin-top:-2px; border-left:3px solid #00A3FF; border-top:3px solid #00A3FF; transform:rotate(10deg); filter:drop-shadow(0 0 6px rgba(0,163,255,.8)); display:none; }
+    #cursor::after { content:""; position:absolute; left:6px; top:8px; width:10px; height:10px; border:2px solid #00A3FF; border-radius:50%; opacity:.7; animation:pulse 1.2s infinite; }
+    @keyframes pulse { 0%{transform:scale(.6);opacity:.9} 100%{transform:scale(1.8);opacity:0} }
+    #hud { position:fixed; top:14px; right:14px; pointer-events:auto; background:rgba(4,12,20,.72); color:#dff6ff; border:1px solid rgba(0,163,255,.45); border-radius:10px; padding:10px 12px; min-width:240px; backdrop-filter: blur(6px); }
+    #hud h1 { margin:0 0 6px 0; font-size:13px; color:#7fd8ff; letter-spacing:.4px; }
+    #hud .row { font-size:12px; opacity:.9; margin:2px 0; }
+    #hud button { margin-top:8px; margin-right:6px; background:#0a2236; color:#dff6ff; border:1px solid #2a6a8f; border-radius:6px; padding:5px 8px; cursor:pointer; font-size:12px; }
+    #hud button:hover { background:#10324d; }
+    #statusDot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#2ecc71; margin-right:6px; vertical-align:middle; }
+    #statusDot.stopped { background:#ff5f6d; }
+  </style>
+</head>
+<body>
+  <div id="layer">
+    <div id="cursor"></div>
+  </div>
+  <div id="hud">
+    <h1><span id="statusDot"></span>AORYU SKYDIVE</h1>
+    <div class="row" id="statusText">Overlay ativo</div>
+    <div class="row" id="cursorText">Cursor: —</div>
+    <div class="row" id="annText">Anotações: 0</div>
+    <div>
+      <button onclick="clearAnnotations()">Limpar</button>
+      <button onclick="toggleCursor()">Cursor</button>
+      <button onclick="hideHud()">Ocultar HUD</button>
+    </div>
+  </div>
+  <script>
+    const layer = document.getElementById('layer');
+    const cursor = document.getElementById('cursor');
+    let annotations = [];
+    let cursorVisible = false;
+
+    function render() {
+      [...layer.querySelectorAll('.annotation,.arrow')].forEach(n => n.remove());
+      document.getElementById('annText').textContent = 'Anotações: ' + annotations.length;
+      for (const a of annotations) {
+        if (a.kind === 'highlight') {
+          const el = document.createElement('div');
+          el.className = 'annotation';
+          el.style.left = a.x + 'px'; el.style.top = a.y + 'px';
+          el.style.width = (a.w||120) + 'px'; el.style.height = (a.h||60) + 'px';
+          if (a.text) { const l = document.createElement('div'); l.className='label'; l.textContent=a.text; el.appendChild(l); }
+          layer.appendChild(el);
+        } else if (a.kind === 'text') {
+          const el = document.createElement('div');
+          el.className = 'annotation';
+          el.style.left = a.x + 'px'; el.style.top = a.y + 'px';
+          el.style.width = 'auto'; el.style.height='auto'; el.style.padding='6px 8px'; el.style.background='rgba(8,19,31,.85)';
+          el.textContent = a.text || '';
+          layer.appendChild(el);
+        } else if (a.kind === 'arrow' && a.to_x != null && a.to_y != null) {
+          const dx = a.to_x - a.x, dy = a.to_y - a.y;
+          const len = Math.max(1, Math.sqrt(dx*dx+dy*dy));
+          const ang = Math.atan2(dy, dx) * 180 / Math.PI;
+          const el = document.createElement('div');
+          el.className = 'arrow';
+          el.style.left = a.x + 'px'; el.style.top = a.y + 'px'; el.style.width = len + 'px';
+          el.style.transform = `rotate(${ang}deg)`;
+          layer.appendChild(el);
+        }
+      }
+      cursor.style.display = cursorVisible ? 'block' : 'none';
+    }
+
+    function clearAnnotations(){ annotations = []; render(); }
+    function toggleCursor(){ cursorVisible = !cursorVisible; render(); }
+    function hideHud(){ document.getElementById('hud').style.display='none'; }
+    function moveCursor(x,y){ cursor.style.left = x+'px'; cursor.style.top = y+'px'; cursorVisible = true; document.getElementById('cursorText').textContent = `Cursor: ${x}, ${y}`; render(); }
+    function addAnnotation(a){ annotations.push(a); render(); }
+    function setStatus(text, stopped){ document.getElementById('statusText').textContent = text; document.getElementById('statusDot').className = stopped ? 'stopped' : ''; }
+
+    // API simples para controle via eval / futura integração
+    window.skydiveOverlay = { moveCursor, addAnnotation, clearAnnotations, setStatus, showHud:()=>document.getElementById('hud').style.display='block', getState:()=>({annotations,cursorVisible}) };
+
+    // Demo inicial (pode ser removido pela integração real)
+    addAnnotation({kind:'text', x:24, y:24, text:'AORYU Skydive overlay pronto. Use aoryu skydive capture/mouse/click/type.'});
+    render();
+  </script>
+</body>
+</html>

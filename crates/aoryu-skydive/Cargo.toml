@@ -1,0 +1,27 @@
+[package]
+name = "aoryu-skydive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "AORYU Skydive: computer-control (screen capture, input, overlay, safety)"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+image = { version = "0.24", default-features = false, features = ["png"] }
+screenshots = "0.8"
+enigo = "0.2"
+base64 = "0.22"
+parking_lot = "0.12"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Graphics_Dwm",
+] }

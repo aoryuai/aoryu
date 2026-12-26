@@ -2,6 +2,7 @@
 //! externamente por padrão). Autenticação por token local quando configurado.
 
 use aoryu_agent::agents::AgentRegistry;
+use aoryu_agent::run::RunRegistry;
 use aoryu_core::{AoryuConfig, sysinfo};
 use aoryu_providers::{CredentialManager, ModelCatalog, ProviderRegistry};
 use aoryu_runtime::RuntimeManager;
@@ -17,6 +18,10 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
+pub mod compat;
+pub mod web_api;
+pub mod web_ui;
+
 #[derive(Clone)]
 pub struct DaemonState {
     pub config: AoryuConfig,
@@ -25,6 +30,99 @@ pub struct DaemonState {
     pub credentials: Arc<tokio::sync::Mutex<CredentialManager>>,
     pub runtimes: Arc<RuntimeManager>,
     pub agents: AgentRegistry,
+    /// Anel (500) de requisições da API compatível (/metrics, /api/requests).
+    pub requests: Arc<tokio::sync::Mutex<std::collections::VecDeque<compat::RequestRecord>>>,
+    /// Chats em streaming agora (live.state do /metrics).
+    pub active_chats: Arc<std::sync::atomic::AtomicUsize>,
+    pub last_tok_s: Arc<tokio::sync::Mutex<Option<f64>>>,
+    /// Modelo "carregado" para fins de /load /unload e do monitor.
+    pub loaded: Arc<std::sync::atomic::AtomicBool>,
+    /// Defaults compartilhados da UI web do Strata (POST /settings).
+    pub shared_settings: Arc<tokio::sync::Mutex<Option<serde_json::Value>>>,
+    /// Época (s) em que o daemon subiu: janela de totals do /metrics.
+    pub started_at_epoch: f64,
+    /// Acordado pelo POST /shutdown (compat) para encerrar com graça.
+    pub shutdown: Arc<tokio::sync::Notify>,
+    /// Registro de execuções de agentes (estado/observabilidade).
+    pub run_registry: RunRegistry,
+    /// Caminho do modelo ativo escolhido na UI (override da config em memória).
+    pub active_model: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl DaemonState {
+    pub fn new(
+        config: AoryuConfig,
+        registry: ProviderRegistry,
+        catalog: Arc<tokio::sync::Mutex<ModelCatalog>>,
+        credentials: Arc<tokio::sync::Mutex<CredentialManager>>,
+        runtimes: Arc<RuntimeManager>,
+        agents: AgentRegistry,
+    ) -> Self {
+        let initial_model = if config.models.default_model.is_empty() || !std::path::Path::new(&config.models.default_model).is_file() {
+            None
+        } else {
+            Some(config.models.default_model.clone())
+        };
+        Self {
+            config,
+            registry,
+            catalog,
+            credentials,
+            runtimes,
+            agents,
+            requests: Arc::new(tokio::sync::Mutex::new(std::collections::VecDeque::new())),
+            active_chats: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            last_tok_s: Arc::new(tokio::sync::Mutex::new(None)),
+            loaded: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            shared_settings: Arc::new(tokio::sync::Mutex::new(None)),
+            started_at_epoch: chrono::Utc::now().timestamp() as f64,
+            shutdown: Arc::new(tokio::sync::Notify::new()),
+            run_registry: RunRegistry::new(),
+            active_model: Arc::new(std::sync::Mutex::new(initial_model)),
+        }
+    }
+
+    /// Caminho do modelo ativo (UI) ou o default da config.
+    pub fn active_model_path(&self) -> String {
+        self.active_model.lock().ok().and_then(|g| g.clone()).unwrap_or_else(|| self.config.models.default_model.clone())
+    }
+
+    /// Config com o modelo ativo aplicado.
+    pub fn active_cfg(&self) -> AoryuConfig {
+        let mut cfg = self.config.clone();
+        let m = self.active_model_path();
+        if !m.is_empty() { cfg.models.default_model = m; }
+        cfg
+    }
+}
+
+/// Diretório da web vanilla do Strata adaptada (env > relativo ao repo > relativo ao exe).
+fn strata_web_dir() -> std::path::PathBuf {
+    if let Ok(v) = std::env::var("AORYU_STRATA_WEB_DIR") {
+        if !v.is_empty() {
+            return std::path::PathBuf::from(v);
+        }
+    }
+    let rel = std::path::Path::new("crates/aoryu-daemon/strata-web");
+    if rel.is_dir() {
+        return rel.to_path_buf();
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cur = exe.parent().map(|p| p.to_path_buf());
+        for _ in 0..5 {
+            match cur {
+                Some(d) => {
+                    let cand = d.join("crates/aoryu-daemon/strata-web");
+                    if cand.is_dir() {
+                        return cand;
+                    }
+                    cur = d.parent().map(|p| p.to_path_buf());
+                }
+                None => break,
+            }
+        }
+    }
+    rel.to_path_buf()
 }
 
 #[derive(Deserialize)]
@@ -38,11 +136,11 @@ pub struct SearchParams {
     pub context_min: Option<u64>,
 }
 
-fn unauthorized() -> axum::response::Response {
+pub(crate) fn unauthorized() -> axum::response::Response {
     (StatusCode::UNAUTHORIZED, Json(json!({"error": "token inválido ou ausente"}))).into_response()
 }
 
-fn check_auth(state: &DaemonState, headers: &HeaderMap) -> bool {
+pub(crate) fn check_auth(state: &DaemonState, headers: &HeaderMap) -> bool {
     match &state.config.daemon.token {
         None => true,
         Some(token) if token.is_empty() => true,
@@ -75,6 +173,13 @@ pub fn build_router(state: DaemonState) -> Router {
         .route("/chat/stream", post(chat_stream))
         .route("/agent/run", post(agent_run))
         .route("/agent/run/stream", post(agent_run_stream))
+        .route("/agent/runs", get(agent_runs))
+        .route("/agent/runs/stream", get(agent_runs_stream))
+        .route("/agent/runs/{id}", get(agent_run_info))
+        .route("/agent/runs/{id}/cancel", post(agent_run_cancel))
+        .route("/agent/runs/{id}/stream", get(agent_run_events_stream))
+        .route("/agent/team", post(agent_team))
+        .route("/agent/plan", post(agent_plan))
         .route("/chat/echo", post(chat_echo))
         .route("/sessions", get(list_sessions).post(create_session))
         .route("/sessions/{id}", get(get_session).delete(delete_session))
@@ -84,7 +189,18 @@ pub fn build_router(state: DaemonState) -> Router {
         .route("/agents", get(list_agents).post(create_agent))
         .route("/memory", get(get_memory).post(set_memory).put(replace_memory).delete(clear_memory_handler))
         .route("/config", get(get_config))
-        .fallback_service(ServeDir::new("web/dist").not_found_service(ServeFile::new("web/dist/index.html")))
+        // API compatível com o Strata/OpenAI/Anthropic na raiz (ferramentas de
+        // código) e aninhada em /strata (UI vanilla com URLs relativas).
+        .merge(compat::compat_router_root())
+        .nest("/strata", compat::compat_router())
+        // Rotas /api/* da UI web AORYU (contrato completo em web_ui.rs).
+        .merge(web_ui::api_router())
+        // Web vanilla do Strata adaptada: /strata/ + assets em /strata/web/.
+        .route_service("/strata", ServeFile::new(strata_web_dir().join("index.html")))
+        .route_service("/strata/", ServeFile::new(strata_web_dir().join("index.html")))
+        .route_service("/strata/index.html", ServeFile::new(strata_web_dir().join("index.html")))
+        .nest_service("/strata/web", ServeDir::new(strata_web_dir().join("web")))
+        .fallback(api_fallback)
         .with_state(Arc::new(state))
 }
 
@@ -190,7 +306,8 @@ async fn list_agents(State(state): State<Arc<DaemonState>>, headers: HeaderMap) 
     if !check_auth(&state, &headers) {
         return unauthorized();
     }
-    Json(json!({ "agents": state.agents.list() })).into_response()
+    let reg = AgentRegistry::load_effective();
+    Json(json!({ "agents": reg.list() })).into_response()
 }
 
 async fn system_info(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> axum::response::Response {
@@ -242,7 +359,7 @@ async fn chat(
     if !check_auth(&state, &headers) {
         return unauthorized();
     }
-    let cfg = state.config.clone();
+    let cfg = state.active_cfg();
     let instance = resolve_instance(&cfg, body.provider.as_deref()).cloned();
     let Some(instance) = instance else {
         return (
@@ -381,7 +498,7 @@ async fn create_session(State(state): State<Arc<DaemonState>>, headers: HeaderMa
     let mut s = aoryu_core::session::Session::new(
         body.title.unwrap_or_else(|| "Nova sessão".into()),
         body.provider_id.unwrap_or_else(|| state.config.models.default_provider.clone()),
-        body.model_id.unwrap_or_else(|| state.config.models.default_model.clone()),
+        body.model_id.unwrap_or_else(|| state.active_model_path()),
     );
     s.updated_at = chrono::Utc::now().to_rfc3339();
     match aoryu_core::session::save(&s) { Ok(_) => Json(json!({"ok":true,"session":s})).into_response(), Err(e)=> (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":e.to_string()}))).into_response() }
@@ -483,11 +600,74 @@ pub struct AgentRunBody {
     #[serde(default)] pub tools: Option<bool>,
     #[serde(default)] pub yes: Option<bool>,
 }
-
 /// Execução de agente (não-streaming, JSON) - base para UI web/desktop.
+async fn api_fallback(req: axum::http::Request<axum::body::Body>) -> axum::response::Response {
+    let path = req.uri().path().to_string();
+    if path.starts_with("/api/") || path.starts_with("/v1/") || path == "/api" {
+        return (StatusCode::NOT_FOUND, Json(json!({"error":"endpoint não encontrado","path":path}))).into_response();
+    }
+    // Serve static from web/dist, else SPA index.html (tenta CWD e depois ao lado do exe)
+    let rel = path.trim_start_matches('/');
+    let mut bases: Vec<std::path::PathBuf> = vec![std::path::PathBuf::from("web/dist")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            bases.push(dir.join("web/dist"));
+            bases.push(dir.join("../../web/dist"));
+        }
+    }
+    let mut file_path = std::path::PathBuf::from("web/dist/index.html");
+    for base in &bases {
+        let cand = base.join(rel);
+        if !rel.is_empty() && cand.is_file() { file_path = cand; break; }
+        let idx = base.join("index.html");
+        if idx.is_file() { file_path = idx; }
+    }
+    match std::fs::read(&file_path) {
+        Ok(bytes) => {
+            let ct = match file_path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+                "html" => "text/html; charset=utf-8",
+                "js" => "application/javascript; charset=utf-8",
+                "css" => "text/css; charset=utf-8",
+                "svg" => "image/svg+xml",
+                "png" => "image/png",
+                "json" => "application/json",
+                "woff2" => "font/woff2",
+                "woff" => "font/woff",
+                "wav" => "audio/wav",
+                _ => "application/octet-stream",
+            };
+            ([(axum::http::header::CONTENT_TYPE, ct)], bytes).into_response()
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "not found").into_response(),
+    }
+}
+
+async fn agent_runs(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> axum::response::Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    let runs = state.run_registry.list();
+    Json(json!({"runs": runs, "total": runs.len()})).into_response()
+}
+
+async fn agent_runs_stream(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> axum::response::Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    use futures_util::stream;
+    let reg = state.run_registry.clone();
+    let s = stream::unfold(0u64, move |n| {
+        let reg = reg.clone();
+        async move {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let runs = reg.list();
+            let data = json!({"type":"runs","n":n,"total":runs.len(),"runs":runs}).to_string();
+            Some((Ok::<_, std::convert::Infallible>(Event::default().event("runs").data(data)), n + 1))
+        }
+    });
+    Sse::new(s).keep_alive(KeepAlive::default()).into_response()
+}
+
 async fn agent_run(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Json(body): Json<AgentRunBody>) -> axum::response::Response {
     if !check_auth(&state, &headers) { return unauthorized(); }
-    let cfg = state.config.clone();
+    let cfg = state.active_cfg();
     let agent_id = body.agent.unwrap_or_else(|| "developer".to_string());
     let mode = match body.mode.as_deref().unwrap_or("build") {
         "plan" => aoryu_agent::r#loop::AgentMode::Plan,
@@ -495,7 +675,7 @@ async fn agent_run(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Js
         "debug" => aoryu_agent::r#loop::AgentMode::Debug,
         _ => aoryu_agent::r#loop::AgentMode::Build,
     };
-    let profile = match aoryu_agent::agents::AgentRegistry::builtin().get(&agent_id).cloned() {
+    let profile = match AgentRegistry::load_effective().get(&agent_id).cloned() {
         Some(p) => p,
         None => return (StatusCode::BAD_REQUEST, Json(json!({"error":"agente não encontrado"}))).into_response(),
     };
@@ -519,9 +699,25 @@ async fn agent_run(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Js
     tool_ctx.allow_external_network = cfg.security.allow_external_network;
     if body.yes.unwrap_or(false) { tool_ctx.approval_required = false; } else { tool_ctx.approval_required = false; /* API mode: sem stdin */ }
     let prior = if let Some(sid) = &body.session { aoryu_core::session::load(sid).map(|s| s.messages).unwrap_or_default() } else { vec![] };
+    // fonte unica: persiste no core e espelha no registry em memoria (SSE)
+    let mut core_run = aoryu_core::agent_runs::AgentRun::new(agent_id.clone(), profile.name.clone(), body.message.clone(), body.mode.clone().unwrap_or_else(|| "build".into()), instance.provider.clone(), model_id.clone());
+    core_run.session_id = body.session.clone();
+    core_run.status = aoryu_core::agent_runs::AgentRunStatus::Running;
+    core_run.started_at = Some(core_run.updated_at.clone());
+    let _ = aoryu_core::agent_runs::save(&core_run);
+    let _ = aoryu_core::agent_runs::append_event(&core_run.run_id, "start", "run started", serde_json::json!({"agent":agent_id,"model":model_id}));
+    let run_id = core_run.run_id.clone();
+    let mut run_rec = aoryu_agent::run::AgentRunRecord::new(&agent_id, &body.message);
+    run_rec.run_id = run_id.clone();
+    run_rec.mark_running();
+    state.run_registry.push(run_rec);
+
     let result = aoryu_agent::r#loop::run_agent_loop(&exec, &profile, &model_id, &tool_ctx, mode, body.message.clone(), None, prior, None, None).await;
     match result {
         Ok(r) => {
+            state.run_registry.update(&run_id, |rec| rec.mark_completed(r.final_text.chars().take(500).collect(), r.steps, r.tool_calls_made.clone()));
+            let _ = aoryu_core::agent_runs::update_status(&run_id, aoryu_core::agent_runs::AgentRunStatus::Completed, Some(r.final_text.chars().take(500).collect()), None);
+            let _ = aoryu_core::agent_runs::append_event(&run_id, "completed", "run completed", serde_json::json!({"steps":r.steps}));
             if let Some(sid) = &body.session {
                 let mut sess = aoryu_core::session::load(sid).unwrap_or_else(|_| aoryu_core::session::Session::new(sid.clone(), instance.provider.clone(), model_id.clone()));
                 sess.push(aoryu_core::ChatMessage::user(body.message));
@@ -530,16 +726,22 @@ async fn agent_run(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Js
                 sess.model_id = model_id.clone();
                 let _ = aoryu_core::session::save(&sess);
             }
-            Json(json!({"text": r.final_text, "steps": r.steps, "tool_calls": r.tool_calls_made, "model": model_id, "provider": instance.provider})).into_response()
+            Json(json!({"run_id": run_id, "status":"completed", "text": r.final_text, "steps": r.steps, "tool_calls": r.tool_calls_made, "model": model_id, "provider": instance.provider})).into_response()
         }
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": aoryu_core::sanitize(&e.to_string(), 500)}))).into_response(),
+        Err(e) => {
+            let msg = aoryu_core::sanitize(&e.to_string(), 500);
+            state.run_registry.update(&run_id, |rec| rec.mark_failed(msg.clone()));
+            let _ = aoryu_core::agent_runs::update_status(&run_id, aoryu_core::agent_runs::AgentRunStatus::Failed, None, Some(msg.clone()));
+            let _ = aoryu_core::agent_runs::append_event(&run_id, "failed", "run failed", serde_json::json!({"error":msg}));
+            (StatusCode::BAD_GATEWAY, Json(json!({"run_id": run_id, "status":"failed", "error": msg}))).into_response()
+        }
     }
 }
 
 /// SSE streaming do agent loop (eventos de tool + resposta final).
 async fn agent_run_stream(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Json(body): Json<AgentRunBody>) -> axum::response::Response {
     if !check_auth(&state, &headers) { return unauthorized(); }
-    let cfg = state.config.clone();
+    let cfg = state.active_cfg();
     let agent_id = body.agent.unwrap_or_else(|| "developer".to_string());
     let mode = match body.mode.as_deref().unwrap_or("build") {
         "plan" => aoryu_agent::r#loop::AgentMode::Plan,
@@ -547,7 +749,7 @@ async fn agent_run_stream(State(state): State<Arc<DaemonState>>, headers: Header
         "debug" => aoryu_agent::r#loop::AgentMode::Debug,
         _ => aoryu_agent::r#loop::AgentMode::Build,
     };
-    let profile = match aoryu_agent::agents::AgentRegistry::builtin().get(&agent_id).cloned() {
+    let profile = match AgentRegistry::load_effective().get(&agent_id).cloned() {
         Some(p) => p,
         None => return (StatusCode::BAD_REQUEST, Json(json!({"error":"agente não encontrado"}))).into_response(),
     };
@@ -574,12 +776,25 @@ async fn agent_run_stream(State(state): State<Arc<DaemonState>>, headers: Header
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::response::sse::Event, std::convert::Infallible>>(128);
     let msg = body.message.clone();
     let session_id = body.session.clone();
+    let run_registry = state.run_registry.clone();
+    let mut core_run = aoryu_core::agent_runs::AgentRun::new(agent_id.clone(), profile.name.clone(), msg.clone(), body.mode.clone().unwrap_or_else(|| "build".into()), instance.provider.clone(), model_id.clone());
+    core_run.session_id = session_id.clone();
+    core_run.status = aoryu_core::agent_runs::AgentRunStatus::Running;
+    core_run.started_at = Some(core_run.updated_at.clone());
+    let _ = aoryu_core::agent_runs::save(&core_run);
+    let _ = aoryu_core::agent_runs::append_event(&core_run.run_id, "start", "run started", serde_json::json!({"agent":agent_id}));
+    let run_id = core_run.run_id.clone();
+    let mut run_rec = aoryu_agent::run::AgentRunRecord::new(&agent_id, &msg);
+    run_rec.run_id = run_id.clone();
+    run_rec.mark_running();
+    run_registry.push(run_rec);
+    let run_agent_id = agent_id.clone();
     tokio::spawn(async move {
         let tx_evt = tx.clone();
         let on: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |s: &str| {
             let _ = tx_evt.blocking_send(Ok(axum::response::sse::Event::default().data(json!({"type":"tool","event":s}).to_string())));
         });
-        let _ = tx.send(Ok(axum::response::sse::Event::default().data(json!({"type":"start","model":model_id,"agent":agent_id}).to_string()))).await;
+        let _ = tx.send(Ok(axum::response::sse::Event::default().data(json!({"type":"start","run_id":run_id,"model":model_id,"agent":run_agent_id}).to_string()))).await;
         let result = aoryu_agent::r#loop::run_agent_loop(&exec, &profile, &model_id, &tool_ctx, mode, msg.clone(), None, prior, Some(on.as_ref()), None).await;
         match result {
             Ok(r) => {
@@ -591,10 +806,17 @@ async fn agent_run_stream(State(state): State<Arc<DaemonState>>, headers: Header
                     sess.model_id = model_id.clone();
                     let _ = aoryu_core::session::save(&sess);
                 }
-                let _ = tx.send(Ok(axum::response::sse::Event::default().data(json!({"type":"final","text":r.final_text,"steps":r.steps,"tool_calls":r.tool_calls_made}).to_string()))).await;
+                run_registry.update(&run_id, |rec| rec.mark_completed(r.final_text.chars().take(500).collect(), r.steps, r.tool_calls_made.clone()));
+                let _ = aoryu_core::agent_runs::update_status(&run_id, aoryu_core::agent_runs::AgentRunStatus::Completed, Some(r.final_text.chars().take(500).collect()), None);
+                let _ = aoryu_core::agent_runs::append_event(&run_id, "completed", "run completed", serde_json::json!({"steps":r.steps}));
+                let _ = tx.send(Ok(axum::response::sse::Event::default().data(json!({"type":"final","run_id":run_id,"status":"completed","text":r.final_text,"steps":r.steps,"tool_calls":r.tool_calls_made}).to_string()))).await;
             }
             Err(e) => {
-                let _ = tx.send(Ok(axum::response::sse::Event::default().data(json!({"type":"error","message":aoryu_core::sanitize(&e.to_string(),500)}).to_string()))).await;
+                let msg = aoryu_core::sanitize(&e.to_string(),500);
+                run_registry.update(&run_id, |rec| rec.mark_failed(msg.clone()));
+                let _ = aoryu_core::agent_runs::update_status(&run_id, aoryu_core::agent_runs::AgentRunStatus::Failed, None, Some(msg.clone()));
+                let _ = aoryu_core::agent_runs::append_event(&run_id, "failed", "run failed", serde_json::json!({"error":msg}));
+                let _ = tx.send(Ok(axum::response::sse::Event::default().data(json!({"type":"error","run_id":run_id,"status":"failed","message":msg}).to_string()))).await;
             }
         }
         let _ = tx.send(Ok(axum::response::sse::Event::default().data("[DONE]"))).await;
@@ -603,10 +825,282 @@ async fn agent_run_stream(State(state): State<Arc<DaemonState>>, headers: Header
     axum::response::Sse::new(stream).into_response()
 }
 
+fn parse_agent_mode(mode: Option<&str>) -> aoryu_agent::r#loop::AgentMode {
+    match mode.unwrap_or("build") {
+        "plan" => aoryu_agent::r#loop::AgentMode::Plan,
+        "review" => aoryu_agent::r#loop::AgentMode::Review,
+        "debug" => aoryu_agent::r#loop::AgentMode::Debug,
+        _ => aoryu_agent::r#loop::AgentMode::Build,
+    }
+}
+
+/// Executor de chat concreto do daemon (gateway + instância de provedor).
+struct DaemonExec {
+    gateway: aoryu_providers::ApiGateway,
+    instance: aoryu_core::ProviderInstance,
+}
+
+#[async_trait::async_trait]
+impl aoryu_agent::r#loop::ChatExecutor for DaemonExec {
+    async fn chat(&self, req: &aoryu_core::ChatRequest) -> aoryu_core::Result<aoryu_core::ChatResponse> {
+        self.gateway.chat(&self.instance, req).await
+    }
+}
+
+/// Roda um agente (perfil) no contexto do daemon e devolve o resultado do loop.
+async fn daemon_run_agent(
+    state: &Arc<DaemonState>,
+    profile: &aoryu_agent::agents::AgentProfile,
+    provider: Option<&str>,
+    model: Option<&str>,
+    mode: aoryu_agent::r#loop::AgentMode,
+    prompt: String,
+    context_note: Option<String>,
+) -> Result<aoryu_agent::r#loop::AgentRunResult, String> {
+    let cfg = state.active_cfg();
+    let instance = resolve_instance(&cfg, provider)
+        .cloned()
+        .ok_or_else(|| "nenhuma conta configurada".to_string())?;
+    let model_id = model
+        .filter(|m| !m.is_empty())
+        .map(|m| m.to_string())
+        .unwrap_or_else(|| cfg.models.default_model.clone());
+    if model_id.is_empty() {
+        return Err("modelo não definido".to_string());
+    }
+    let creds = CredentialManager::new().map_err(|e| e.to_string())?;
+    let gateway = aoryu_providers::ApiGateway::new(cfg.clone(), creds).with_catalog(state.catalog.clone());
+    let exec = DaemonExec { gateway, instance };
+    let mut tool_ctx = aoryu_agent::tools::ToolContext::new(
+        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
+    );
+    tool_ctx.allow_external_network = cfg.security.allow_external_network;
+    tool_ctx.approval_required = false; // API/web sem stdin
+    aoryu_agent::r#loop::run_agent_loop(
+        &exec,
+        profile,
+        &model_id,
+        &tool_ctx,
+        mode,
+        prompt,
+        context_note,
+        vec![],
+        None,
+        None,
+    )
+    .await
+    .map_err(|e| aoryu_core::sanitize(&e.to_string(), 500))
+}
+
+#[derive(Deserialize)]
+pub struct AgentTeamBody {
+    pub task: String,
+    #[serde(default)]
+    pub agents: Vec<String>,
+    #[serde(default)]
+    pub count: Option<usize>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+/// Time/swarm: roda vários agentes em paralelo no mesmo objetivo.
+async fn agent_runs_list() -> impl axum::response::IntoResponse {
+    match aoryu_core::agent_runs::list(100) {
+        Ok(runs) => (axum::http::StatusCode::OK, axum::Json(serde_json::json!({"runs": runs}))).into_response(),
+        Err(e) => (axum::http::StatusCode::INTERNAL_SERVER_ERROR, axum::Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+async fn agent_run_info(axum::extract::Path(id): axum::extract::Path<String>) -> impl axum::response::IntoResponse {
+    match aoryu_core::agent_runs::load(&id) {
+        Ok(run) => {
+            let events = aoryu_core::agent_runs::read_events(&run.run_id, 100).unwrap_or_default();
+            (axum::http::StatusCode::OK, axum::Json(serde_json::json!({"run": run, "events": events}))).into_response()
+        }
+        Err(e) => (axum::http::StatusCode::NOT_FOUND, axum::Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+async fn agent_run_events_stream(axum::extract::Path(id): axum::extract::Path<String>) -> impl axum::response::IntoResponse {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    use futures_util::stream;
+    let run = match aoryu_core::agent_runs::load(&id) { Ok(r)=>r, Err(e)=> return (axum::http::StatusCode::NOT_FOUND, axum::Json(serde_json::json!({"error":e.to_string()}))).into_response() };
+    let run_id = run.run_id.clone();
+    let st = stream::unfold((0usize, false), move |(pos, done)| {
+        let rid = run_id.clone();
+        async move {
+            if done { return None; }
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            let events = aoryu_core::agent_runs::read_events(&rid, 1000).unwrap_or_default();
+            let mut new_pos = pos;
+            let mut buf = String::new();
+            if events.len() > pos {
+                for ev in events.iter().skip(pos) {
+                    if let Ok(j) = serde_json::to_string(ev) { buf.push_str(&format!("data: {j}\n\n")); }
+                }
+                new_pos = events.len();
+            }
+            let terminal = aoryu_core::agent_runs::load(&rid).map(|r| r.status.is_terminal()).unwrap_or(false);
+            let msg = if buf.is_empty() { Event::default().comment("tick") } else { Event::default().data(buf.trim_end().to_string()) };
+            Some((Ok::<Event, std::convert::Infallible>(msg), (new_pos, terminal)))
+        }
+    });
+    Sse::new(st).keep_alive(KeepAlive::default()).into_response()
+}
+
+async fn agent_run_cancel(axum::extract::Path(id): axum::extract::Path<String>) -> impl axum::response::IntoResponse {
+    match aoryu_core::agent_runs::request_cancel(&id) {
+        Ok(run) => (axum::http::StatusCode::OK, axum::Json(serde_json::json!({"ok":true,"run":run}))).into_response(),
+        Err(e) => (axum::http::StatusCode::NOT_FOUND, axum::Json(serde_json::json!({"error":e.to_string()}))).into_response(),
+    }
+}
+
+async fn agent_team(
+    State(state): State<Arc<DaemonState>>,
+    headers: HeaderMap,
+    Json(body): Json<AgentTeamBody>,
+) -> axum::response::Response {
+    if !check_auth(&state, &headers) {
+        return unauthorized();
+    }
+    let task = body.task.trim().to_string();
+    if task.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error":"task obrigatória"}))).into_response();
+    }
+    let reg = AgentRegistry::load_effective();
+    let mode = parse_agent_mode(body.mode.as_deref());
+    let count = body.count.unwrap_or(5).clamp(1, 50);
+    let selected: Vec<aoryu_agent::agents::AgentProfile> = if !body.agents.is_empty() {
+        body.agents
+            .iter()
+            .filter_map(|id| reg.get(id.trim()).cloned())
+            .collect()
+    } else {
+        reg.list().iter().take(count).cloned().collect()
+    };
+    if selected.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error":"nenhum agente selecionado"}))).into_response();
+    }
+    let total = selected.len();
+    let provider = body.provider.clone();
+    let model = body.model.clone();
+    let task_c = task.clone();
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, profile) in selected.into_iter().enumerate() {
+        let st = state.clone();
+        let task2 = task_c.clone();
+        let provider2 = provider.clone();
+        let model2 = model.clone();
+        let agent_num = idx + 1;
+        let prompt = format!(
+            "Você é o agente '{}' ({}) em um time de {} agentes trabalhando em paralelo.\nObjetivo do time: {}\n\nSua responsabilidade: atue conforme seu papel ({}). Seja objetivo e entregue um resultado concreto. Ao final, traga um resumo curto do que fez/encontrou.",
+            profile.id, profile.name, total, task2, profile.role
+        );
+        join_set.spawn(async move {
+            let res = daemon_run_agent(&st, &profile, provider2.as_deref(), model2.as_deref(), mode, prompt, None).await;
+            (agent_num, total, profile.id, profile.name, res)
+        });
+    }
+    let mut reports: Vec<serde_json::Value> = Vec::new();
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok((agent_num, total, id, name, res)) = joined {
+            match res {
+                Ok(r) => reports.push(json!({
+                    "agent": id, "name": name, "ok": true, "index": agent_num, "total": total,
+                    "summary": r.final_text, "steps": r.steps, "tool_calls": r.tool_calls_made
+                })),
+                Err(e) => reports.push(json!({
+                    "agent": id, "name": name, "ok": false, "index": agent_num, "total": total,
+                    "error": e
+                })),
+            }
+        }
+    }
+    reports.sort_by_key(|r| r["index"].as_u64().unwrap_or(0));
+    Json(json!({"task": task, "total": reports.len(), "reports": reports})).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct AgentPlanBody {
+    pub goal: String,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Subtarefas customizadas (opcional). Sem isso usa o plano padrão do Orchestrator.
+    #[serde(default)]
+    pub subtasks: Option<Vec<aoryu_agent::orchestrator::SubTask>>,
+}
+
+/// Plano multi-agente: valida dependências/conflitos e executa em ordem topológica.
+async fn agent_plan(
+    State(state): State<Arc<DaemonState>>,
+    headers: HeaderMap,
+    Json(body): Json<AgentPlanBody>,
+) -> axum::response::Response {
+    if !check_auth(&state, &headers) {
+        return unauthorized();
+    }
+    let goal = body.goal.trim().to_string();
+    if goal.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error":"goal obrigatório"}))).into_response();
+    }
+    let reg = AgentRegistry::load_effective();
+    let orch = aoryu_agent::orchestrator::Orchestrator::new(reg.clone(), state.config.agents.max_concurrent);
+    let plan = match body.subtasks {
+        Some(subtasks) if !subtasks.is_empty() => aoryu_agent::orchestrator::TaskPlan { goal: goal.clone(), subtasks },
+        _ => orch.default_feature_plan(&goal),
+    };
+    if let Err(e) = orch.validate_plan(&plan) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response();
+    }
+    let order = match orch.execution_order(&plan) {
+        Ok(o) => o,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    };
+    let mode = parse_agent_mode(body.mode.as_deref());
+    let mut summaries: Vec<String> = Vec::new();
+    let mut reports: Vec<serde_json::Value> = Vec::new();
+    for subtask_id in &order {
+        let st = plan.subtasks.iter().find(|s| &s.id == subtask_id).unwrap();
+        let Some(profile) = reg.get(&st.agent_id).cloned() else {
+            reports.push(json!({"subtask": st.id, "agent": st.agent_id, "ok": false, "error": "agente desconhecido"}));
+            continue;
+        };
+        let context_note = if summaries.is_empty() {
+            None
+        } else {
+            Some(format!("Resultados das etapas anteriores:\n{}", summaries.join("\n\n")))
+        };
+        match daemon_run_agent(&state, &profile, body.provider.as_deref(), body.model.as_deref(), mode, st.prompt.clone(), context_note).await {
+            Ok(r) => {
+                summaries.push(format!(
+                    "[{} via {}] {}",
+                    st.id,
+                    st.agent_id,
+                    r.final_text.chars().take(1500).collect::<String>()
+                ));
+                reports.push(json!({
+                    "subtask": st.id, "agent": st.agent_id, "ok": true,
+                    "summary": r.final_text, "steps": r.steps, "tool_calls": r.tool_calls_made
+                }));
+            }
+            Err(e) => reports.push(json!({"subtask": st.id, "agent": st.agent_id, "ok": false, "error": e})),
+        }
+    }
+    Json(json!({"goal": goal, "order": order, "reports": reports})).into_response()
+}
+
 /// SSE streaming de chat (texto deltas). Base para interface web.
 async fn chat_stream(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Json(body): Json<ChatRequestBody>) -> axum::response::Response {
     if !check_auth(&state, &headers) { return unauthorized(); }
-    let cfg = state.config.clone();
+    let cfg = state.active_cfg();
     let instance = match resolve_instance(&cfg, body.provider.as_deref()).cloned() {
         Some(i) => i,
         None => return (StatusCode::BAD_REQUEST, Json(json!({"error":"nenhuma conta configurada"}))).into_response(),
@@ -653,6 +1147,11 @@ pub async fn serve(state: DaemonState) -> anyhow::Result<()> {
     let addr = format!("{host}:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!(%addr, "AORYU daemon escutando");
-    axum::serve(listener, build_router(state)).await?;
+    let shutdown = state.shutdown.clone();
+    axum::serve(listener, build_router(state))
+        .with_graceful_shutdown(async move {
+            shutdown.notified().await;
+        })
+        .await?;
     Ok(())
 }

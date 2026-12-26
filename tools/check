@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""One command for fast checks for the AORYU workspace:  python tools/check
+
+Runs, each in its own step with its own timeout, in a scratch folder:
+
+  cargo-fmt       cargo fmt --all -- --check (Rust formatting)
+  cargo-check     cargo check --workspace (compile all crates)
+  cargo-test      cargo test --workspace (unit/integration tests)
+  cargo-clippy    cargo clippy --workspace --all-targets -- -D warnings (lint; "not run" without clippy)
+  web-build       npm run build in web/ (Vite build; "not run" without node/npm)
+  docs-links      local Markdown link check (tools/check_links.py)
+  tools-syntax    python -m py_compile on workspace tools/*.py
+
+Prints one table: passed / failed / skipped / not run, per step, with the reason.
+Exit code is 1 when anything failed or timed out, and 0 otherwise; --strict makes a
+"not run" step exit 2 too.
+
+    python tools/check
+    python tools/check --only cargo-check,cargo-test
+    python tools/check --skip web-build --json result.json
+    python tools/check --list
+"""
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WIN = os.name == "nt"
+WEB = os.path.join(ROOT, "web")
+TOOLS = os.path.join(ROOT, "tools")
+
+TIMEOUTS = {
+    "cargo-fmt": 300,
+    "cargo-check": 1200,
+    "cargo-test": 1800,
+    "cargo-clippy": 1200,
+    "web-build": 900,
+    "docs-links": 300,
+    "tools-syntax": 120,
+}
+STEPS = list(TIMEOUTS)
+
+
+class Result:
+    def __init__(self, name):
+        self.name, self.status, self.reason = name, "not run", ""
+        self.passed = self.failed = self.skipped = 0
+        self.seconds = 0.0
+        self.failures = []
+        self.skips = {}
+        self.log = ""
+
+    def row(self):
+        return {"step": self.name, "status": self.status, "passed": self.passed, "failed": self.failed,
+                "skipped": self.skipped, "seconds": round(self.seconds, 1), "reason": self.reason,
+                "failures": self.failures[:200], "skips": self.skips, "log": self.log}
+
+
+class Scratch:
+    def __init__(self, base, keep):
+        self.keep = keep
+        self.created = base is None
+        self.dir = os.path.abspath(base) if base else tempfile.mkdtemp(prefix="aoryu-check-")
+        os.makedirs(os.path.join(self.dir, "tmp"), exist_ok=True)
+
+    def path(self, *p):
+        return os.path.join(self.dir, *p)
+
+    def env(self, extra=None):
+        env = dict(os.environ)
+        tmp = self.path("tmp")
+        env.update({"TMP": tmp, "TEMP": tmp, "TMPDIR": tmp, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1",
+                    "CARGO_TERM_COLOR": "never"})
+        env.update(extra or {})
+        return env
+
+    def cleanup(self):
+        if self.created and not self.keep:
+            shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def run_cmd(cmd, cwd, env, timeout, logfile, shell=False):
+    t0 = time.time()
+    kw = {}
+    if WIN:
+        kw["creationflags"] = 0x00000200
+    else:
+        kw["start_new_session"] = True
+    with open(logfile, "ab") as log:
+        log.write(("\n$ %s\n" % (cmd if isinstance(cmd, str) else " ".join(cmd))).encode())
+        log.flush()
+        try:
+            p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT, shell=shell, **kw)
+        except OSError as e:
+            log.write(("could not start: %s\n" % e).encode())
+            return -1, 0.0
+        try:
+            rc = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if WIN:
+                subprocess.call(["taskkill", "/PID", str(p.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)
+                    time.sleep(3)
+                    os.killpg(p.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            p.wait()
+            log.write(("\n[tools/check: timed out after %d s, killed]\n" % timeout).encode())
+            return None, time.time() - t0
+    return rc, time.time() - t0
+
+
+def tail(logfile, n=30):
+    try:
+        with open(logfile, "rb") as f:
+            return f.read().decode("utf-8", "replace").splitlines()[-n:]
+    except OSError:
+        return []
+
+
+def which(name):
+    return shutil.which(name)
+
+
+def npm_cmd():
+    for n in ("npm.cmd", "npm"):
+        p = which(n)
+        if p:
+            return p
+    return None
+
+
+def run_simple(name, cmd, cwd, env, timeout, scratch, ok_rc=0):
+    r = Result(name)
+    log = scratch.path(name + ".log")
+    r.log = log
+    rc, sec = run_cmd(cmd, cwd=cwd, env=env, timeout=timeout, logfile=log)
+    r.seconds = sec
+    if rc is None:
+        r.status = "failed"
+        r.reason = "timed out after %ds" % timeout
+        r.failed = 1
+        r.failures = ["timeout: %s" % (cmd if isinstance(cmd, str) else " ".join(cmd))]
+    elif rc == ok_rc:
+        r.status = "passed"
+        r.passed = 1
+    else:
+        r.status = "failed"
+        r.failed = 1
+        r.reason = "exit %s" % rc
+        r.failures = tail(log, 15)
+    return r
+
+
+def step_cargo_fmt(scratch, timeout):
+    cargo = which("cargo")
+    if not cargo:
+        r = Result("cargo-fmt"); r.reason = "cargo not found on PATH"; return r
+    return run_simple("cargo-fmt", [cargo, "fmt", "--all", "--", "--check"], ROOT, scratch.env(), timeout, scratch)
+
+
+def step_cargo_check(scratch, timeout):
+    cargo = which("cargo")
+    if not cargo:
+        r = Result("cargo-check"); r.reason = "cargo not found on PATH"; return r
+    return run_simple("cargo-check", [cargo, "check", "--workspace"], ROOT, scratch.env(), timeout, scratch)
+
+
+def step_cargo_test(scratch, timeout):
+    cargo = which("cargo")
+    if not cargo:
+        r = Result("cargo-test"); r.reason = "cargo not found on PATH"; return r
+    return run_simple("cargo-test", [cargo, "test", "--workspace"], ROOT, scratch.env(), timeout, scratch)
+
+
+def step_cargo_clippy(scratch, timeout):
+    cargo = which("cargo")
+    if not cargo:
+        r = Result("cargo-clippy"); r.reason = "cargo not found on PATH"; return r
+    probe = subprocess.run([cargo, "clippy", "--version"], capture_output=True, text=True)
+    if probe.returncode != 0:
+        r = Result("cargo-clippy"); r.reason = "clippy not installed (rustup component add clippy)"; return r
+    return run_simple("cargo-clippy", [cargo, "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"], ROOT, scratch.env(), timeout, scratch)
+
+
+def step_web_build(scratch, timeout):
+    npm = npm_cmd()
+    if not npm:
+        r = Result("web-build"); r.reason = "npm not found on PATH"; return r
+    if not os.path.isdir(WEB):
+        r = Result("web-build"); r.reason = "web/ directory not found"; return r
+    node_modules = os.path.join(WEB, "node_modules")
+    if not os.path.isdir(node_modules):
+        rinst = run_simple("web-build", [npm, "install"], WEB, scratch.env(), min(timeout, 600), scratch)
+        if rinst.status != "passed":
+            rinst.name = "web-build"
+            rinst.reason = "npm install failed: " + (rinst.reason or "")
+            return rinst
+    return run_simple("web-build", [npm, "run", "build"], WEB, scratch.env(), timeout, scratch)
+
+
+def step_docs_links(scratch, timeout):
+    script = os.path.join(TOOLS, "check_links.py")
+    if not os.path.exists(script):
+        r = Result("docs-links"); r.reason = "tools/check_links.py not found"; return r
+    cmd = [sys.executable, script]
+    return run_simple("docs-links", cmd, ROOT, scratch.env(), timeout, scratch)
+
+
+def step_tools_syntax(scratch, timeout):
+    r = Result("tools-syntax")
+    log = scratch.path("tools-syntax.log")
+    r.log = log
+    py_files = []
+    for base, _, files in os.walk(TOOLS):
+        rel = os.path.relpath(base, TOOLS)
+        parts = rel.split(os.sep)
+        if any(p in {".git", "node_modules", "__pycache__"} for p in parts):
+            continue
+        for fn in files:
+            if fn.endswith('.py'):
+                py_files.append(os.path.join(base, fn))
+    py_files.sort()
+    if not py_files:
+        r.status = "skipped"; r.reason = "no python files under tools/"; r.skipped = 1; return r
+    t0 = time.time()
+    failed = []
+    with open(log, "wb") as lf:
+        for fp in py_files:
+            rc, _ = run_cmd([sys.executable, "-m", "py_compile", fp], ROOT, scratch.env(), min(60, timeout), log)
+            if rc != 0:
+                failed.append(os.path.relpath(fp, ROOT))
+            if time.time() - t0 > timeout:
+                r.status = "failed"; r.reason = "timed out"; r.failed = len(failed) or 1; r.failures = failed[:50]; r.seconds = time.time()-t0; return r
+    r.seconds = time.time() - t0
+    r.passed = len(py_files) - len(failed)
+    r.failed = len(failed)
+    if failed:
+        r.status = "failed"
+        r.reason = "%d/%d files have syntax errors" % (len(failed), len(py_files))
+        r.failures = failed[:50]
+    else:
+        r.status = "passed"
+        r.reason = "%d python files ok" % len(py_files)
+    return r
+
+
+FUNCS = {
+    "cargo-fmt": step_cargo_fmt,
+    "cargo-check": step_cargo_check,
+    "cargo-test": step_cargo_test,
+    "cargo-clippy": step_cargo_clippy,
+    "web-build": step_web_build,
+    "docs-links": step_docs_links,
+    "tools-syntax": step_tools_syntax,
+}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Fast checks for the AORYU workspace (one command).")
+    ap.add_argument("--list", action="store_true", help="list steps and exit")
+    ap.add_argument("--only", default="", help="comma-separated steps to run")
+    ap.add_argument("--skip", default="", help="comma-separated steps to skip")
+    ap.add_argument("--json", default="", help="write JSON report to this path")
+    ap.add_argument("--strict", action="store_true", help="exit 2 if any step is 'not run'")
+    ap.add_argument("--keep-scratch", action="store_true", help="keep scratch dir")
+    ap.add_argument("--scratch-dir", default="", help="use this scratch dir")
+    ap.add_argument("--timeout-scale", type=float, default=1.0, help="multiply per-step timeouts")
+    args = ap.parse_args(argv)
+
+    if args.list:
+        for s in STEPS:
+            print("%-14s  %ds" % (s, TIMEOUTS[s]))
+        return 0
+
+    only = [s.strip() for s in args.only.split(",") if s.strip()] or list(STEPS)
+    skip = {s.strip() for s in args.skip.split(",") if s.strip()}
+    unknown = [s for s in only if s not in FUNCS]
+    if unknown:
+        print("unknown step(s): %s" % ", ".join(unknown), file=sys.stderr)
+        print("known: %s" % ", ".join(STEPS), file=sys.stderr)
+        return 2
+
+    scratch = Scratch(args.scratch_dir or None, args.keep_scratch)
+    results = []
+    try:
+        for name in only:
+            if name in skip:
+                r = Result(name); r.status = "skipped"; r.reason = "skipped by --skip"; r.skipped = 1
+                results.append(r)
+                print("[SKIP] %-14s  %s" % (name, r.reason))
+                continue
+            timeout = max(30, int(TIMEOUTS[name] * args.timeout_scale))
+            print("[RUN ] %-14s  (timeout %ds)" % (name, timeout))
+            fn = FUNCS[name]
+            r = fn(scratch, timeout)
+            results.append(r)
+            tag = {"passed": "PASS", "failed": "FAIL", "skipped": "SKIP", "not run": "N/A "}.get(r.status, r.status.upper())
+            extra = ("  " + r.reason) if r.reason else ""
+            print("[%s] %-14s  %.1fs%s" % (tag, name, r.seconds, extra))
+            if r.status == "failed" and r.failures:
+                for line in r.failures[:10]:
+                    print("       - %s" % line)
+    finally:
+        report = {"root": ROOT, "scratch": scratch.dir, "results": [r.row() for r in results]}
+        out = args.json or scratch.path("check-result.json")
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(report, f, indent=2)
+        print("\nreport: %s" % out)
+        print("scratch: %s" % scratch.dir)
+        if not args.keep_scratch and not args.scratch_dir:
+            scratch.cleanup()
+        elif scratch.keep or args.scratch_dir:
+            print("(scratch kept)")
+
+    failed = [r for r in results if r.status == "failed"]
+    notrun = [r for r in results if r.status == "not run"]
+    passed = [r for r in results if r.status == "passed"]
+    print("\nsummary: %d passed, %d failed, %d not run, %d skipped" % (len(passed), len(failed), len(notrun), len([r for r in results if r.status == 'skipped'])))
+    if failed:
+        return 1
+    if args.strict and notrun:
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

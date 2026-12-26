@@ -1,0 +1,24 @@
+# Aoryu 0.5B (Qwen2.5) - compatível com motor nativo Aoryu (BPE gpt2)
+[model]
+base_model = "Qwen/Qwen2.5-0.5B-Instruct"
+output_name = "aoryu-qwen-0_5b-v0.1"
+
+[data]
+train_file = "datasets/aoryu-sft-large.jsonl"
+
+[training]
+method = "lora_sft"
+batch_size = 1
+grad_accum = 4
+lr = 2e-4
+max_seq_len = 512
+
+[capabilities]
+tools = true
+thinking = true
+web_search = true
+vision = false
+
+[export]
+format = "gguf"
+quantization = "Q4_K_M"

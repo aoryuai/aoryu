@@ -280,6 +280,21 @@ pub struct ResourcesConfig {
     /// Batch fÃ­sico (`-ub`) quando definido.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ubatch_size: Option<u32>,
+    /// DLSS: auto (usa NGX se presente+registrado, senao upscaler espacial) | off | dlss | fallback.
+    #[serde(default = "default_dlss_mode")]
+    pub dlss_mode: String,
+    /// Preset DLSS: ultra_performance|performance|balanced|quality|ultra_quality|dlaa|auto.
+    #[serde(default = "default_dlss_preset")]
+    pub dlss_preset: String,
+    /// Nitidez (unsharp) do upscaler espacial de fallback, 0..2 (0 = desligado).
+    #[serde(default = "default_dlss_sharpness")]
+    pub dlss_sharpness: f32,
+    /// Frame Generation (requer RTX 40+ e NGX  registrado; na RTX 30 fica inativo).
+    #[serde(default)]
+    pub dlss_frame_generation: bool,
+    /// ProjectId NGX registrado na NVIDIA (ou env AORYU_DLSS_PROJECT_ID).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dlss_project_id: Option<String>,
 }
 
 fn default_ram_percent() -> u32 { 75 }
@@ -288,6 +303,9 @@ fn default_cache_ram() -> i64 { 2048 }
 fn default_kv_type() -> String { "q8_0".to_string() }
 fn default_flash() -> String { "auto".to_string() }
 fn default_load_mode() -> String { "auto".to_string() }
+fn default_dlss_mode() -> String { "auto".to_string() }
+fn default_dlss_preset() -> String { "quality".to_string() }
+fn default_dlss_sharpness() -> f32 { 0.2 }
 
 impl Default for ResourcesConfig {
     fn default() -> Self {
@@ -301,6 +319,11 @@ impl Default for ResourcesConfig {
             flash_attention: default_flash(),
             load_mode: default_load_mode(),
             ubatch_size: None,
+            dlss_mode: default_dlss_mode(),
+            dlss_preset: default_dlss_preset(),
+            dlss_sharpness: default_dlss_sharpness(),
+            dlss_frame_generation: false,
+            dlss_project_id: None,
         }
     }
 }

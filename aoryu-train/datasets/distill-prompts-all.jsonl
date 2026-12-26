@@ -1,0 +1,113 @@
+{"prompt": "Explique recursão para um iniciante com um exemplo em Python e quando evitar recursão.", "cat": "codigo"}
+{"prompt": "Escreva uma função em Rust que lê um arquivo GGUF e lista os nomes dos tensores com seus tipos.", "cat": "codigo"}
+{"prompt": "Qual é a diferença entre Q4_K, Q6_K e Q8_0 na quantização de modelos de linguagem? Quando usar cada um com apenas 2GB de VRAM?", "cat": "quantizacao"}
+{"prompt": "Explique Mixture of Experts (MoE) com o exemplo do Qwen3.5-35B-A3B: por que 256 experts com só 8 ativos por token economizam computação?", "cat": "conceitos"}
+{"prompt": "Resolva passo a passo: uma loja vende um produto por R$ 240 com lucro de 20% sobre o custo. Qual é o custo?", "cat": "math"}
+{"prompt": "Um modelo tem 3 bilhões de parâmetros quantizado em Q4_K. Quantos GB de VRAM ele ocupa só com os pesos? Mostre a conta.", "cat": "math"}
+{"prompt": "Escreva um plano curto para destilar um modelo teacher de 9B em um aluno de 3B que rode em 2GB de VRAM, incluindo coleta de dados, treino e quantização.", "cat": "ml"}
+{"prompt": "O que é LoRA e QLoRA? Por que o LoRA cabe numa RTX 3060 de 12GB para um modelo de 3B?", "cat": "ml"}
+{"prompt": "Explique atenção linear (GatedDeltaNet) versus atenção softmax tradicional: memória, complexidade e quando cada uma vence.", "cat": "conceitos"}
+{"prompt": "Traduza e explique em português: 'The KV cache grows linearly with context length, but a recurrent state is constant-size.'", "cat": "traducao"}
+{"prompt": "Escreva um script Python curto que usa a biblioteca gguf para inspecionar os metadados de um arquivo .gguf.", "cat": "codigo"}
+{"prompt": "Como funciona o tool calling em agentes de código? Descreva o formato de uma chamada de ferramenta no padrão usado pelo AORYU.", "cat": "agentes"}
+{"prompt": "Liste 5 boas práticas de prompts para pedir código correto a um modelo pequeno local de 3B.", "cat": "prompts"}
+{"prompt": "Explique perplexidade e como ela muda quando quantizamos de FP16 para Q4_K_M.", "cat": "quantizacao"}
+{"prompt": "Uma GPU de 2GB de VRAM tem largura de banda de 100 GB/s. Um modelo de 3B em Q4_K lê ~1,7GB por token. Qual é o teto teórico de tokens/s e o que limita na prática?", "cat": "hardware"}
+{"prompt": "Escreva uma função em Python para calcular quantos parâmetros cabem em 2GB de VRAM para cada tipo de quantização (Q4_K, Q6_K, Q8_0).", "cat": "codigo"}
+{"prompt": "Explique a arquitetura híbrida do Qwen3.5: por que intercalar 3 camadas de atenção linear com 1 de atenção completa (full_attention_interval=4)?", "cat": "conceitos"}
+{"prompt": "Resuma em 5 bullets como o AORYU deve treinar seu próprio modelo, quantizar para 2GB de VRAM e executar só com o motor nativo.", "cat": "aoryu"}
+{"prompt": "Dado o prompt do sistema 'Você é um assistente de código', responda como você agiria ao receber a tarefa 'corrija o bug no parser GGUF' usando ferramentas de leitura antes de editar.", "cat": "agentes"}
+{"prompt": "Ensinar: explique para uma criança de 10 anos o que é um modelo de linguagem quantizado, usando uma analogia de compressão de fotos.", "cat": "didatico"}
+{"prompt": "Calcule 808 x 115 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Resolva: se 5 workers produzem 19 pecas por dia, quantas pecas 6 workers produzem por dia no mesmo ritmo? Explique a regra de tres.", "cat": "math"}
+{"prompt": "Calcule 699 x 180 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Um carro percorre 112 km em 5 horas. Qual a velocidade media? E quanto percorre em 8 horas a essa velocidade?", "cat": "math"}
+{"prompt": "Calcule 29 x 10 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Resolva: se 5 workers produzem 366 pecas por dia, quantas pecas 13 workers produzem por dia no mesmo ritmo? Explique a regra de tres.", "cat": "math"}
+{"prompt": "Um produto custa R$ 642 e recebe desconto de 10%. Qual e o preco final? Mostre a conta.", "cat": "math"}
+{"prompt": "Calcule 199 x 185 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Resolva: se 5 workers produzem 877 pecas por dia, quantas pecas 13 workers produzem por dia no mesmo ritmo? Explique a regra de tres.", "cat": "math"}
+{"prompt": "Calcule 913 x 66 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Calcule a area e o perimetro de um retangulo de 7 m por 8 m.", "cat": "math"}
+{"prompt": "Calcule 539 x 151 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Resolva: se 5 workers produzem 288 pecas por dia, quantas pecas 7 workers produzem por dia no mesmo ritmo? Explique a regra de tres.", "cat": "math"}
+{"prompt": "Calcule a area e o perimetro de um retangulo de 25 m por 20 m.", "cat": "math"}
+{"prompt": "Um produto custa R$ 267 e recebe desconto de 40%. Qual e o preco final? Mostre a conta.", "cat": "math"}
+{"prompt": "Calcule 909 x 138 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Calcule 976 x 133 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Um produto custa R$ 17 e recebe desconto de 40%. Qual e o preco final? Mostre a conta.", "cat": "math"}
+{"prompt": "Um produto custa R$ 685 e recebe desconto de 5%. Qual e o preco final? Mostre a conta.", "cat": "math"}
+{"prompt": "Calcule a area e o perimetro de um retangulo de 13 m por 7 m.", "cat": "math"}
+{"prompt": "Um produto custa R$ 582 e recebe desconto de 5%. Qual e o preco final? Mostre a conta.", "cat": "math"}
+{"prompt": "Calcule 971 x 91 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Um carro percorre 554 km em 9 horas. Qual a velocidade media? E quanto percorre em 12 horas a essa velocidade?", "cat": "math"}
+{"prompt": "Um carro percorre 52 km em 2 horas. Qual a velocidade media? E quanto percorre em 5 horas a essa velocidade?", "cat": "math"}
+{"prompt": "Um produto custa R$ 193 e recebe desconto de 20%. Qual e o preco final? Mostre a conta.", "cat": "math"}
+{"prompt": "Calcule a area e o perimetro de um retangulo de 5 m por 39 m.", "cat": "math"}
+{"prompt": "Um carro percorre 407 km em 9 horas. Qual a velocidade media? E quanto percorre em 12 horas a essa velocidade?", "cat": "math"}
+{"prompt": "Calcule a area e o perimetro de um retangulo de 33 m por 5 m.", "cat": "math"}
+{"prompt": "Resolva: se 5 workers produzem 813 pecas por dia, quantas pecas 8 workers produzem por dia no mesmo ritmo? Explique a regra de tres.", "cat": "math"}
+{"prompt": "Resolva: se 5 workers produzem 462 pecas por dia, quantas pecas 13 workers produzem por dia no mesmo ritmo? Explique a regra de tres.", "cat": "math"}
+{"prompt": "Calcule 314 x 73 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Calcule a area e o perimetro de um retangulo de 30 m por 10 m.", "cat": "math"}
+{"prompt": "Calcule 973 x 138 mostrando o raciocinio em 2 linhas e o resultado final.", "cat": "math"}
+{"prompt": "Calcule a area e o perimetro de um retangulo de 27 m por 19 m.", "cat": "math"}
+{"prompt": "Um carro percorre 668 km em 3 horas. Qual a velocidade media? E quanto percorre em 6 horas a essa velocidade?", "cat": "math"}
+{"prompt": "Um produto custa R$ 731 e recebe desconto de 75%. Qual e o preco final? Mostre a conta.", "cat": "math"}
+{"prompt": "Escreva uma funcao Python curta e correta para ler um JSONL linha a linha e contar quantas linhas validas existem. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para implementar busca binaria em uma lista ordenada. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para calcular o fatorial com memoizacao. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para mesclar dois dicionarios somando valores de chaves iguais. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para validar se uma string e palindromo ignorando maiusculas e espacos. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para agrupar uma lista de tuplas (chave, valor) somando os valores por chave. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para gerar os n primeiros numeros primos com o Crivo de Eratosthenes. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para implementar uma fila com duas pilhas. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para converter graus Celsius para Fahrenheit para uma lista. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para encontrar o maior subarray de soma continua (Kadane). Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para remover duplicatas de uma lista preservando a ordem. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para calcular a mediana de uma lista sem usar estatisticas prontas. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para intercalar duas listas alternando elementos. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para contar ocorrencias de cada palavra em um texto. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva uma funcao Python curta e correta para implementar quicksort recursivo com pivot mediano. Inclua apenas codigo e um comentario de uma linha.", "cat": "codigo-py"}
+{"prompt": "Escreva codigo Rust (edition 2021) curto para somar todos os elementos de um Vec<i32> e retornar i32.", "cat": "codigo-rust"}
+{"prompt": "Escreva codigo Rust (edition 2021) curto para contar linhas de um arquivo texto usando std::fs.", "cat": "codigo-rust"}
+{"prompt": "Escreva codigo Rust (edition 2021) curto para implementar uma struct Contador com metodos incrementar e valor.", "cat": "codigo-rust"}
+{"prompt": "Escreva codigo Rust (edition 2021) curto para mapear um Vec<String> para maiusculas com iteradores.", "cat": "codigo-rust"}
+{"prompt": "Escreva codigo Rust (edition 2021) curto para encontrar o maximo em um slice &[f32] tratando vazio.", "cat": "codigo-rust"}
+{"prompt": "Escreva codigo Rust (edition 2021) curto para ler um arquivo linha a linha e imprimir as 10 primeiras linhas.", "cat": "codigo-rust"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: o que e um tensor e como ele se difere de um vetor e de uma matriz em modelos de linguagem.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: por que a inferencia de LLMs e limitada por largura de banda de memoria e nao por FLOPs.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: a diferenca entre FP32, BF16, FP16 e INT8 para pesos de redes neurais.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: como o escalonamento por bloco (block scale) funciona em quantizacao como Q8_0.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: o que e o RoPE e por que ele permite extrapolar contexto.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: a diferenca entre atencao com softmax e atencao linear recorrente (GatedDeltaNet).", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: o que e uma funcao de roteamento (router) em Mixture of Experts e o problema do balanceamento de carga.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: por que embeddings de vocabulario grande (248k tokens) pesam tanto em um modelo de 9B.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: o que e perplexidade e como comparar quantizacoes com ela.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: a diferenca entre destilacao de conhecimento e fine-tuning supervisionado comum.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: por que LoRA congela os pesos base e treina adaptadores de baixo posto.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: o que e gradient checkpointing e quanto de memoria ele economiza.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: como o KV cache cresce com o tamanho do contexto e por que ele e F32 nesta implementacao.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: o que e um GGUF por dentro: magic, metadados KV,-descritores de tensor e dados alinhados.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: por que Q6_K e quase sem perda enquanto Q2_K degrada muito a qualidade.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: o que significa 'bits por peso' (bpw) e como converter bpw em tamanho de arquivo.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: a diferenca entre modelo denso e MoE em bytes lidos por token de geracao.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: o que e MTP (multi-token prediction) e para que serve em inferencia.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: por que a temperatura zero (greedy) e usada em benchmarks de consistencia.", "cat": "conceitos"}
+{"prompt": "Explique em portugues, de forma precisa e com no maximo 6 frases: como imatriz (calibracao) melhora quantizacao de baixo bit.", "cat": "conceitos"}
+{"prompt": "Traduza para o portugues brasileiro e explique em uma frase: \"The weights never leave quantized form; each block is decoded on the fly.\"", "cat": "traducao"}
+{"prompt": "Traduza para o portugues brasileiro e explique em uma frase: \"A constant-size recurrent state replaces the growing KV cache.\"", "cat": "traducao"}
+{"prompt": "Traduza para o portugues brasileiro e explique em uma frase: \"Only eight experts are active for each token.\"", "cat": "traducao"}
+{"prompt": "Traduza para o portugues brasileiro e explique em uma frase: \"Memory bandwidth, not compute, bounds token generation speed.\"", "cat": "traducao"}
+{"prompt": "Traduza para o portugues brasileiro e explique em uma frase: \"The student model must fit entirely in two gigabytes of VRAM.\"", "cat": "traducao"}
+{"prompt": "Traduza para o portugues brasileiro e explique em uma frase: \"Quantization aware scoring picks the scale that minimizes reconstruction error.\"", "cat": "traducao"}
+{"prompt": "Traduza para o portugues brasileiro e explique em uma frase: \"Distillation transfers behavior without copying the teacher architecture.\"", "cat": "traducao"}
+{"prompt": "Traduza para o portugues brasileiro e explique em uma frase: \"Low rank adapters keep training affordable on a single GPU.\"", "cat": "traducao"}
+{"prompt": "Quais sao as vantagens e desvantagens de rodar um LLM localmente versus uma API na nuvem?", "cat": "geral"}
+{"prompt": "Como voce explicaria um token para alguem que nunca programou?", "cat": "geral"}
+{"prompt": "Escreva um email curto e profissional pedindo revisao de um pull request em ate amanha.", "cat": "geral"}
+{"prompt": "Resuma a diferenca entre compilacao AOT e JIT usando um exemplo de jogos.", "cat": "geral"}
+{"prompt": "Liste 5 criterios para escolher entre dois modelos locais de linguagem para programacao.", "cat": "geral"}
+{"prompt": "Explique o que faz um sistema de agentes com ferramentas (tool calling) passo a passo.", "cat": "geral"}
+{"prompt": "Como voce depuraria um erro de 'tensor ausente' em um arquivo GGUF? Liste os passos.", "cat": "geral"}
+{"prompt": "Descreva um plano de testes para validar um quantizador novo de GGUF.", "cat": "geral"}

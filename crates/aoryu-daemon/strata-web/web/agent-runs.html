@@ -1,0 +1,45 @@
+﻿<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>AORYU Agent Runs</title>
+<style>
+body{margin:0;background:#0b1117;color:#d7eefc;font-family:Segoe UI,system-ui,sans-serif}
+header{padding:14px 18px;border-bottom:1px solid #1f3b52;background:#0f1822;display:flex;gap:12px;align-items:center}
+h1{margin:0;font-size:16px;color:#7fd8ff} .muted{color:#8fb3c9;font-size:12px}
+main{padding:16px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px 10px;border-bottom:1px solid #183044;text-align:left;vertical-align:top}
+th{color:#8fd3ff;font-weight:600}
+.badge{padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid #2a5a78}
+.running{color:#7fd8ff;border-color:#2f7fb0}.completed{color:#7dffb2;border-color:#2e8a57}
+.failed{color:#ff9a9a;border-color:#8a3a3a}.created,.queued{color:#ffd37f;border-color:#8a6a2e}
+#status{margin-left:auto}
+</style></head><body>
+<header><h1>AORYU — Agent Runs</h1><span class="muted">monitor em tempo real</span><span id="status" class="muted">conectando...</span></header>
+<main>
+<table><thead><tr><th>Status</th><th>Agente</th><th>Run</th><th>Task</th><th>Steps</th><th>Atualizado</th><th>Erro/Resumo</th></tr></thead>
+<tbody id="rows"><tr><td colspan="7" class="muted">Aguardando eventos...</td></tr></tbody></table>
+</main>
+<script>
+const rows=document.getElementById('rows'); const statusEl=document.getElementById('status');
+function esc(s){return (s??'').toString().replace(/[&<>"']/g,m=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]))}
+function badge(s){s=(s||'').toLowerCase(); return `<span class="badge ${esc(s)}">${esc(s||'-')}</span>`}
+function short(s,n){s=(s||'').toString().replace(/\s+/g,' ').trim(); return s.length>n?s.slice(0,n)+'…':s}
+function render(list){
+  if(!list||!list.length){rows.innerHTML='<tr><td colspan="7" class="muted">Nenhum run ainda.</td></tr>'; return;}
+  rows.innerHTML=list.map(r=>`<tr>
+    <td>${badge(r.status)}</td>
+    <td>${esc(r.agent_id||'-')}</td>
+    <td class="muted">${esc((r.run_id||'').slice(0,8))}</td>
+    <td>${esc(short(r.task,90))}</td>
+    <td>${esc(r.steps??0)}</td>
+    <td class="muted">${esc(r.finished_at||r.started_at||r.updated_at||'-')}</td>
+    <td>${esc(short(r.error||r.summary||'',120))}</td>
+  </tr>`).join('');
+}
+async function loadOnce(){ try{ const r=await fetch('/agent/runs'); const j=await r.json(); render(j.runs||[]); }catch(e){} }
+loadOnce();
+const es=new EventSource('/agent/runs/stream');
+es.addEventListener('runs',ev=>{ statusEl.textContent='ao vivo'; try{ const j=JSON.parse(ev.data); render(j.runs||[]);}catch(e){} });
+es.onopen=()=>statusEl.textContent='ao vivo';
+es.onerror=()=>statusEl.textContent='reconectando...';
+</script></body></html>

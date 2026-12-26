@@ -6,7 +6,11 @@
 use crate::adapter::{create_adapter, ProviderAdapter, ProviderContext};
 use crate::credentials::CredentialManager;
 use crate::router::{UsageRecord, UsageTracker};
-use aoryu_core::{AoryuConfig, ChatRequest, ChatResponse, ProviderInstance, Result, StreamEvent};
+use aoryu_core::{
+    AoryuConfig, AudioSpeechRequest, AudioSpeechResponse, AudioTranscriptionRequest,
+    AudioTranscriptionResponse, ChatRequest, ChatResponse, ImageGenerationRequest,
+    ImageGenerationResponse, ProviderInstance, Result, StreamEvent,
+};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Mutex;
@@ -205,6 +209,27 @@ impl ApiGateway {
         let ctx = self.build_context(instance).await?;
         let adapter = self.adapter_for(instance);
         adapter.execute_embeddings(input, model, &ctx).await
+    }
+
+    /// Gera??o de imagem (modelos de imagem: DALL-E, gpt-image, etc.).
+    pub async fn generate_image(&self, instance: &ProviderInstance, req: &ImageGenerationRequest) -> Result<ImageGenerationResponse> {
+        let ctx = self.build_context(instance).await?;
+        let adapter = self.adapter_for(instance);
+        adapter.generate_image(req, &ctx).await
+    }
+
+    /// Gera??o de fala/?udio TTS (modelos de ?udio).
+    pub async fn generate_speech(&self, instance: &ProviderInstance, req: &AudioSpeechRequest) -> Result<AudioSpeechResponse> {
+        let ctx = self.build_context(instance).await?;
+        let adapter = self.adapter_for(instance);
+        adapter.generate_speech(req, &ctx).await
+    }
+
+    /// Transcri??o de ?udio STT (modelos de ?udio).
+    pub async fn transcribe_audio(&self, instance: &ProviderInstance, req: &AudioTranscriptionRequest) -> Result<AudioTranscriptionResponse> {
+        let ctx = self.build_context(instance).await?;
+        let adapter = self.adapter_for(instance);
+        adapter.transcribe_audio(req, &ctx).await
     }
 
     /// Custo estimado a partir dos preços do catálogo quando disponíveis.

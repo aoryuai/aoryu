@@ -39,6 +39,8 @@ pub struct DeviceReport {
     pub cpu_cores: usize,
     pub cuda_available: bool,
     pub vulkan_available: bool,
+    /// Suporte DLSS/NGX detectado (GPU, DLLs do driver, símbolos, presets).
+    pub dlss: crate::dlss::DlssReport,
 }
 
 fn system32_dll_exists(name: &str) -> bool {
@@ -55,6 +57,7 @@ pub fn detect_device_report() -> DeviceReport {
         .unwrap_or(false);
     let cuda_available = cfg!(target_os = "windows") && nvidia && system32_dll_exists("nvcuda.dll");
     let vulkan_available = cfg!(target_os = "windows") && system32_dll_exists("vulkan-1.dll");
+    let dlss = crate::dlss::detect_dlss_for(sys.gpu_name.as_deref());
     DeviceReport {
         gpu_name: sys.gpu_name,
         vram_total_mb: sys.vram_total_mb,
@@ -62,5 +65,6 @@ pub fn detect_device_report() -> DeviceReport {
         cpu_cores: sys.cpu_cores,
         cuda_available,
         vulkan_available,
+        dlss,
     }
 }

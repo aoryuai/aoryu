@@ -33,3 +33,26 @@ desktop.ini
 .env
 .env.*
 !.env.example
+
+# Rust build output (any crate/app)
+target/
+
+# Aoryu train exports (large model artifacts)
+aoryu-train/exports/
+aoryu-train/**/model.safetensors
+*.gguf
+*.safetensors
+
+# Local projects/tests scratch (not source)
+projects/
+tests/
+
+# Python junk
+__pycache__/
+*.pyc
+
+# Aoryu train runs/checkpoints (large)
+aoryu-train/runs/
+
+# Web backup
+web/src_backup/

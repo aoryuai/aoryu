@@ -12,7 +12,8 @@ Status legend: `[ ]` pendente · `[~]` em andamento · `[x]` feito · `[!]` bloq
 - [x] Providers locais conectados (llama.cpp e Strata) em portas diferentes.
 - [x] Agent loop com tool calling, permissões, sessões, MCP.
 - [x] Tool `web_search` no agente (busca web via DDG/endpoint configurável; requer `allow_external_network=true`).
-- [ ] Tool `web_search` com provedores configuráveis (SearxNG/Brave/SerpAPI) e cache.
+- [x] Tool `web_search` com provider configurável (`AORYU_WEB_SEARCH_PROVIDER=ddg|searxng|custom`, `AORYU_SEARXNG_URL`, `AORYU_WEB_SEARCH_URL`) + parse JSON (searxng/custom).
+- [~] Visão: scaffolding de tipos (`ImageInput`, `ChatMessage.images`) no core (sem inferência multimodal no engine ainda).
 - [ ] Motor Aoryu com suporte a tool-calling/thinking/visão nativos.
 
 ## 1. Especificação do modelo Aoryu (formato)
@@ -58,9 +59,10 @@ Status legend: `[ ]` pendente · `[~]` em andamento · `[x]` feito · `[!]` bloq
 
 ## 3. Agente/Runtime (capacidades de produto)
 - [x] Tool `web_search` básica (DDG/endpoint custom).
-- [ ] Tool `web_search` com provedores: `AORYU_WEB_SEARCH_PROVIDER=ddg|searxng|brave|custom`.
+- [x] Tool `web_search` com providers configuráveis: `AORYU_WEB_SEARCH_PROVIDER=ddg|searxng|custom` (`searxng` usa `AORYU_SEARXNG_URL`; `custom` usa `AORYU_WEB_SEARCH_URL`; parse JSON title/url/content).
 - [ ] Tool `web_fetch`/leitor de página com extração limpa (já existe `http_get`; melhorar).
-- [ ] Tool `vision_describe`/input de imagem no chat (anexo imagem).
+- [~] Visão scaffolding: `ImageInput` + `ChatMessage.images`/`ChatRequest.images` (compatível; sem pipeline de visão no runtime/engine).
+- [ ] Tool `vision_describe`/input de imagem no chat (anexo imagem fim-a-fim).
 - [ ] Política de fontes/citações quando usar web search.
 - [ ] "Thinking mode" no REPL/daemon (`/thinking` já existe; integrar fim-a-fim no motor Aoryu).
 - [ ] Sandbox e aprovação para tools de rede/risco (já existe base).
@@ -103,7 +105,8 @@ Status legend: `[ ]` pendente · `[~]` em andamento · `[x]` feito · `[!]` bloq
 - [x] Criar este TODO.
 - [x] Criar spec inicial do modelo.
 - [x] Criar esqueleto `aoryu-train`.
-- [ ] Implementar `web_search` com providers configuráveis.
+- [x] Implementar `web_search` com providers configuráveis (ddg/searxng/custom + parse JSON).
+- [~] Scaffolding de visão em tipos (ImageInput/ChatRequest/ChatMessage); falta pipeline real.
 - [ ] Implementar parser de tool call/thinking no `aoryu-engine`.
 - [ ] Implementar `aoryu train init` + dataset JSONL de exemplo.
 - [ ] Definir primeira base open-weight para fine-tune (pequena).

@@ -20,6 +20,7 @@ pub struct Tokenizer {
     pub bos_id: Option<u32>,
     pub im_start_id: Option<u32>,
     pub im_end_id: Option<u32>,
+    greedy: bool,
 }
 
 fn build_byte_tables() -> ([char; 256], HashMap<char, u8>) {
@@ -43,8 +44,8 @@ fn build_byte_tables() -> ([char; 256], HashMap<char, u8>) {
 
 impl Tokenizer {
     pub fn from_gguf(g: &GgufFile) -> Result<Self> {
-        let model = g.meta_str("tokenizer.ggml.model").unwrap_or("gpt2");
-        if model != "gpt2" {
+        let model = g.meta_str("tokenizer.ggml.model").unwrap_or("gpt2").to_string();
+        if model != "gpt2" && model != "llama" {
             return Err(AoryuError::other(format!(
                 "motor nativo: tokenizer '{model}' ainda não suportado (apenas BPE byte-level 'gpt2' de Qwen2/Llama3)"
             )));
@@ -91,9 +92,11 @@ impl Tokenizer {
         let bos_id = g.meta_u64("tokenizer.ggml.bos_token_id").map(|v| v as u32);
         let im_start_id = id_of.get("<|im_start|>").copied();
         let im_end_id = id_of.get("<|im_end|>").copied();
-        if merges.is_empty() {
+        if merges.is_empty() && model == "gpt2" {
             return Err(AoryuError::other("GGUF sem tokenizer.ggml.merges (BPE)"));
         }
+        // llama sem merges: usa fallback greedy por token mais longo (best-effort).
+        let greedy = merges.is_empty() && model == "llama";
         Ok(Self {
             tokens,
             token_types,
@@ -106,6 +109,7 @@ impl Tokenizer {
             bos_id,
             im_start_id,
             im_end_id,
+            greedy,
         })
     }
 
@@ -164,6 +168,10 @@ impl Tokenizer {
         if text.is_empty() {
             return;
         }
+        if self.greedy {
+            self.encode_greedy(text, out);
+            return;
+        }
         let mut symbols: Vec<String> = text.bytes().map(|b| self.byte_enc[b as usize].to_string()).collect();
         loop {
             let mut best: Option<(usize, usize)> = None;
@@ -193,6 +201,43 @@ impl Tokenizer {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fn encode_greedy(&self, text: &str, out: &mut Vec<u32>) {
+        // Fallback simples para tokenizer llama/sentencepiece sem merges.
+        let chars: Vec<char> = text.chars().collect();
+        let mut i = 0usize;
+        while i < chars.len() {
+            let mut matched = false;
+            let max_len = std::cmp::min(chars.len()-i, 32);
+            let mut len = max_len;
+            while len > 0 {
+                let cand: String = chars[i..i+len].iter().collect();
+                if let Some(&id) = self.id_of.get(&cand) {
+                    out.push(id); i += len; matched = true; break;
+                }
+                let cand2 = format!("▁{}", cand);
+                if let Some(&id) = self.id_of.get(&cand2) {
+                    out.push(id); i += len; matched = true; break;
+                }
+                len -= 1;
+            }
+            if !matched {
+                let ch = chars[i];
+                let mut buf = [0u8;4];
+                let bytes = ch.encode_utf8(&mut buf).as_bytes().to_vec();
+                for b in bytes {
+                    let tok = format!("<0x{:02X}>", b);
+                    if let Some(&id) = self.id_of.get(&tok) {
+                        out.push(id);
+                    } else {
+                        let s = self.byte_enc[b as usize].to_string();
+                        if let Some(&id) = self.id_of.get(&s) { out.push(id); }
+                    }
+                }
+                i += 1;
             }
         }
     }

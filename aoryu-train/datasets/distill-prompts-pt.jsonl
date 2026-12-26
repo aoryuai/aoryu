@@ -1,0 +1,20 @@
+{"prompt": "Explique recursão para um iniciante com um exemplo em Python e quando evitar recursão.", "cat": "codigo"}
+{"prompt": "Escreva uma função em Rust que lê um arquivo GGUF e lista os nomes dos tensores com seus tipos.", "cat": "codigo"}
+{"prompt": "Qual é a diferença entre Q4_K, Q6_K e Q8_0 na quantização de modelos de linguagem? Quando usar cada um com apenas 2GB de VRAM?", "cat": "quantizacao"}
+{"prompt": "Explique Mixture of Experts (MoE) com o exemplo do Qwen3.5-35B-A3B: por que 256 experts com só 8 ativos por token economizam computação?", "cat": "conceitos"}
+{"prompt": "Resolva passo a passo: uma loja vende um produto por R$ 240 com lucro de 20% sobre o custo. Qual é o custo?", "cat": "math"}
+{"prompt": "Um modelo tem 3 bilhões de parâmetros quantizado em Q4_K. Quantos GB de VRAM ele ocupa só com os pesos? Mostre a conta.", "cat": "math"}
+{"prompt": "Escreva um plano curto para destilar um modelo teacher de 9B em um aluno de 3B que rode em 2GB de VRAM, incluindo coleta de dados, treino e quantização.", "cat": "ml"}
+{"prompt": "O que é LoRA e QLoRA? Por que o LoRA cabe numa RTX 3060 de 12GB para um modelo de 3B?", "cat": "ml"}
+{"prompt": "Explique atenção linear (GatedDeltaNet) versus atenção softmax tradicional: memória, complexidade e quando cada uma vence.", "cat": "conceitos"}
+{"prompt": "Traduza e explique em português: 'The KV cache grows linearly with context length, but a recurrent state is constant-size.'", "cat": "traducao"}
+{"prompt": "Escreva um script Python curto que usa a biblioteca gguf para inspecionar os metadados de um arquivo .gguf.", "cat": "codigo"}
+{"prompt": "Como funciona o tool calling em agentes de código? Descreva o formato de uma chamada de ferramenta no padrão usado pelo AORYU.", "cat": "agentes"}
+{"prompt": "Liste 5 boas práticas de prompts para pedir código correto a um modelo pequeno local de 3B.", "cat": "prompts"}
+{"prompt": "Explique perplexidade e como ela muda quando quantizamos de FP16 para Q4_K_M.", "cat": "quantizacao"}
+{"prompt": "Uma GPU de 2GB de VRAM tem largura de banda de 100 GB/s. Um modelo de 3B em Q4_K lê ~1,7GB por token. Qual é o teto teórico de tokens/s e o que limita na prática?", "cat": "hardware"}
+{"prompt": "Escreva uma função em Python para calcular quantos parâmetros cabem em 2GB de VRAM para cada tipo de quantização (Q4_K, Q6_K, Q8_0).", "cat": "codigo"}
+{"prompt": "Explique a arquitetura híbrida do Qwen3.5: por que intercalar 3 camadas de atenção linear com 1 de atenção completa (full_attention_interval=4)?", "cat": "conceitos"}
+{"prompt": "Resuma em 5 bullets como o AORYU deve treinar seu próprio modelo, quantizar para 2GB de VRAM e executar só com o motor nativo.", "cat": "aoryu"}
+{"prompt": "Dado o prompt do sistema 'Você é um assistente de código', responda como você agiria ao receber a tarefa 'corrija o bug no parser GGUF' usando ferramentas de leitura antes de editar.", "cat": "agentes"}
+{"prompt": "Ensinar: explique para uma criança de 10 anos o que é um modelo de linguagem quantizado, usando uma analogia de compressão de fotos.", "cat": "didatico"}

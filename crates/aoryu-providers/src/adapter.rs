@@ -5,7 +5,9 @@
 //! nunca simulamos endpoints inexistentes.
 
 use aoryu_core::{
-    AoryuError, ChatRequest, ChatResponse, ConnectionStatus, ModelInfo, Result, StreamEvent,
+    AoryuError, AudioSpeechRequest, AudioSpeechResponse, AudioTranscriptionRequest,
+    AudioTranscriptionResponse, ChatRequest, ChatResponse, ConnectionStatus,
+    ImageGenerationRequest, ImageGenerationResponse, ModelInfo, Result, StreamEvent,
 };
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -132,6 +134,42 @@ pub trait ProviderAdapter: Send + Sync {
     ) -> Result<Vec<Vec<f32>>> {
         Err(AoryuError::UnsupportedCapability(format!(
             "embeddings não suportado por {}",
+            self.provider_id()
+        )))
+    }
+
+    /// Gera??o de imagem (opcional).
+    async fn generate_image(
+        &self,
+        _req: &ImageGenerationRequest,
+        _ctx: &ProviderContext,
+    ) -> Result<ImageGenerationResponse> {
+        Err(AoryuError::UnsupportedCapability(format!(
+            "gera??o de imagem n?o suportada por {}",
+            self.provider_id()
+        )))
+    }
+
+    /// Gera??o de ?udio/fala TTS (opcional).
+    async fn generate_speech(
+        &self,
+        _req: &AudioSpeechRequest,
+        _ctx: &ProviderContext,
+    ) -> Result<AudioSpeechResponse> {
+        Err(AoryuError::UnsupportedCapability(format!(
+            "gera??o de ?udio (TTS) n?o suportada por {}",
+            self.provider_id()
+        )))
+    }
+
+    /// Transcri??o de ?udio STT (opcional).
+    async fn transcribe_audio(
+        &self,
+        _req: &AudioTranscriptionRequest,
+        _ctx: &ProviderContext,
+    ) -> Result<AudioTranscriptionResponse> {
+        Err(AoryuError::UnsupportedCapability(format!(
+            "transcri??o de ?udio n?o suportada por {}",
             self.provider_id()
         )))
     }
@@ -420,12 +458,24 @@ impl ProviderAdapter for OpenAiAdapter {
                 if data == "[DONE]" {
                     let mut tail = Vec::new();
                     think.flush(&mut tail);
+                    let got_text = !text_acc.trim().is_empty();
                     for ev in tail {
-                        if let StreamEvent::TextDelta { text } = &ev {
-                            text_acc.push_str(text);
-                        }
-                        if !on(ev) {
-                            return Err(AoryuError::Cancelled);
+                        match &ev {
+                            StreamEvent::TextDelta { text } => {
+                                text_acc.push_str(text);
+                                if !on(ev) { return Err(AoryuError::Cancelled); }
+                            }
+                            StreamEvent::ThinkingDelta { text } if !got_text => {
+                                // Modelo abriu <think> mas não fechou (ou colocou toda a resposta
+                                // no bloco de raciocínio). Promove para texto para não perder a resposta.
+                                text_acc.push_str(text);
+                                if !on(StreamEvent::TextDelta { text: text.clone() }) {
+                                    return Err(AoryuError::Cancelled);
+                                }
+                            }
+                            _ => {
+                                if !on(ev) { return Err(AoryuError::Cancelled); }
+                            }
                         }
                     }
                     if !on(StreamEvent::Done { finish_reason: None }) {
@@ -471,6 +521,29 @@ impl ProviderAdapter for OpenAiAdapter {
                 }
             }
         }
+        // Stream encerrou sem [DONE]: flush do buffer pendente do splitter.
+        {
+            let mut tail = Vec::new();
+            think.flush(&mut tail);
+            let got_text = !text_acc.trim().is_empty();
+            for ev in tail {
+                match &ev {
+                    StreamEvent::TextDelta { text } => {
+                        text_acc.push_str(text);
+                        if !on(ev) { return Err(AoryuError::Cancelled); }
+                    }
+                    StreamEvent::ThinkingDelta { text } if !got_text => {
+                        text_acc.push_str(text);
+                        if !on(StreamEvent::TextDelta { text: text.clone() }) {
+                            return Err(AoryuError::Cancelled);
+                        }
+                    }
+                    _ => {
+                        if !on(ev) { return Err(AoryuError::Cancelled); }
+                    }
+                }
+            }
+        }
         let tool_calls = if tool_acc.is_empty() {
             None
         } else {
@@ -512,14 +585,146 @@ impl ProviderAdapter for OpenAiAdapter {
         }
         Ok(out)
     }
+
+    async fn generate_image(&self, req: &ImageGenerationRequest, ctx: &ProviderContext) -> Result<ImageGenerationResponse> {
+        let client = http_client(ctx.timeout_secs.max(120));
+        let url = format!("{}/images/generations", ctx.base_url.trim_end_matches('/'));
+        let mut body = json!({ "model": req.model, "prompt": req.prompt });
+        if let Some(n) = req.n { body["n"] = json!(n); }
+        if let Some(s) = &req.size { body["size"] = json!(s); }
+        if let Some(q) = &req.quality { body["quality"] = json!(q); }
+        if let Some(f) = &req.response_format { body["response_format"] = json!(f); }
+        if let Some(s) = &req.style { body["style"] = json!(s); }
+        for (k, v) in &req.provider_options { body[k] = v.clone(); }
+        let r = apply_headers(client.post(&url).json(&body), ctx);
+        let r = if let Some(k) = &ctx.api_key { r.bearer_auth(k.clone()) } else { r };
+        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let v = ensure_ok(resp, &self.provider_id).await?;
+        let mut images = Vec::new();
+        if let Some(arr) = v.get("data").and_then(|d| d.as_array()) {
+            for item in arr {
+                images.push(aoryu_core::GeneratedImage {
+                    url: item.get("url").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                    b64_json: item.get("b64_json").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                    revised_prompt: item.get("revised_prompt").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                    mime: Some("image/png".to_string()),
+                });
+            }
+        }
+        Ok(ImageGenerationResponse {
+            images,
+            model: Some(req.model.clone()),
+            request_id: v.get("id").and_then(|i| i.as_str()).map(|s| s.to_string()).or_else(|| v.get("created").map(|c| c.to_string())),
+            raw: Some(v),
+        })
+    }
+
+    async fn generate_speech(&self, req: &AudioSpeechRequest, ctx: &ProviderContext) -> Result<AudioSpeechResponse> {
+        let client = http_client(ctx.timeout_secs.max(120));
+        let url = format!("{}/audio/speech", ctx.base_url.trim_end_matches('/'));
+        let mut body = json!({ "model": req.model, "input": req.input });
+        if let Some(v) = &req.voice { body["voice"] = json!(v); } else { body["voice"] = json!("alloy"); }
+        let fmt = req.format.clone().unwrap_or_else(|| "mp3".to_string());
+        body["response_format"] = json!(fmt);
+        if let Some(s) = req.speed { body["speed"] = json!(s); }
+        if let Some(i) = &req.instructions { body["instructions"] = json!(i); }
+        for (k, v) in &req.provider_options { body[k] = v.clone(); }
+        let r = apply_headers(client.post(&url).json(&body), ctx);
+        let r = if let Some(k) = &ctx.api_key { r.bearer_auth(k.clone()) } else { r };
+        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let status = resp.status().as_u16();
+        let headers = resp.headers().clone();
+        let bytes = resp.bytes().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        if !(200..300).contains(&status) {
+            let text = String::from_utf8_lossy(&bytes).to_string();
+            return Err(AoryuError::from_http_status(&self.provider_id, status, &text));
+        }
+        let mime = headers.get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| match fmt.as_str() {
+                "wav" => "audio/wav".to_string(),
+                "opus" => "audio/opus".to_string(),
+                "aac" => "audio/aac".to_string(),
+                "flac" => "audio/flac".to_string(),
+                "pcm" => "audio/pcm".to_string(),
+                _ => "audio/mpeg".to_string(),
+            });
+        Ok(AudioSpeechResponse {
+            audio: bytes.to_vec(),
+            mime: Some(mime),
+            format: Some(fmt),
+            model: Some(req.model.clone()),
+            request_id: None,
+        })
+    }
+
+    async fn transcribe_audio(&self, req: &AudioTranscriptionRequest, ctx: &ProviderContext) -> Result<AudioTranscriptionResponse> {
+        let client = http_client(ctx.timeout_secs.max(120));
+        let url = format!("{}/audio/transcriptions", ctx.base_url.trim_end_matches('/'));
+        let part = reqwest::multipart::Part::bytes(req.audio.clone())
+            .file_name(req.filename.clone())
+            .mime_str(&mime_for_audio_filename(&req.filename))
+            .unwrap_or_else(|_| reqwest::multipart::Part::bytes(req.audio.clone()).file_name(req.filename.clone()));
+        let mut form = reqwest::multipart::Form::new()
+            .text("model", req.model.clone())
+            .part("file", part);
+        if let Some(lang) = &req.language { form = form.text("language", lang.clone()); }
+        if let Some(p) = &req.prompt { form = form.text("prompt", p.clone()); }
+        if let Some(t) = req.temperature { form = form.text("temperature", t.to_string()); }
+        form = form.text("response_format", "json");
+        for (k, v) in &req.provider_options {
+            let val = match v {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            form = form.text(k.clone(), val);
+        }
+        let r = apply_headers(client.post(&url).multipart(form), ctx);
+        let r = if let Some(k) = &ctx.api_key { r.bearer_auth(k.clone()) } else { r };
+        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let v = ensure_ok(resp, &self.provider_id).await?;
+        let text = v.get("text").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+        Ok(AudioTranscriptionResponse {
+            text,
+            language: v.get("language").and_then(|x| x.as_str()).map(|s| s.to_string()),
+            duration_secs: v.get("duration").and_then(|x| x.as_f64()).map(|f| f as f32),
+            model: Some(req.model.clone()),
+            request_id: None,
+            raw: Some(v),
+        })
+    }
+}
+
+fn mime_for_audio_filename(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".wav") { return "audio/wav".into(); }
+    if lower.ends_with(".mp3") { return "audio/mpeg".into(); }
+    if lower.ends_with(".m4a") { return "audio/mp4".into(); }
+    if lower.ends_with(".ogg") { return "audio/ogg".into(); }
+    if lower.ends_with(".flac") { return "audio/flac".into(); }
+    if lower.ends_with(".webm") { return "audio/webm".into(); }
+    if lower.ends_with(".aac") { return "audio/aac".into(); }
+    if lower.ends_with(".opus") { return "audio/opus".into(); }
+    "application/octet-stream".into()
 }
 
 pub fn parse_openai_chat(v: &Value) -> Result<ChatResponse> {
-    let text = v
+    let content = v
         .pointer("/choices/0/message/content")
         .and_then(|c| c.as_str())
         .unwrap_or_default()
         .to_string();
+    // Alguns modelos "reasoning" devolvem a resposta só em reasoning_content.
+    let text = if !content.trim().is_empty() {
+        content
+    } else {
+        v.pointer("/choices/0/message/reasoning_content")
+            .or_else(|| v.pointer("/choices/0/message/reasoning"))
+            .and_then(|c| c.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
     let tool_calls = v.pointer("/choices/0/message/tool_calls").cloned();
     let usage = v.get("usage").map(parse_openai_usage).unwrap_or_default();
     Ok(ChatResponse {

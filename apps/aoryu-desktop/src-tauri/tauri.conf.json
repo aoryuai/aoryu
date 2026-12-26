@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "AORYU",
+  "version": "0.1.0",
+  "identifier": "ai.aoryu.desktop",
+  "build": {
+    "frontendDist": "../empty-dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "appimage", "deb", "dmg"],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "category": "DeveloperTool",
+    "shortDescription": "AORYU — Blue Dragon Engine: chat, agentes e APIs locais numa janela.",
+    "longDescription": "Shell desktop do AORYU (inspirado no shell Tauri do Strata, MIT): sobe o daemon local se necessário e abre a interface web do AORYU, incluindo a web clássica estilo Strata em /strata/, APIs OpenAI/Anthropic-compatíveis e monitor."
+  }
+}

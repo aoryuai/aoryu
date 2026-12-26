@@ -15,6 +15,7 @@ dirs = { workspace = true }
 aoryu-providers = { path = "../aoryu-providers" }
 aoryu-runtime = { path = "../aoryu-runtime" }
 aoryu-agent = { path = "../aoryu-agent" }
+aoryu-train = { path = "../aoryu-train" }
 aoryu-daemon = { path = "../aoryu-daemon" }
 aoryu-tui = { path = "../aoryu-tui" }
 aoryu-engine = { path = "../aoryu-engine" }
@@ -29,3 +30,6 @@ clap.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 chrono.workspace = true
+base64.workspace = true
+image = { version = "0.24", default-features = false, features = ["png"] }
+aoryu-skydive = { path = "../aoryu-skydive" }

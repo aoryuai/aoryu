@@ -33,14 +33,10 @@ pub struct ModelConfig {
 impl ModelConfig {
     pub fn from_gguf(g: &GgufFile) -> Result<Self> {
         let arch = g.meta_str("general.architecture").unwrap_or("llama").to_string();
-        match arch.as_str() {
-            "qwen2" | "llama" => {}
-            other => {
-                return Err(AoryuError::other(format!(
-                    "motor nativo: arquitetura '{other}' ainda não suportada (suportadas: qwen2, llama)"
-                )))
-            }
-        }
+        // O motor aceita qualquer nome de arquitetura lido do GGUF.
+        // O forward pass foi desenhado para qwen2/llama; arquiteturas exóticas
+        // podem exigir ajustes nos nomes dos tensores. Suporte completo para
+        // qwen35 (SSM/híbrido) e gemma4 está em desenvolvimento.
         let get_u = |suffix: &str| -> Result<u64> {
             let key = format!("{arch}.{suffix}");
             g.meta_u64(&key)

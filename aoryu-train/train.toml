@@ -1,0 +1,29 @@
+# Aoryu Train config (v0.1)
+[model]
+# Base open-weight para fine-tune (LoRA/SFT).
+# SmolVLM-500M-Instruct: ~500M params, visão+texto (cabe em 12GB para LoRA).
+# Para ~1B texto-only: Qwen/Qwen2.5-1.5B-Instruct (vision=false)
+base_model = "HuggingFaceTB/SmolVLM-500M-Instruct"
+output_name = "aoryu-vlm-500m-v0.1"
+
+[data]
+train_file = "datasets/aoryu-sft-starter.jsonl"
+eval_split = 0.05
+
+[training]
+method = "lora_sft"
+epochs = 1
+batch_size = 1
+grad_accum = 4
+lr = 2e-4
+max_seq_len = 1024
+
+[capabilities]
+tools = true
+thinking = true
+web_search = true
+vision = true
+
+[export]
+format = "gguf"
+quantization = "Q4_K_M"
