@@ -935,7 +935,7 @@ impl TuiState {
             "/tasks" => {
                 let active = match &self.active {
                     Some(a) => format!(
-                        "#{} · {} · {:.1}s · {} ferramenta(s)",
+                        "#{} - {} - {:.1}s - {} ferramenta(s)",
                         a.task_id,
                         preview(&a.prompt, 50),
                         a.started.elapsed().as_secs_f32(),
@@ -950,7 +950,7 @@ impl TuiState {
                     .map(|(i, q)| format!("{}. {}", i + 1, preview(q, 80)))
                     .collect();
                 self.push_message(Author::System, format!(
-                    "Task ativa:\n{}\nFila ({}):\n{}",
+                    "Task ativa:\n{}\nFila ({}):\n{}\n\nPersistentes: use `aoryu task list` (CLI) ou /api/autonomous/tasks (daemon).",
                     active,
                     self.queue.len(),
                     items.join("\n")
