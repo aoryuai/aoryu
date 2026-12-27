@@ -1,4 +1,4 @@
-# TODO — AORYU: LLM própria + Motor próprio
+﻿# TODO — AORYU: LLM própria + Motor próprio
 
 > Objetivo: criar e treinar uma LLM própria do Aoryu, rodando no motor próprio (Aoryu Engine), com capacidade de **visão**, **thinking (raciocínio)**, **busca web** e **tools/function calling**.
 
@@ -8,8 +8,8 @@ Status legend: `[ ]` pendente · `[~]` em andamento · `[x]` feito · `[!]` bloq
 
 ## 0. Base atual (inventário)
 - [x] Motor nativo `aoryu-engine` (Rust): GGUF, BPE, forward transformer CPU, GQA/RoPE/SwiGLU, KV cache, geração incremental.
-- [x] Runtime local `aoryu-runtime`: gerencia llama.cpp/Strata (GPU/backends externos) com API OpenAI-compatible.
-- [x] Providers locais conectados (llama.cpp e Strata) em portas diferentes.
+- [x] Runtime local `aoryu-runtime`: gerencia llama.cpp/Aoryu (GPU/backends externos) com API OpenAI-compatible.
+- [x] Providers locais conectados (llama.cpp e Aoryu) em portas diferentes.
 - [x] Agent loop com tool calling, permissões, sessões, MCP.
 - [x] Tool `web_search` no agente (busca web via DDG/endpoint configurável; requer `allow_external_network=true`).
 - [x] Tool `web_search` com provider configurável (`AORYU_WEB_SEARCH_PROVIDER=ddg|searxng|custom`, `AORYU_SEARXNG_URL`, `AORYU_WEB_SEARCH_URL`) + parse JSON (searxng/custom).

@@ -1,4 +1,4 @@
-import { tr } from '../lib/i18n';
+﻿import { tr } from '../lib/i18n';
 /** App shell: routes, setup takeover, palette, toasts. */
 import { useNative } from '../lib/native';
 import { Component, Suspense, useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -119,7 +119,7 @@ function AppShell() {
       <Dialog open={settingsWanted && !!settingsCode} title={tr("Settings")} className="settings-dialog" onClose={closeSettings}>{settingsCode ? <settingsCode.SettingsScreen /> : null}</Dialog>
       <ShortcutsDialog />
       <FolderPathDialog />
-      {tr(setupShown ? (<div className="setupmodal" role="dialog" aria-modal="true" aria-label={tr("Set up Strata")}>
+      {tr(setupShown ? (<div className="setupmodal" role="dialog" aria-modal="true" aria-label={tr("Set up Aoryu")}>
           <div className="scrim" data-open="true" aria-hidden="true"/>
           <div className="setupmodal__surface" ref={setupRef}>
             {setupCode ? <setupCode.SetupScreen /> : null}
@@ -165,7 +165,7 @@ function ConnectionBar() {
             }}>
           {tr(retrying ? 'Retrying…' : 'Retry')}
         </Btn>) : null)}
-      {tr(offline && hostSeemsStopped(failedRetries) ? <p className="connbar__stopped" role="alert">{tr("Strata’s background part has stopped. Close Strata and open it again.")}</p> : null)}
+      {tr(offline && hostSeemsStopped(failedRetries) ? <p className="connbar__stopped" role="alert">{tr("Aoryu’s background part has stopped. Close Aoryu and open it again.")}</p> : null)}
       {tr(offline ? <details className="connection-details"><summary>{tr("Connection details")}</summary><p className="xs">{tr("App host: ")}{tr(window.location.origin)}{tr(". Retained readings may be stale. Start the configured engine host, then retry.")}</p></details> : null)}
     </div>);
 }
@@ -264,7 +264,7 @@ class AppBoundary extends Component<{
     render() {
         if (!this.state.failed)
             return this.props.children;
-        return <div className="app-recovery"><h1 className="h2">{tr("Strata couldn\u2019t show this screen")}</h1><p>{tr("Your saved conversations and settings are still available.")}</p><Btn variant="primary" onClick={() => { void bootstrap().then(() => this.setState({ failed: false })); }}>{tr("Retry")}</Btn></div>;
+        return <div className="app-recovery"><h1 className="h2">{tr("Aoryu couldn\u2019t show this screen")}</h1><p>{tr("Your saved conversations and settings are still available.")}</p><Btn variant="primary" onClick={() => { void bootstrap().then(() => this.setState({ failed: false })); }}>{tr("Retry")}</Btn></div>;
     }
 }
 

@@ -1,4 +1,4 @@
-import '../styles/model-run.css';
+﻿import '../styles/model-run.css';
 import { tr } from '../lib/i18n';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActionError, Btn, Dialog, ErrorNotice, Icon, Select } from '../components/ui';
@@ -40,7 +40,7 @@ export function ModelRunScreen() {
     const location = parseLocation(window.location.hash), entry = location.param;
     const [other, setOther] = useState(entry === 'local' || entry === 'local-import'), [importFirst, setImportFirst] = useState(entry === 'local-import');
     // Before the engine's answer arrives the page would show the bundled Starter and then jump to the installed model (#3740): show a neutral placeholder instead.
-    // No AORYU o motor nativo do Strata nao existe: a tela de Modelos usa a biblioteca propria (modelos locais/provedores).
+    // No AORYU o motor nativo do Aoryu nao existe: a tela de Modelos usa a biblioteca propria (modelos locais/provedores).
     const nativeAvailable = !!native?.available;
     if (!native && !settled)
         return <div className="main__body"><div className="wrap stack" role="status" aria-label={tr("Loading…")}><div className="skel" style={{ height: 20, width: '60%' }}/><div className="skel" style={{ height: 20, width: '80%' }}/><div className="skel" style={{ height: 20, width: '70%' }}/></div></div>;
@@ -72,7 +72,7 @@ function LegacyModelRunScreen({ importFirst = false, initialVariant }: {
         if (initialVariant)
             return initialVariant;
         try {
-            return sessionStorage.getItem('strata.run-variant.v1') ?? '';
+            return sessionStorage.getItem('aoryu.run-variant.v1') ?? '';
         }
         catch {
             return '';
@@ -177,7 +177,7 @@ function LegacyModelRunScreen({ importFirst = false, initialVariant }: {
     useEffect(() => {
         if (selected)
             try {
-                sessionStorage.setItem('strata.run-variant.v1', selected);
+                sessionStorage.setItem('aoryu.run-variant.v1', selected);
             }
             catch { /* Selection remains available for this session. */ }
     }, [selected]);

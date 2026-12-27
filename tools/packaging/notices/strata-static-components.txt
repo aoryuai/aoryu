@@ -1,6 +1,6 @@
-Third-party code compiled into the Strata engine programs (no separate library file)
+﻿Third-party code compiled into the Aoryu engine programs (no separate library file)
 
-1. The Zstandard decompressor (the engine reads Zstandard-compressed .strata sections): BSD 3-Clause licence, copyright Meta Platforms, Inc. and affiliates (https://github.com/facebook/zstd).
+1. The Zstandard decompressor (the engine reads Zstandard-compressed .aoryu sections): BSD 3-Clause licence, copyright Meta Platforms, Inc. and affiliates (https://github.com/facebook/zstd).
    The licence text of the copy in the source tree (engine/third_party/zstd-dec/LICENSE):
 
 BSD License

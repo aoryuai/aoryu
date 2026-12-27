@@ -1,4 +1,4 @@
-// serve/web/chats-ui.js - the chat history on the page: the saved-chats list, and edit / regenerate / go back / branch / undo.
+﻿// serve/web/chats-ui.js - the chat history on the page: the saved-chats list, and edit / regenerate / go back / branch / undo.
 // One design for the proposals in PRs #1787 (list), #2615 (edit, regenerate, undo) and issue #3823 (rewind asks: here or a branch);
 // the pure part is serve/web/history.js, the browser store is serve/web/chatstore.js.
 //
@@ -30,7 +30,7 @@ const drafts = new WeakMap();             // live draft contents stay in this ta
 const failures = new Map();
 let singleChanged = false, migratingChat = "", singleSnapshot;
 function readSingle() {
-  try { return localStorage.getItem("strata.chat"); } catch { return undefined; }
+  try { return localStorage.getItem("aoryu.chat"); } catch { return undefined; }
 }
 function saveSingle(clean) {
   // A background tab may wake before its queued storage event is delivered.
@@ -42,7 +42,7 @@ function saveSingle(clean) {
 // New tabs use the last global selection. A reload in an existing tab resumes its own chat.
 function lastChatId() {
   try {
-    const id = sessionStorage.getItem("strata.chatId");
+    const id = sessionStorage.getItem("aoryu.chatId");
     if (id) return id;
   } catch {}
   return store.get("chatId", "");
@@ -50,7 +50,7 @@ function lastChatId() {
 function rememberChat() {
   if (!chatStore.usable) return;
   store.set("chatId", chatId);
-  try { sessionStorage.setItem("strata.chatId", chatId); } catch {}
+  try { sessionStorage.setItem("aoryu.chatId", chatId); } catch {}
 }
 function newestChat() {
   return chats.reduce((latest, c) => !latest || c.time > latest.time ? c : latest, null);
@@ -61,7 +61,7 @@ const readableTurns = (items) => Array.isArray(items) && items.every(m => m && (
   (m.text == null || typeof m.text === "string") && (m.reasoning == null || typeof m.reasoning === "string") &&
   validItems(m.files) && validItems(m.images) && validItems(m.tools));
 window.addEventListener("storage", (e) => {
-  if (e.storageArea === localStorage && (e.key === "strata.chat" || e.key === null)) singleChanged = true;
+  if (e.storageArea === localStorage && (e.key === "aoryu.chat" || e.key === null)) singleChanged = true;
 });
 function warnStorage(kind, id) {
   const key = kind === "memory" ? "*" : id || "";
@@ -294,13 +294,13 @@ function showChat(c) {
   renderAttachments(); autosize();
   storageWarning();
   renderChat();
-  document.dispatchEvent(new Event("strata-chat-change"));
+  document.dispatchEvent(new Event("aoryu-chat-change"));
 }
 function openChat(id) {
   if (!canSwitch()) return;
   const c = chats.find((x) => x.id === id);
   if (!c) return;
-  if (c === chat) { document.dispatchEvent(new Event("strata-chat-change")); return; }
+  if (c === chat) { document.dispatchEvent(new Event("aoryu-chat-change")); return; }
   showChat(c);
 }
 function addChat(c) {
@@ -310,7 +310,7 @@ function addChat(c) {
 function startChat() {
   if (!canSwitch()) return;
   if (!messages.length && !chat.parent && !$("input").value && !attachments.length && !pending && !imageMode) {
-    document.dispatchEvent(new Event("strata-chat-change"));
+    document.dispatchEvent(new Event("aoryu-chat-change"));
     $("input").focus();
     return;
   }

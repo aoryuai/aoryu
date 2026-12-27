@@ -1,8 +1,8 @@
-import { defineConfig } from 'vite';
+﻿import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 /**
- * Strata web shell.
+ * Aoryu web shell.
  *
  * The engine host (server/) owns hardware detection, the model registry and the
  * local inference API. In dev we proxy /api to it so the browser talks to one
@@ -27,7 +27,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: process.env.AORYU_HOST ?? process.env.STRATA_HOST ?? 'http://127.0.0.1:8089',
+        target: process.env.AORYU_HOST ?? process.env.AORYU_HOST ?? 'http://127.0.0.1:8089',
         changeOrigin: true,
         ws: true,
       },
@@ -36,7 +36,7 @@ export default defineConfig({
   build: {
     target: 'es2022',
     outDir: 'dist',
-    sourcemap: process.env.STRATA_SOURCEMAP === '1',
+    sourcemap: process.env.AORYU_SOURCEMAP === '1',
     rollupOptions: {
       output: {
         manualChunks(id) {

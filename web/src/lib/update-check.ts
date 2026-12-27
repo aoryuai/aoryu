@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+﻿import { useEffect, useMemo, useState } from 'react';
 import { useStore } from './store';
 import { useNative } from './native';
 import { appVersionLabel } from './app-version';
 import { shownEngineVersion } from './engine-version';
 import { readUpdateCache, saveUpdateCache, type InstalledVersions } from './update-cache';
-import { strataUpdateWaiting } from './update-waiting';
+import { aoryuUpdateWaiting } from './update-waiting';
 import type { UpdateCheckResult } from './types';
 
 /** The installed versions the cached check belongs to. Same values the Settings version rows show. */
@@ -28,11 +28,11 @@ export async function fetchUpdateCheck(signal?: AbortSignal): Promise<UpdateChec
   const response = await fetch('/api/updates/check', { signal });
   if (!response.ok) throw new Error('Could not check for updates. Try again.');
   const data = await response.json() as UpdateCheckResult;
-  if (!data.strata?.status || !data.engine?.status || !data.checkedAt) throw new Error('The update service returned an incomplete result.');
+  if (!data.aoryu?.status || !data.engine?.status || !data.checkedAt) throw new Error('The update service returned an incomplete result.');
   return data;
 }
 
-const EVENT = 'strata:update-check';
+const EVENT = 'aoryu:update-check';
 
 /** Remember a finished check and tell every Settings panel that shows it. */
 export function publishUpdateCheck(result: UpdateCheckResult, now: InstalledVersions) {
@@ -40,12 +40,12 @@ export function publishUpdateCheck(result: UpdateCheckResult, now: InstalledVers
   try { window.dispatchEvent(new Event(EVENT)); } catch { /* No window, nothing to refresh. */ }
 }
 
-/** True while a new Strata (app or Control) is waiting, from what the app already knows (see strataUpdateWaiting). Never touches the network. */
-export function useStrataUpdateWaiting(): boolean {
+/** True while a new Aoryu (app or Control) is waiting, from what the app already knows (see aoryuUpdateWaiting). Never touches the network. */
+export function useAoryuUpdateWaiting(): boolean {
   // Narrow selector over useNative() kept state so GPU metrics ticks do not redraw SidebarUpdateCard.
   const appOffer = useNative(n => n?.engine?.updateAvailable?.app ?? '');
   const last = useLastUpdateCheck(useInstalledVersions());
-  return strataUpdateWaiting(last, appOffer ? { engine: { updateAvailable: { app: appOffer } } } : null);
+  return aoryuUpdateWaiting(last, appOffer ? { engine: { updateAvailable: { app: appOffer } } } : null);
 }
 
 /** The last known check result, read from this computer. Never touches the network. */

@@ -1,4 +1,4 @@
-// Monitor snapshots are painted from a small allowlist. Never serialize the page or the metrics response.
+﻿// Monitor snapshots are painted from a small allowlist. Never serialize the page or the metrics response.
 (() => {
   "use strict";
   const trigger = $("monitor-share");
@@ -55,7 +55,7 @@
       c.beginPath(); c.lineWidth = 5; c.strokeStyle = mid ? "#10b981" : ink;
       c.moveTo(mid ? 32 : 36, 34 + i * 8); c.lineTo(mid ? 56 : 52, 34 + i * 8); c.stroke();
     }
-    text("strata", 68, 51, 29, 740);
+    text("aoryu", 68, 51, 29, 740);
     text("Monitor", 570, 49, 21, 550, dim, 160, "right");
     if (model) text(model, 30, 87, 21, 570);
     else line(30, 78, 540);
@@ -160,7 +160,7 @@
           return;
         }
         // File sharing, clipboard images and PNG downloads are independent browser capabilities.
-        const filename = "strata-monitor.png";
+        const filename = "aoryu-monitor.png";
         let payload;
         try {
           if (navigator.share && navigator.canShare && window.File) {

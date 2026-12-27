@@ -1,4 +1,4 @@
-# Testes (§28)
+﻿# Testes (§28)
 
 ```powershell
 cargo test --workspace
@@ -14,7 +14,7 @@ cargo build --release
     OpenAI/Anthropic/Gemini, fingerprint sem vazar segredo, roteador
     (manual/cheapest/regra por tarefa), catálogo (ingest models.dev +
     OpenRouter, dedup, filtros), fórmula de custo.
-  - `aoryu-runtime`: portas padrão, Strata honesto, estimativa de VRAM/RAM.
+  - `aoryu-runtime`: portas padrão, Aoryu honesto, estimativa de VRAM/RAM.
   - `aoryu-agent`: 10 perfis/permissões, conflitos de arquivo e ordem
     topológica do orquestrador, sandbox/approval/undo do Tool Engine,
     loop com executor fake (executa ferramenta, Plan bloqueia escrita,

@@ -1,8 +1,8 @@
-#!/usr/bin/env python3
-"""Verify a built `strata-glimmer` package directory or archive before signing/publishing.
+﻿#!/usr/bin/env python3
+"""Verify a built `aoryu-glimmer` package directory or archive before signing/publishing.
 
     python tools/packaging/glimmer/verify_pkg.py <package folder> [--no-run] [--fixture MODEL.gguf]
-    python tools/packaging/glimmer/verify_pkg.py --archive <strata-glimmer-....tar.gz>
+    python tools/packaging/glimmer/verify_pkg.py --archive <aoryu-glimmer-....tar.gz>
 """
 from __future__ import annotations
 
@@ -24,9 +24,9 @@ import binary_deps  # noqa: E402
 import elf_check  # noqa: E402
 import engine_version  # noqa: E402
 import lib_notices  # noqa: E402
-from strata_control import engine_component as ec, shape_engine  # noqa: E402
+from aoryu_control import engine_component as ec, shape_engine  # noqa: E402
 
-PROGRAM = "strata-glimmer"
+PROGRAM = "aoryu-glimmer"
 BUILD_ID_RE = re.compile(r"^[0-9a-f]{12}(-dirty)?\+[a-z0-9.]+-[a-z0-9_-]+$")
 ARCH_WORDS = {
     "linux-x86_64": "x86_64",
@@ -34,9 +34,9 @@ ARCH_WORDS = {
     "windows-x86_64": "win-x86_64",
     "macos-arm64": "macos-arm64",
 }
-MODEL_SUFFIXES = (".strata", ".gguf", ".safetensors")
+MODEL_SUFFIXES = (".aoryu", ".gguf", ".safetensors")
 MODEL_NAMES = ("tokenizer.json", "vocab.json")
-# strata-glimmer HIP backend is 100% Zero-BLAS (native Wave32 WMMA + tiled dense GEMMs).
+# aoryu-glimmer HIP backend is 100% Zero-BLAS (native Wave32 WMMA + tiled dense GEMMs).
 FORBIDDEN_HIP_BLAS_PREFIXES = (
     "hipblas",
     "rocblas",
@@ -170,13 +170,13 @@ def check(folder: Path, *, run: bool = True, fixture: Path | None = None, notes:
         for rel, _digest, _size in component.files:
             base = Path(rel).name.lower()
             if (base.endswith(".dll") or ".so" in base) and base.startswith(FORBIDDEN_HIP_BLAS_PREFIXES):
-                problems.append(f"{rel} is a BLAS library; strata-glimmer HIP must stay Zero-BLAS")
+                problems.append(f"{rel} is a BLAS library; aoryu-glimmer HIP must stay Zero-BLAS")
         if component.platform.startswith("windows"):
             top_dlls = {Path(rel).name.lower() for rel, _d, _s in component.files if "/" not in rel and rel.lower().endswith(".dll")}
             if not any(n.startswith("amdhip64") for n in top_dlls):
-                problems.append("Windows HIP package must bundle amdhip64_*.dll beside strata-glimmer.exe (#10846)")
+                problems.append("Windows HIP package must bundle amdhip64_*.dll beside aoryu-glimmer.exe (#10846)")
             if not any(n.startswith("amd_comgr") for n in top_dlls):
-                problems.append("Windows HIP package must bundle amd_comgr*.dll beside strata-glimmer.exe (#10846)")
+                problems.append("Windows HIP package must bundle amd_comgr*.dll beside aoryu-glimmer.exe (#10846)")
     if component.platform.startswith("macos") and not (list(folder.glob("*.metal")) or list(folder.glob("*.metallib"))):
         problems.append("macOS Metal package must include *.metal or *.metallib beside the program")
     problems += build_id_problems(folder, component)
@@ -233,13 +233,13 @@ def main(argv=None) -> int:
             for rel in rels:
                 base = rel.rsplit("/", 1)[-1].lower()
                 if (base.endswith(".dll") or ".so" in base) and base.startswith(FORBIDDEN_HIP_BLAS_PREFIXES):
-                    bad.append(f"{rel} is a BLAS library; strata-glimmer HIP must stay Zero-BLAS")
+                    bad.append(f"{rel} is a BLAS library; aoryu-glimmer HIP must stay Zero-BLAS")
             if "windows" in a.archive.name:
                 top_dlls = {r.lower() for r in rels if "/" not in r and r.lower().endswith(".dll")}
                 if not any(n.startswith("amdhip64") for n in top_dlls):
-                    bad.append("Windows HIP archive must bundle amdhip64_*.dll beside strata-glimmer.exe (#10846)")
+                    bad.append("Windows HIP archive must bundle amdhip64_*.dll beside aoryu-glimmer.exe (#10846)")
                 if not any(n.startswith("amd_comgr") for n in top_dlls):
-                    bad.append("Windows HIP archive must bundle amd_comgr*.dll beside strata-glimmer.exe (#10846)")
+                    bad.append("Windows HIP archive must bundle amd_comgr*.dll beside aoryu-glimmer.exe (#10846)")
         sv = source_version()
         if sv is not None and not a.archive.name.startswith(f"{PROGRAM}-{sv}-"):
             bad.append(f"archive {a.archive.name!r} does not match engine version {sv}")

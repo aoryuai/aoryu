@@ -1,4 +1,4 @@
-# Produção — Motor híbrido GPU/CPU e tetos de memória (REGRAS OBRIGATÓRIAS)
+﻿# Produção — Motor híbrido GPU/CPU e tetos de memória (REGRAS OBRIGATÓRIAS)
 
 Este documento define as regras de produção do motor local do AORYU:
 dividir a carga entre GPU e CPU/RAM sem estourar a memória, usar CUDA em
@@ -64,7 +64,7 @@ sem llama.cpp e sem processo externo:
   sem quantizações IQ*/Q2_K/Q3_K/Q5_K, sem batching. Use build **release**
   para o motor: no debug ele é dezenas de vezes mais lento.
 
-Os motores `--engine llama` (llama.cpp) e `--engine strata` (RustingStrata)
+Os motores `--engine llama` (llama.cpp) e `--engine aoryu` (Aoryu)
 continuam existindo como **backends externos opcionais** (por exemplo para
 execução Vulkan/HIP ou MoE/VLM, que o motor próprio ainda não cobre). Eles
 não são o motor próprio.
@@ -88,14 +88,14 @@ Aplicação prática:
 - `aoryu models load` calcula `footprint = tamanho_do_arquivo × 1.25` e
   compara com `RAM_teto + VRAM_teto` **antes** de iniciar o processo.
 - Threads de CPU são limitadas ao número de núcleos (padrão: núcleos − 1).
-- O Strata recebe `--vram-margin`, `--ram-margin` ou `--max-ram` e
+- O Aoryu recebe `--vram-margin`, `--ram-margin` ou `--max-ram` e
   `--cache-ram`; o llama.cpp recebe `-cram`, `-ctk/-ctv`, `-t` e `-lm`.
-- `--auto-unload N` (Strata) libera VRAM/RAM após N segundos ocioso.
+- `--auto-unload N` (Aoryu) libera VRAM/RAM após N segundos ocioso.
 
-## 2. Split GPU × CPU (como llama.cpp e Strata fazem)
+## 2. Split GPU × CPU (como llama.cpp e Aoryu fazem)
 
 Pesquisa feita nas documentações oficiais (llama.cpp `tools/server/README`,
-`docs/moe-cache.md`, `docs/multi-gpu.md`; RustingStrata `docs/USAGE.md`,
+`docs/moe-cache.md`, `docs/multi-gpu.md`; Aoryu `docs/USAGE.md`,
 `docs/HOSTING.md`, README):
 
 ### llama.cpp
@@ -108,7 +108,7 @@ Pesquisa feita nas documentações oficiais (llama.cpp `tools/server/README`,
 - `-ot PATTERN=DEVICE`, `-cmoe` (`--cpu-moe`), `--n-cpu-moe N`,
   `--moe-cache-mib N`: mantêm os **experts MoE** (a maior parte dos pesos
   desses modelos) no CPU/RAM e deixam atenção/camadas densas na GPU. É o
-  mesmo princípio do Strata ("experts que não cabem na VRAM rodam no CPU").
+  mesmo princípio do Aoryu ("experts que não cabem na VRAM rodam no CPU").
 - `-t N`: threads de CPU para as camadas que ficam fora da GPU.
 - `-fa` (flash attention), `-ctk/-ctv q8_0` (KV quantizado), `-lm auto`
   (mmap), `-cram MB` (cache de prompts limitado), `-ub N` (batch físico),
@@ -128,11 +128,11 @@ Pesquisa feita nas documentações oficiais (llama.cpp `tools/server/README`,
 6. Para modelos MoE grandes: `--cpu-moe`, `--n-cpu-moe N`,
    `--moe-cache-mib N` mantêm experts na RAM e preservam VRAM.
 
-### RustingStrata (`--engine strata`)
+### Aoryu (`--engine aoryu`)
 
-O AORYU não copia o código do Strata (licença própria — ver
+O AORYU não copia o código do Aoryu (licença própria — ver
 `docs/license-audit.md`); ele é executado como processo gerenciado
-(`rustingstrata serve`) com o contrato OpenAI-compatible em `/v1`.
+(`aoryu serve`) com o contrato OpenAI-compatible em `/v1`.
 
 - `--gpu` roda na GPU e manda para CPU/RAM os experts que não cabem na VRAM.
 - `--backend cuda|vulkan|hip` escolhe o backend (auto do AORYU: `cuda` em
@@ -150,9 +150,9 @@ margem/teto de RAM derivados de `[resources]` e cache de prompts limitado.
 
 - **CUDA:** usado em NVIDIA Turing+ (RTX 2060, RTX 20/30/40/50, GTX 16xx,
   T4/A10/A100/H100/L4/L40…). A detecção é pelo nome da GPU (`nvidia-smi`).
-- **Vulkan:** backend gráfico de inferência do llama.cpp e do Strata para
-  AMD/Intel/outras GPUs. O Strata também aceita **HIP/ROCm**.
-- **OpenGL:** **não** é backend de inferência no llama.cpp nem no Strata.
+- **Vulkan:** backend gráfico de inferência do llama.cpp e do Aoryu para
+  AMD/Intel/outras GPUs. O Aoryu também aceita **HIP/ROCm**.
+- **OpenGL:** **não** é backend de inferência no llama.cpp nem no Aoryu.
   Não anunciamos OpenGL porque não existe caminho de execução real para ele.
 - **DLSS:** é upscaling de imagem para gráficos, **não** se aplica a
   inferência de LLM/tokens. Em RTX 2060+ o ganho real vem de CUDA + KV
@@ -184,5 +184,5 @@ margem/teto de RAM derivados de `[resources]` e cache de prompts limitado.
 - `aoryu models load <arquivo.gguf> --engine llama` — o plano impresso mostra
   `backend`, `device`, `ngl`, `threads`, `kv`, `ramTeto`, `vramTeto`.
   Se recusado, ajuste `[resources]` ou use `--force` de forma consciente.
-- `aoryu models load <arquivo.gguf> --engine strata --backend auto` — plano
+- `aoryu models load <arquivo.gguf> --engine aoryu --backend auto` — plano
   mostra backend resolvido, threads, ctx, kv, margens e tetos.

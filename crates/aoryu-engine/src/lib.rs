@@ -12,6 +12,7 @@ pub mod dlss;
 pub mod gguf;
 pub mod model;
 pub mod quant;
+pub mod quant_tables;
 pub mod quantize;
 pub mod tokenizer;
 

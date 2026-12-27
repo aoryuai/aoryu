@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""Build and package the DeepSeek-V4.1-Flash-1214 engine (`strata-dsv41`, shape `dsv41`) for release feeds.
+﻿#!/usr/bin/env python3
+"""Build and package the DeepSeek-V4.1-Flash-1214 engine (`aoryu-dsv41`, shape `dsv41`) for release feeds.
 
 Supports Windows/Linux CUDA 12 (including Pascal sm_61 & Volta sm_70) & CUDA 13 (plus DGX Spark linux-aarch64 CUDA 13),
 Windows/Linux AMD HIP (ROCm 4-Arch: RDNA2/3/3.5/4), Windows/Linux Intel SYCL (oneAPI Xe2 XMX),
@@ -35,12 +35,12 @@ sys.path.insert(0, str(REPO / "terminal"))
 import engine_version  # noqa: E402
 
 SHAPE = "dsv41"
-PROGRAM = "strata-dsv41"
+PROGRAM = "aoryu-dsv41"
 MODEL_FAMILY = "deepseek41"
 BACKENDS = ("cuda", "hip", "sycl", "metal")
 PLATFORMS = ("linux-x86_64", "linux-aarch64", "windows-x86_64", "macos-arm64")
 
-# CUDA architectures matching engine/src/dsv41/CMakeLists.txt + Strata release matrix.
+# CUDA architectures matching engine/src/dsv41/CMakeLists.txt + Aoryu release matrix.
 # cuda12 includes Pascal sm_61 and Volta sm_70 (dropped by CUDA 13) plus sm_120a (CUDA 12.8/12.9).
 CUDA_ARCHS = {
     "cuda13": "75;80;86;89;90;120a",
@@ -112,7 +112,7 @@ def sycl_arch_words(targets: str) -> list[str]:
 
 
 def archive_commit(repo: Path) -> str:
-    vals = [os.environ.get("STRATA_COMMIT", "")]
+    vals = [os.environ.get("AORYU_COMMIT", "")]
     if (Path(repo) / "BUILD_ID").is_file():
         vals.append((Path(repo) / "BUILD_ID").read_text(encoding="utf-8", errors="replace"))
     for v in vals:
@@ -127,7 +127,7 @@ def source_commit(repo: Path) -> str:
         sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True, timeout=30).stdout.strip()
         if not re.fullmatch(r"[0-9a-f]{12}", sha):
             return archive_commit(repo)
-        dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--", "engine/src/dsv41", "engine/metal", "tools/packaging/dsv41", "terminal/strata_control"], capture_output=True, text=True, timeout=60).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--", "engine/src/dsv41", "engine/metal", "tools/packaging/dsv41", "terminal/aoryu_control"], capture_output=True, text=True, timeout=60).stdout.strip()
         return sha + ("-dirty" if dirty else "")
     except (OSError, subprocess.SubprocessError):
         return archive_commit(repo)
@@ -195,7 +195,7 @@ def make_plan(
         raise SystemExit(f"unknown platform {platform!r} (one of {', '.join(PLATFORMS)})")
     if backend not in BACKENDS:
         raise SystemExit(f"unknown backend {backend!r} (one of {', '.join(BACKENDS)})")
-    from strata_control import targets
+    from aoryu_control import targets
     ok, why = targets.backend_supported(backend, platform)
     if not ok:
         raise SystemExit(why)
@@ -233,8 +233,8 @@ def make_plan(
         cfg = [
             "cmake", "-G", "Ninja", "-S", str(src), "-B", str(build),
             *release_flags(platform),
-            "-DSTRATA_ENABLE_CUDA=ON", "-DSTRATA_BUILD_TESTS=OFF",
-            f"-DSTRATA_BUILD_ID={commit}",
+            "-DAORYU_ENABLE_CUDA=ON", "-DAORYU_BUILD_TESTS=OFF",
+            f"-DAORYU_BUILD_ID={commit}",
             f"-DCMAKE_CUDA_ARCHITECTURES={cmake_archs}",
         ]
         manifest_archs = manifest_cuda_archs(cmake_archs)
@@ -247,8 +247,8 @@ def make_plan(
         cfg = [
             "cmake", "-G", "Ninja", "-S", str(src), "-B", str(build),
             *release_flags(platform),
-            "-DSTRATA_ENABLE_HIP=ON", "-DSTRATA_ENABLE_CUDA=OFF", "-DSTRATA_BUILD_TESTS=OFF",
-            f"-DSTRATA_BUILD_ID={commit}",
+            "-DAORYU_ENABLE_HIP=ON", "-DAORYU_ENABLE_CUDA=OFF", "-DAORYU_BUILD_TESTS=OFF",
+            f"-DAORYU_BUILD_ID={commit}",
             f"-DCMAKE_HIP_ARCHITECTURES={cmake_archs}",
         ]
         toolkit = "rocm"
@@ -260,22 +260,22 @@ def make_plan(
         cfg = [
             "cmake", "-G", "Ninja", "-S", str(sycl_src), "-B", str(build),
             *release_flags(platform),
-            "-DSTRATA_BUILD_TESTS=OFF",
+            "-DAORYU_BUILD_TESTS=OFF",
             "-DCMAKE_C_COMPILER=icx", f"-DCMAKE_CXX_COMPILER={cxx}",
-            f"-DSTRATA_BUILD_ID={commit}",
-            f"-DSTRATA_SYCL_AOT={cmake_archs}",
+            f"-DAORYU_BUILD_ID={commit}",
+            f"-DAORYU_SYCL_AOT={cmake_archs}",
         ]
         toolkit = "oneapi"
     else:  # metal
         manifest_archs = ["apple-gpu"]
         metal_src = repo / "engine" / "metal"
-        default_target = "strata_ds4"
+        default_target = "aoryu_ds4"
         cfg = [
             "cmake", "-G", "Ninja", "-S", str(metal_src), "-B", str(build),
             "-DCMAKE_BUILD_TYPE=Release",
-            "-DSTRATA_BUILD_DS4_METAL=ON",
-            f"-DSTRATA_BUILD_ID={commit}",
-            f"-DSTRATA_DS4_VERSION={ver}",
+            "-DAORYU_BUILD_DS4_METAL=ON",
+            f"-DAORYU_BUILD_ID={commit}",
+            f"-DAORYU_DS4_VERSION={ver}",
         ]
         toolkit = "xcode-clt"
 
@@ -381,7 +381,7 @@ def stage_files(plan: Plan, stage: Path, exe: Path) -> None:
     shutil.copy2(exe, stage / plan["program"])
     (stage / "BUILD.json").write_text(json.dumps(plan["build_json"]) + "\n", encoding="utf-8")
     (stage / "licenses").mkdir(exist_ok=True)
-    for src, name in ((REPO / "LICENSE", "LICENSE-strata.txt"), (HERE / "NOTICE-dsv41.txt", "NOTICE-dsv41.txt")):
+    for src, name in ((REPO / "LICENSE", "LICENSE-aoryu.txt"), (HERE / "NOTICE-dsv41.txt", "NOTICE-dsv41.txt")):
         if src.is_file():
             shutil.copy2(src, stage / "licenses" / name)
 
@@ -435,20 +435,20 @@ def execute(plan: Plan, args) -> int:
         print(f"build.py: {plan['program']} was not built in {build}", file=sys.stderr)
         return 1
 
-    stage = Path(tempfile.mkdtemp(prefix="strata-dsv41-stage-"))
+    stage = Path(tempfile.mkdtemp(prefix="aoryu-dsv41-stage-"))
     try:
         stage_files(plan, stage, exe)
         if backend == "metal":
-            # Stage MSL shader sources and quant header beside strata-dsv41 (resource_path.h layout).
+            # Stage MSL shader sources and quant header beside aoryu-dsv41 (resource_path.h layout).
             (stage / "metal" / "kernels").mkdir(parents=True, exist_ok=True)
             (stage / "metal" / "engine-msl").mkdir(parents=True, exist_ok=True)
             for m in sorted((REPO / "engine" / "metal" / "kernels").glob("*.metal")):
                 shutil.copy2(m, stage / "metal" / "kernels" / m.name)
             for m in sorted((REPO / "engine" / "metal" / "src" / "engine" / "msl").glob("*.metal")):
                 shutil.copy2(m, stage / "metal" / "engine-msl" / m.name)
-            qh = REPO / "engine" / "include" / "strata" / "quant" / "strata-quant-common.h"
+            qh = REPO / "engine" / "include" / "aoryu" / "quant" / "aoryu-quant-common.h"
             if qh.is_file():
-                shutil.copy2(qh, stage / "metal" / "strata-quant-common.h")
+                shutil.copy2(qh, stage / "metal" / "aoryu-quant-common.h")
             os.chmod(stage / plan["program"], 0o755)
         elif plat.startswith("linux"):
             if backend == "cuda":

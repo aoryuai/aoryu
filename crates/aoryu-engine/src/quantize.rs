@@ -316,6 +316,8 @@ fn ty_to_u32(ty: TensorType) -> u32 {
         TensorType::I64 => 27,
         TensorType::F64 => 28,
         TensorType::BF16 => 30,
+        TensorType::IQ2_XXS => 16,
+        TensorType::IQ4_NL => 20,
         TensorType::Other(v) => v,
     }
 }

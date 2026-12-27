@@ -1,4 +1,4 @@
-//! AORYU AI Ã¢â‚¬â€ CLI principal.
+﻿//! AORYU AI Ã¢â‚¬â€ CLI principal.
 //!
 //! `aoryu` abre a TUI. Subcomandos: init, doctor, status, config, logs,
 //! providers, accounts, models, catalog, agent, daemon, chat.
@@ -16,7 +16,7 @@ use aoryu_providers::registry::ProviderRegistry;
 use aoryu_providers::router::{ModelRouter, UsageTracker};
 use aoryu_runtime::manager::RuntimeManager;
 use clap::{Parser, Subcommand};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::sync::Arc;
 
 mod connect;
@@ -49,9 +49,9 @@ enum Command {
     Init,
     /// DiagnÃƒÂ³stico do ambiente (Rust, rede, runtimes, GPU).
     Doctor,
-    /// Estado geral do AORYU (ou de um servidor em --url, como `strata status`).
+    /// Estado geral do AORYU (ou de um servidor em --url, como `aoryu status`).
     Status {
-        /// URL de um daemon AORYU/servidor Strata para consultar (/status).
+        /// URL de um daemon AORYU/servidor Aoryu para consultar (/status).
         #[arg(long)]
         url: Option<String>,
         /// SaÃ­da em JSON.
@@ -90,7 +90,7 @@ enum Command {
         #[arg(long)]
         output: Option<String>,
     },
-    /// Resolve/sobe o daemon e mostra as URLs (como `strata launch`).
+    /// Resolve/sobe o daemon e mostra as URLs (como `aoryu launch`).
     Launch {
         /// SÃ³ mostra o plano; nada muda.
         #[arg(long)]
@@ -120,7 +120,7 @@ enum Command {
         #[arg(long)]
         port: Option<u16>,
     },
-    /// Painel de terminal sobre /metrics (como `strata monitor`).
+    /// Painel de terminal sobre /metrics (como `aoryu monitor`).
     Monitor {
         #[arg(long)]
         url: Option<String>,
@@ -223,6 +223,22 @@ enum Command {
     },
     /// Telemetria de uso (tokens, custo estimado, latÃƒÂªncia).
     Usage,
+    /// Workflows salvos (sequencias reutilizaveis de prompts/comandos).
+    Workflow {
+        #[command(subcommand)]
+        action: WorkflowAction,
+    },
+    /// Verifica atualizacoes do AORYU (GitHub releases).
+    Update {
+        #[command(subcommand)]
+        action: UpdateAction,
+    },
+    /// Referencia de custos e resumo de telemetria local.
+    Costs {
+        /// Mostra apenas o resumo local de uso.
+        #[arg(long)]
+        local: bool,
+    },
     /// Manifesto de plugins (Ã‚Â§24).
     Plugins {
         #[command(subcommand)]
@@ -233,7 +249,7 @@ enum Command {
         #[command(subcommand)]
         action: McpAction,
     },
-    /// Motores locais (llama.cpp, RustingStrata): instalar/localizar.
+    /// Motores locais (llama.cpp, Aoryu): instalar/localizar.
     Engines {
         #[command(subcommand)]
         action: EnginesAction,
@@ -439,7 +455,7 @@ enum EngineAction {
 enum EnginesAction {
     /// Instala o llama-server oficial (llama.cpp) em data/engines/llama.cpp.
     Install {
-        /// Motor: llama (padrÃƒÂ£o) | strata.
+        /// Motor: llama (padrÃƒÂ£o) | aoryu.
         #[arg(default_value = "llama")]
         engine: String,
         /// Backend do build: auto (padrÃƒÂ£o) | cuda | vulkan | hip | cpu.
@@ -609,7 +625,7 @@ enum ModelsAction {
         /// SequÃƒÂªncias paralelas (-np) para requisiÃƒÂ§ÃƒÂµes concorrentes.
         #[arg(long)]
         parallel: Option<u32>,
-        /// Motor: llama (padrÃƒÂ£o) | strata (RustingStrata serve).
+        /// Motor: llama (padrÃƒÂ£o) | aoryu (Aoryu serve).
         #[arg(long, default_value = "llama")]
         engine: String,
         /// Backend: auto (padrÃƒÂ£o) | cuda | vulkan | hip | cpu. Auto escolhe CUDA em RTX 2060+ e Vulkan nas demais GPUs.
@@ -645,13 +661,13 @@ enum ModelsAction {
         /// MoE: cache na GPU para experts mantidos em RAM, em MiB (llama.cpp: --moe-cache-mib).
         #[arg(long)]
         moe_cache_mib: Option<u32>,
-        /// RAM livre mÃƒÂ­nima em MB (Strata: --ram-margin). PadrÃƒÂ£o: derivada de [resources] max_ram_percent.
+        /// RAM livre mÃƒÂ­nima em MB (Aoryu: --ram-margin). PadrÃƒÂ£o: derivada de [resources] max_ram_percent.
         #[arg(long)]
         ram_margin: Option<u64>,
-        /// Teto absoluto de RAM em MB (Strata: --max-ram). Sobrescreve a margem.
+        /// Teto absoluto de RAM em MB (Aoryu: --max-ram). Sobrescreve a margem.
         #[arg(long)]
         max_ram: Option<u64>,
-        /// Descarrega o modelo apÃƒÂ³s N segundos ocioso (Strata: --auto-unload).
+        /// Descarrega o modelo apÃƒÂ³s N segundos ocioso (Aoryu: --auto-unload).
         #[arg(long)]
         auto_unload: Option<u64>,
         /// Caminho explÃƒÂ­cito do llama-server (vence PATH/instalaÃƒÂ§ÃƒÂ£o automÃƒÂ¡tica).
@@ -867,6 +883,48 @@ enum ToolsAction {
 }
 
 #[derive(Subcommand, Debug)]
+enum WorkflowAction {
+    /// Lista workflows salvos.
+    List,
+    /// Salva um workflow (nome + passos).
+    Save {
+        /// Nome curto (letras, numeros, hifen).
+        name: String,
+        /// Passos em JSON (lista de strings) ou texto unico.
+        /// Ex.: '["resuma o README","gere testes"]'
+        steps: String,
+    },
+    /// Mostra um workflow.
+    Show { name: String },
+    /// Executa um workflow (cada passo como prompt para o agente/chat).
+    Run {
+        name: String,
+        /// Entrada opcional para substituir {{input}} nos passos.
+        #[arg(long)]
+        input: Option<String>,
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        /// Executa via agente com ferramentas.
+        #[arg(long)]
+        tools: bool,
+        #[arg(long, default_value = "developer")]
+        agent: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Remove um workflow.
+    Delete { name: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum UpdateAction {
+    /// Verifica se ha nova versao no GitHub.
+    Check,
+}
+
+#[derive(Subcommand, Debug)]
 enum SessionsAction {
     /// Lista sessÃƒÂµes salvas.
     List,
@@ -981,6 +1039,9 @@ async fn real_main() -> Result<()> {
         Some(Command::Skydive { action }) => cmd_skydive(action),
         Some(Command::Sessions { action }) => cmd_sessions(action),
         Some(Command::Usage) => cmd_usage(),
+        Some(Command::Workflow { action }) => cmd_workflow(action).await,
+        Some(Command::Update { action }) => cmd_update(action).await,
+        Some(Command::Costs { local }) => cmd_costs(local),
         Some(Command::Plugins { action }) => cmd_plugins(action),
         Some(Command::Mcp { action }) => cmd_mcp(action),
         Some(Command::Engines { action }) => cmd_engines(action).await,
@@ -1448,6 +1509,9 @@ async fn cmd_repl(
                     println!("  /export [arquivo]        Exporta sessÃ£o atual para JSON");
                     println!("  /import <arquivo.json>   Importa sessÃ£o de JSON");
                     println!("  /diff                    Mostra git diff do workspace");
+                    println!("  /workflow list|show|save|delete  Workflows salvos (sequencias de passos)");
+                    println!("  /costs                   Referencia de custos + telemetria local");
+                    println!("  /update                  Verifica atualizacoes do AORYU");
                     println!("  /init                    Cria .aoryu/ no projeto (agents, skills, plugins, sessions, prompts)");
                     println!("  /memory                  Mostra a memÃ³ria global persistente (MEMORY.md)");
                     println!("  /memory clear            Apaga TODA a memÃ³ria global (MEMORY.md)");
@@ -1473,6 +1537,43 @@ async fn cmd_repl(
                     println!("  /quit                    Sai");
                     println!("Qualquer outro texto Ã© enviado ao agente.");
                 }
+                "/workflow" => {
+                    let mut p = arg.splitn(2, char::is_whitespace);
+                    let sub = p.next().unwrap_or("");
+                    let rest = p.next().unwrap_or("").trim();
+                    match sub {
+                        "list" | "" => {
+                            match aoryu_core::workflows::list() {
+                                Ok(items) if items.is_empty() => println!("Nenhum workflow salvo."),
+                                Ok(items) => for w in items { println!("  {:24} ({} passos)", w.name, w.steps.len()); },
+                                Err(e) => eprintln!("erro: {e}"),
+                            }
+                        }
+                        "show" => {
+                            match aoryu_core::workflows::get(rest) {
+                                Ok(Some(wf)) => { println!("{} ({} passos)", wf.name, wf.steps.len()); for (i,s) in wf.steps.iter().enumerate(){ println!("  {}. {}", i+1, s);} },
+                                Ok(None) => println!("Workflow nao encontrado: {rest}"),
+                                Err(e) => eprintln!("erro: {e}"),
+                            }
+                        }
+                        "save" => {
+                            let mut p2 = rest.splitn(2, char::is_whitespace);
+                            let name = p2.next().unwrap_or("");
+                            let steps_raw = p2.next().unwrap_or("").trim();
+                            let parsed: Vec<String> = serde_json::from_str::<Vec<String>>(steps_raw).unwrap_or_else(|_| steps_raw.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect());
+                            match aoryu_core::workflows::save(name, parsed, None) {
+                                Ok(wf) => println!("Workflow '{}' salvo ({} passos).", wf.name, wf.steps.len()),
+                                Err(e) => eprintln!("erro: {e}"),
+                            }
+                        }
+                        "delete" => {
+                            match aoryu_core::workflows::delete(rest) { Ok(_) => println!("Workflow removido."), Err(e) => eprintln!("erro: {e}") }
+                        }
+                        _ => println!("Uso: /workflow list|show <nome>|save <nome> <json-ou-;>|delete <nome>"),
+                    }
+                }
+                "/costs" => { let _ = cmd_costs(false); }
+                "/update" => { let _ = cmd_update(UpdateAction::Check).await; }
                 "/status" => {
                     println!("provider: {}", current_provider.clone().unwrap_or_else(|| "(padrÃ£o/config)".into()));
                     println!("model:    {}", current_model.clone().unwrap_or_else(|| "(nÃ£o definido)".into()));
@@ -2094,6 +2195,30 @@ async fn cmd_chat(
         .or_else(|| if !cfg.models.default_model.is_empty() { Some(cfg.models.default_model.clone()) } else { None })
         .context("nenhum modelo definido. Use --model <id> ou `aoryu models use <provedor/modelo>`")?;
 
+    // Garante que um runtime local esteja servindo o modelo antes de tentar
+    // o chat: detecta se o endpoint responde e, se não, sobe o llama-server
+    // automaticamente (sem exigir `aoryu models load` manual).
+    if std::path::Path::new(&model_id).is_file() {
+        let base_url_str = instance.base_url.clone().unwrap_or_default();
+        if !base_url_str.is_empty() {
+            if let Some(port) = parse_port_from_base_url(&base_url_str) {
+                let host = parse_host_from_base_url(&base_url_str);
+                if !endpoint_healthy(&host, port) {
+                    eprintln!("[runtime local não detectado em {host}:{port}; iniciando llama-server automaticamente…]");
+                    match auto_start_runtime(&model_id, port, &cfg).await {
+                        Ok(()) => {
+                            eprintln!("[runtime iniciado em {host}:{port}]");
+                        }
+                        Err(e) => {
+                            eprintln!("[falha ao iniciar runtime local: {e}]");
+                            eprintln!("[dica: rode `aoryu models load \"{model_id}\" --port {port}` manualmente ou configure um provedor remoto]");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // SessÃ£o: carrega (ou cria) e monta o histÃ³rico enviado.
     let mut sess: Option<session::Session> = None;
     let mut prior: Vec<ChatMessage> = Vec::new();
@@ -2126,7 +2251,7 @@ async fn cmd_chat(
     messages.push(ChatMessage::user(user_msg));
     // CompactaÃ§Ã£o: limite explÃ­cito > contexto do modelo no catÃ¡logo (â‰ˆ4 chars/token) > 200k.
     let limit = max_context_chars.unwrap_or_else(|| {
-        gateway_catalog_context(&gateway, &instance.provider, &model_id).map(|c| (c.saturating_mul(4)) as usize).unwrap_or(200_000)
+        gateway_catalog_context(&gateway, &instance.provider, &model_id).map(|c| (c.saturating_mul(4)) as usize).unwrap_or(131072)
     });
     let compacted = session::compact(&messages, limit);
     if compacted.len() < messages.len() {
@@ -2319,8 +2444,151 @@ async fn test_instance(cfg: &AoryuConfig, creds: CredentialManager, instance: &P
     let ctx = gateway.build_context(instance).await?;
     let adapter = gateway.adapter_for(instance);
     let report = adapter.validate_connection(&ctx).await?;
-    println!("{}: {} Ã¢â‚¬â€ {} (latÃƒÂªncia {:?} ms, {} modelos)", instance.id, report.status.as_str(), report.message, report.latency_ms, report.models_found);
+    println!("{}: {} Ã¢â‚¬â€ {} (latencia {:?} ms, {} modelos)", instance.id, report.status.as_str(), report.message, report.latency_ms, report.models_found);
     Ok(())
+}
+
+// Extrai a porta da base_url (formato http://host:port/v1 ou http://host:port/)
+pub fn parse_port_from_base_url(base_url: &str) -> Option<u16> {
+    let url = base_url.trim_start_matches("http://").trim_start_matches("https://");
+    let host_and_port: Vec<&str> = url.split('/').next()?.split(':').collect();
+    host_and_port.get(1).and_then(|p| p.parse().ok())
+}
+// Extrai o host da base_url
+pub fn parse_host_from_base_url(base_url: &str) -> String {
+    let url = base_url.trim_start_matches("http://").trim_start_matches("https://");
+    let host_port: Vec<&str> = url.split('/').next().unwrap_or("").split(':').collect();
+    host_port[0].to_string()
+}
+// Verifica se o endpoint /health responde (timeout 3s)
+pub fn endpoint_healthy(host: &str, port: u16) -> bool {
+    let addr = format!("{}:{}", host, port);
+    // Tenta conectar ao endpoint com timeout de 3s
+    let result = std::net::TcpStream::connect_timeout(
+        &addr.parse::<std::net::SocketAddr>()
+            .map_err(|_| std::net::SocketAddr::from(([0, 0, 0, 0], 0)))
+            .unwrap_or_else(|_| format!("{}:{}", host, port).parse().unwrap()),
+        std::time::Duration::from_secs(3),
+    );
+    match result {
+        Ok(mut stream) => {
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(800)));
+            let request = format!("GET /health HTTP/1.0\r\nHost: {} \r\n\r\n", host);
+            if stream.write_all(request.as_bytes()).is_err() {
+                return false;
+            }
+            let mut buf = [0u8; 512];
+            if let Ok(n) = stream.read(&mut buf) {
+                return String::from_utf8_lossy(&buf[..n]).contains("200");
+            }
+            false
+        }
+        Err(_) => false,
+    }
+}
+
+// Inicia llama-server automaticamente para um modelo GGUF local
+pub async fn auto_start_runtime(model_path: &str, port: u16, cfg: &AoryuConfig) -> Result<()> {
+    let mgr = RuntimeManager::new(cfg.clone());
+    let sys = sysinfo::collect();
+    let res = &cfg.resources;
+    let ram_budget = res.ram_budget_mb(sys.ram_total_mb);
+    let vram_budget = res.vram_budget_mb(sys.vram_total_mb);
+    let file_size_mb = std::fs::metadata(std::path::Path::new(model_path))
+        .map(|m| m.len() / 1024 / 1024)
+        .unwrap_or(0);
+    let footprint_mb = (file_size_mb as f64 * 1.25) as u64;
+    let combined_budget: Option<u64> = match (ram_budget > 0, vram_budget.is_some()) {
+        (true, true) => Some(ram_budget + vram_budget.unwrap_or(0)),
+        (true, false) => Some(ram_budget),
+        (false, true) => Some(vram_budget.unwrap_or(0)),
+        (false, false) => None,
+    };
+    if let (Some(budget), true) = (combined_budget, file_size_mb > 0) {
+        if footprint_mb > budget {
+            anyhow::bail!(
+                "recusado pelos tetos de recursos: modelo ~{file_size_mb} MB (footprint ~{footprint_mb} MB) excede o orçamento combinado RAM+VRAM de {budget} MB"
+            );
+        }
+    }
+    // Detecta backend
+    let gpu_name = sys.gpu_name.clone();
+    let resolved_backend = if gpu_name.is_some() {
+        "cuda"  // Assume CUDA em GPU NVIDIA (será ajustado se o llama-server usar Vulkan)
+    } else {
+        "cpu"
+    };
+    // Se já tem llama-server no PATH, usa; senão tenta instalar
+    let llama_path = aoryu_runtime::manager::find_llama_server();
+    let program = match llama_path {
+        Some(p) => p.to_string_lossy().to_string(),
+        None => {
+            eprintln!("llama-server não encontrado no PATH; instalando release oficial...");
+            let installed = aoryu_runtime::manager::install_llama_cpp(&resolved_backend).await?;
+            installed.to_string_lossy().to_string()
+        }
+    };
+    // Args do llama-server para aceitar o modelo GGUF
+    let mut args = vec![
+        "-m".to_string(),
+        model_path.to_string(),
+        "--port".to_string(),
+        port.to_string(),
+        "--host".to_string(),
+        "127.0.0.1".to_string(),
+    ];
+    // Configura threads/cores
+    let cores = sys.cpu_cores.max(1);
+    let default_threads = if cores > 1 { cores - 1 } else { 1 };
+    let threads = sys.cpu_cores.max(1) as usize;
+    args.push("--n-gpu-layers".to_string());
+    args.push("99".to_string());  // Tudo na GPU se couber
+    args.push("--threads".to_string());
+    args.push(threads.to_string());
+    args.push("-c".to_string());
+    args.push("32768".to_string());
+    // Inicia o processo
+    let id = format!("llama-{}", port);
+    // Remove registro obsoleto se o processo não estiver realmente rodando.
+    // Se rodando e saudável, verifica se o contexto tamanho é suficiente.
+    // Se menor que 32768 tokens, reinicia com contexto aumentado.
+    if let Ok(mp) = mgr.processes.status(&id).await {
+        let has_old_ctx = {
+            let mut old = false;
+            let mut i = 0;
+            while i < mp.args.len() {
+                if mp.args[i] == "-c" || mp.args[i] == "--ctx" {
+                    if i + 1 < mp.args.len() {
+                        let v = mp.args[i + 1].parse::<u64>().unwrap_or(0);
+                        if v < 32768 {
+                            old = true;
+                        }
+                    }
+                }
+                i += 1;
+            }
+            old
+        };
+        if !endpoint_healthy("127.0.0.1", port) {
+            let _ = mgr.processes.stop(&id).await;
+        } else if has_old_ctx {
+            // Contexto insuficiente detectado; reinicia com novo tamanho.
+            let _ = mgr.processes.stop(&id).await;
+        } else {
+            // Já está rodando com contexto suficiente; nada a fazer.
+            return Ok(());
+        }
+    }
+    mgr.processes.start(&id, "llama-cpp", Some(model_path), &program, &args, Some(port), &format!("http://127.0.0.1:{port}"), true).await?;
+    // Aguarda ficar saudável
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    while tokio::time::Instant::now() < deadline {
+        if endpoint_healthy("127.0.0.1", port) {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    anyhow::bail!("llama-server não ficou saudável após 30s")
 }
 
 async fn cmd_providers(action: ProvidersAction) -> Result<()> {
@@ -2942,14 +3210,14 @@ async fn cmd_engines(action: EnginesAction) -> Result<()> {
                     println!("llama-server instalado: {}", path.display());
                     println!("Verifique: \"{}\" --version", path.display());
                 }
-                "strata" | "rustingstrata" => {
-                    if let Some(p) = aoryu_runtime::manager::find_strata_executable() {
-                        println!("RustingStrata jÃƒÂ¡ instalado: {}", p.display());
+                "aoryu" | "aoryu" => {
+                    if let Some(p) = aoryu_runtime::manager::find_aoryu_executable() {
+                        println!("Aoryu jÃƒÂ¡ instalado: {}", p.display());
                     } else {
-                        anyhow::bail!("RustingStrata nÃƒÂ£o encontrado. Instale pelo instalador oficial e rode `aoryu engines path`.");
+                        anyhow::bail!("Aoryu nÃƒÂ£o encontrado. Instale pelo instalador oficial e rode `aoryu engines path`.");
                     }
                 }
-                other => anyhow::bail!("motor desconhecido: '{other}' (use llama|strata)"),
+                other => anyhow::bail!("motor desconhecido: '{other}' (use llama|aoryu)"),
             }
             Ok(())
         }
@@ -2958,9 +3226,9 @@ async fn cmd_engines(action: EnginesAction) -> Result<()> {
                 Some(p) => println!("llama-server: {}", p.display()),
                 None => println!("llama-server: nÃƒÂ£o encontrado (instale com `aoryu engines install llama`)"),
             }
-            match aoryu_runtime::manager::find_strata_executable() {
-                Some(p) => println!("rustingstrata: {}", p.display()),
-                None => println!("rustingstrata: nÃƒÂ£o encontrado"),
+            match aoryu_runtime::manager::find_aoryu_executable() {
+                Some(p) => println!("aoryu: {}", p.display()),
+                None => println!("aoryu: nÃƒÂ£o encontrado"),
             }
             Ok(())
         }
@@ -3198,8 +3466,8 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
             let threads_eff = threads.map(|t| t.clamp(1, cores));
 
             let engine_l = engine.to_ascii_lowercase();
-            if engine_l == "strata" {
-                // Strata: --gpu roda na GPU e manda para CPU/RAM os experts que
+            if engine_l == "aoryu" {
+                // Aoryu: --gpu roda na GPU e manda para CPU/RAM os experts que
                 // nÃƒÂ£o cabem na VRAM; os tetos de recursos sÃƒÂ£o repassados.
                 let be = resolved_backend.clone();
                 let ctx_eff = ctx_size.unwrap_or(8192);
@@ -3213,7 +3481,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                     (None, Some(512))
                 };
                 let cache_ram = Some(if res.prompt_cache_ram_mb > 0 { res.prompt_cache_ram_mb } else { 2048 });
-                let opts = aoryu_runtime::manager::StrataOptions {
+                let opts = aoryu_runtime::manager::AoryuOptions {
                     backend: be.clone(),
                     device: device.clone(),
                     parallel,
@@ -3227,20 +3495,20 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                     auto_unload_secs: auto_unload,
                 };
                 println!(
-                    "Plano: engine=strata backend={be} device={:?} threads={:?} ctx={ctx_eff} kv={} paralelo={:?} vramMargem={}MB ramMargem={:?}MB ramMax={:?}MB cacheRam={:?}MB RAMtet={ram_budget}MB VRAMtet={vram_budget:?}MB",
+                    "Plano: engine=aoryu backend={be} device={:?} threads={:?} ctx={ctx_eff} kv={} paralelo={:?} vramMargem={}MB ramMargem={:?}MB ramMax={:?}MB cacheRam={:?}MB RAMtet={ram_budget}MB VRAMtet={vram_budget:?}MB",
                     opts.device,
                     opts.threads,
-                    aoryu_runtime::manager::strata_kv_type(&kv_effective),
+                    aoryu_runtime::manager::aoryu_kv_type(&kv_effective),
                     parallel,
                     res.vram_reserve_mb,
                     opts.ram_margin_mb,
                     opts.max_ram_mb,
                     opts.cache_ram_mb
                 );
-                let mp = mgr.load_strata(&model, p, &opts, background).await?;
-                println!("Modelo carregando via Strata: {} (PID {:?}, {})", mp.id, mp.pid, mp.base_url);
+                let mp = mgr.load_aoryu(&model, p, &opts, background).await?;
+                println!("Modelo carregando via Aoryu: {} (PID {:?}, {})", mp.id, mp.pid, mp.base_url);
                 println!("Log: {}", mp.log_path);
-                println!("Conecte: aoryu accounts add strata --base-url http://127.0.0.1:{p}/v1 --instance strata-local");
+                println!("Conecte: aoryu accounts add aoryu --base-url http://127.0.0.1:{p}/v1 --instance aoryu-local");
             } else if engine_l == "llama" {
                 // Localiza o llama-server; se ausente, instala o release oficial.
                 if aoryu_runtime::manager::find_llama_server().is_none() {
@@ -3425,7 +3693,7 @@ async fn cmd_models(action: ModelsAction) -> Result<()> {
                 println!("Modelo carregando via llama.cpp: {} (PID {:?}, {})", mp.id, mp.pid, mp.base_url);
                 println!("Log: {}", mp.log_path);
             } else {
-                anyhow::bail!("engine desconhecida: '{engine}' (use llama|strata)");
+                anyhow::bail!("engine desconhecida: '{engine}' (use llama|aoryu)");
             }
         }
         ModelsAction::Download { repo, file } => {
@@ -3656,6 +3924,35 @@ async fn run_one_agent(
     on_event: Option<Arc<dyn Fn(&str) + Send + Sync>>,
 ) -> Result<aoryu_agent::r#loop::AgentRunResult> {
     let (instance, model_id) = resolve_agent_target(cfg, profile, provider_arg, model_arg)?;
+    // Garante que um runtime local esteja servindo o modelo antes de tentar
+    // o agente: detecta se o endpoint responde com contexto suficiente e,
+    // se não, sobe/reinicia o llama-server automaticamente.
+    if std::path::Path::new(&model_id).is_file() {
+        let base_url_str = instance.base_url.clone().unwrap_or_default();
+        if !base_url_str.is_empty() {
+            if let Some(port) = parse_port_from_base_url(&base_url_str) {
+                let host = parse_host_from_base_url(&base_url_str);
+                // Sempre chama auto_start_runtime: se o servidor estiver rodando
+                // com contexto insuficiente, ele reinicia automaticamente com
+                // 32768 tokens; se já estiver com contexto suficiente, retorna
+                // sem fazer nada.
+                if !endpoint_healthy(&host, port) {
+                    eprintln!("[runtime local não detectado em {host}:{port}; iniciando llama-server automaticamente…]");
+                } else {
+                    eprintln!("[verificando runtime local em {host}:{port}…]");
+                }
+                match auto_start_runtime(&model_id, port, cfg).await {
+                    Ok(()) => {
+                        eprintln!("[runtime pronto em {host}:{port}]");
+                    }
+                    Err(e) => {
+                        eprintln!("[falha ao iniciar runtime local: {e}]");
+                        eprintln!("[dica: rode `aoryu models load \"{model_id}\" --port {port}` manualmente ou configure um provedor remoto]");
+                    }
+                }
+            }
+        }
+    }
     let creds = CredentialManager::new()?;
     let gateway = ApiGateway::new(cfg.clone(), creds).with_catalog(chat_catalog(&model_id, &instance.provider));
     let executor = GatewayExecutor { gateway, instance: instance.clone(), cancel: cancel.clone() };
@@ -4529,6 +4826,141 @@ fn cmd_tools(action: ToolsAction) -> Result<()> {
         println!("{}", result.output);
     } else {
         println!("Erro: {}", result.error.clone().unwrap_or_default());
+    }
+    Ok(())
+}
+
+async fn cmd_workflow(action: WorkflowAction) -> Result<()> {
+    match action {
+        WorkflowAction::List => {
+            let items = aoryu_core::workflows::list()?;
+            if items.is_empty() {
+                println!("Nenhum workflow salvo. Use: aoryu workflow save meu-fluxo");
+                return Ok(());
+            }
+            println!("{:<24} {:>5}  DESCRICAO", "NOME", "PASSOS");
+            for w in items {
+                let desc = if w.description.is_empty() { "-".to_string() } else { w.description.clone() };
+                println!("{:<24} {:>5}  {}", w.name, w.steps.len(), desc);
+            }
+        }
+        WorkflowAction::Show { name } => {
+            let wf = aoryu_core::workflows::get(&name)?.ok_or_else(|| anyhow::anyhow!("Workflow nao encontrado: {name}"))?;
+            println!("{} ({} passos)", wf.name, wf.steps.len());
+            if !wf.description.is_empty() { println!("descricao: {}", wf.description); }
+            for (i, step) in wf.steps.iter().enumerate() {
+                println!("  {}. {}", i + 1, step);
+            }
+        }
+        WorkflowAction::Save { name, steps } => {
+            let parsed: Vec<String> = if let Ok(v) = serde_json::from_str::<Vec<String>>(&steps) {
+                v
+            } else {
+                // aceita texto separado por ; ou linhas
+                steps.split(&[';', '\n'][..]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+            };
+            let wf = aoryu_core::workflows::save(&name, parsed, None)?;
+            println!("Workflow '{}' salvo ({} passos) em {}", wf.name, wf.steps.len(), aoryu_core::data_dir().join("workflows.json").display());
+        }
+        WorkflowAction::Delete { name } => {
+            aoryu_core::workflows::delete(&name)?;
+            println!("Workflow '{name}' removido.");
+        }
+        WorkflowAction::Run { name, input, provider, model, tools, agent, yes } => {
+            let wf = aoryu_core::workflows::get(&name)?.ok_or_else(|| anyhow::anyhow!("Workflow nao encontrado: {name}"))?;
+            let steps = aoryu_core::workflows::render_steps(&wf.steps, input.as_deref());
+            println!("> Executando workflow '{}' ({} passos)", wf.name, steps.len());
+            for (i, step) in steps.iter().enumerate() {
+                println!("\n== Passo {}/{} ==", i + 1, steps.len());
+                println!("> {}", step);
+                if tools {
+                    // roda como agente com ferramentas (um passo por vez)
+                    let provider = provider.clone();
+                    let model = model.clone();
+                    let agent = agent.clone();
+                    cmd_chat(step.clone(), provider, model, false, None, None, Some("build".to_string()), true, agent, yes, None).await?;
+                } else {
+                    cmd_chat(step.clone(), provider.clone(), model.clone(), false, None, None, None, false, agent.clone(), yes, None).await?;
+                }
+            }
+            println!("\n< Workflow '{}' concluido.", wf.name);
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_update(action: UpdateAction) -> Result<()> {
+    match action {
+        UpdateAction::Check => {
+            let current = env!("CARGO_PKG_VERSION");
+            println!("Versao atual: {current}");
+            println!("Verificando releases do AORYU no GitHub...");
+            let client = reqwest::Client::builder().user_agent(format!("aoryu/{current}")).timeout(std::time::Duration::from_secs(10)).build()?;
+            // Tenta repos provaveis; se nao existir, informa graciosamente.
+            let urls = [
+                "https://api.github.com/repos/AORYU-TECH/aoryu/releases/latest",
+                "https://api.github.com/repos/saadkamal/aoryu/releases/latest",
+            ];
+            let mut found: Option<(String, String)> = None;
+            for url in urls {
+                let resp = client.get(url).send().await;
+                if let Ok(r) = resp {
+                    if r.status().is_success() {
+                        let v: serde_json::Value = r.json().await.unwrap_or_default();
+                        let tag = v.get("tag_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let html = v.get("html_url").and_then(|x| x.as_str()).unwrap_or(url).to_string();
+                        if !tag.is_empty() { found = Some((tag, html)); break; }
+                    }
+                }
+            }
+            match found {
+                Some((tag, url)) => {
+                    let latest = tag.trim_start_matches('v');
+                    if latest == current {
+                        println!("Voce esta na versao mais recente ({tag}).");
+                    } else {
+                        println!("Nova versao disponivel: {tag} (atual: {current})");
+                        println!("Release: {url}");
+                        println!("Para atualizar: baixe o release ou rode `cargo build --release` no source.");
+                    }
+                }
+                None => {
+                    println!("Nao foi possivel consultar releases agora (repo privado/sem release/rede).");
+                    println!("Dica: configure o repo correto ou verifique manualmente as releases do projeto.");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cmd_costs(local_only: bool) -> Result<()> {
+    use aoryu_providers::router::UsageTracker;
+    println!("=== Custos / Uso ===");
+    println!();
+    if !local_only {
+        println!("Referencia rapida (USD, aproximado - confirme no provedor):");
+        println!("  OpenAI gpt-4.1-mini      input ~$0.40 /1M   output ~$1.60 /1M");
+        println!("  OpenAI gpt-realtime-mini input ~$0.60 /1M   output ~$2.40 /1M (audio varia)");
+        println!("  Gemini 2.5 Flash        input ~$0.30 /1M   output ~$2.50 /1M");
+        println!("  DeepSeek chat           input ~$0.27 /1M   output ~$1.10 /1M (off-peak menor)");
+        println!("  OpenRouter              varia por modelo (veja openrouter.ai/models)");
+        println!("  Local (Ollama/llama.cpp/AORYU engine)  $0 API (custo = sua energia/hardware)");
+        println!();
+        println!("Dica: use `aoryu models compare` e `aoryu usage` para telemetria real.");
+        println!();
+    }
+    let tracker = UsageTracker::default();
+    let summary = tracker.summary();
+    if summary.total_requests == 0 {
+        println!("Sem telemetria local ainda. Faca algumas chamadas via `aoryu chat` ou daemon.");
+    } else {
+        println!("Telemetria local ({} registros):", summary.total_requests);
+        println!("  tokens entrada: {}", summary.input_tokens);
+        println!("  tokens saida:   {}", summary.output_tokens);
+        println!("  custo estimado: ${:.6}", summary.estimated_cost_usd);
+        println!("  latencia media: {:?} ms", summary.avg_latency_ms);
+        println!("  falhas:         {}", summary.failed);
     }
     Ok(())
 }

@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""Build and package the Meta Muse-Glimmer 1.5 30B engine (`strata-glimmer`, shape `glimmer`) for release feeds.
+﻿#!/usr/bin/env python3
+"""Build and package the Meta Muse-Glimmer 1.5 30B engine (`aoryu-glimmer`, shape `glimmer`) for release feeds.
 
 Supports Windows/Linux CUDA 12 & 13 (plus DGX Spark linux-aarch64 CUDA 13), Windows/Linux HIP (ROCm),
 Windows/Linux SYCL (Intel Arc oneAPI), and macOS Metal (macos-arm64). Local only: nothing is uploaded or signed here.
@@ -34,12 +34,12 @@ sys.path.insert(0, str(REPO / "terminal"))
 import engine_version  # noqa: E402
 
 SHAPE = "glimmer"
-PROGRAM = "strata-glimmer"
+PROGRAM = "aoryu-glimmer"
 MODEL_FAMILY = "muse-glimmer-1.5-30b"
 BACKENDS = ("cuda", "hip", "sycl", "metal")
 PLATFORMS = ("linux-x86_64", "linux-aarch64", "windows-x86_64", "macos-arm64")
 
-# CUDA architectures matching engine/src/glimmer/CMakeLists.txt + Strata release matrix
+# CUDA architectures matching engine/src/glimmer/CMakeLists.txt + Aoryu release matrix
 CUDA_ARCHS = {
     "cuda13": "75;80;86;89;90;120a",
     "cuda12": "70;75;80;86;89;90",
@@ -110,7 +110,7 @@ def sycl_arch_words(targets: str) -> list[str]:
 
 
 def archive_commit(repo: Path) -> str:
-    vals = [os.environ.get("STRATA_COMMIT", "")]
+    vals = [os.environ.get("AORYU_COMMIT", "")]
     if (Path(repo) / "BUILD_ID").is_file():
         vals.append((Path(repo) / "BUILD_ID").read_text(encoding="utf-8", errors="replace"))
     for v in vals:
@@ -125,7 +125,7 @@ def source_commit(repo: Path) -> str:
         sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True, timeout=30).stdout.strip()
         if not re.fullmatch(r"[0-9a-f]{12}", sha):
             return archive_commit(repo)
-        dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--", "engine/src/glimmer", "tools/packaging/glimmer", "terminal/strata_control"], capture_output=True, text=True, timeout=60).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--", "engine/src/glimmer", "tools/packaging/glimmer", "terminal/aoryu_control"], capture_output=True, text=True, timeout=60).stdout.strip()
         return sha + ("-dirty" if dirty else "")
     except (OSError, subprocess.SubprocessError):
         return archive_commit(repo)
@@ -193,7 +193,7 @@ def make_plan(
         raise SystemExit(f"unknown platform {platform!r} (one of {', '.join(PLATFORMS)})")
     if backend not in BACKENDS:
         raise SystemExit(f"unknown backend {backend!r} (one of {', '.join(BACKENDS)})")
-    from strata_control import targets
+    from aoryu_control import targets
     ok, why = targets.backend_supported(backend, platform)
     if not ok:
         raise SystemExit(why)
@@ -218,7 +218,7 @@ def make_plan(
     tag = "-".join(x for x in (platform.split("-")[0], backend, variant) if x)
     build = Path(build_dir) if build_dir else repo / f"build-glimmer-{tag}"
     outdir = Path(out) if out else repo / f"out-glimmer-{tag}"
-    cfg = ["cmake", "-G", "Ninja", "-S", str(src), "-B", str(build), *release_flags(platform), f"-DGLIMMER_VERSION={ver}", "-DSTRATA_BUILD_TESTS=OFF"]
+    cfg = ["cmake", "-G", "Ninja", "-S", str(src), "-B", str(build), *release_flags(platform), f"-DGLIMMER_VERSION={ver}", "-DAORYU_BUILD_TESTS=OFF"]
     notes: list[str] = []
     manifest_archs: list[str]
     cmake_archs = ""
@@ -235,14 +235,14 @@ def make_plan(
         cmake_archs = hip_archs or HIP_VARIANTS.get(variant, HIP_ARCHS)
         manifest_archs = manifest_hip_archs(cmake_archs)
         hip_src = src / "hip" if (src / "hip" / "CMakeLists.txt").is_file() else src
-        cfg = ["cmake", "-G", "Ninja", "-S", str(hip_src), "-B", str(build), *release_flags(platform), f"-DGLIMMER_VERSION={ver}", "-DSTRATA_BUILD_TESTS=OFF", "-DSTRATA_ENABLE_HIP=ON", f"-DCMAKE_HIP_ARCHITECTURES={cmake_archs}"]
+        cfg = ["cmake", "-G", "Ninja", "-S", str(hip_src), "-B", str(build), *release_flags(platform), f"-DGLIMMER_VERSION={ver}", "-DAORYU_BUILD_TESTS=OFF", "-DAORYU_ENABLE_HIP=ON", f"-DCMAKE_HIP_ARCHITECTURES={cmake_archs}"]
         toolkit = "rocm"
     elif backend == "sycl":
         cmake_archs = sycl_targets or SYCL_TARGETS
         manifest_archs = sycl_arch_words(cmake_archs)
         sycl_src = src / "sycl" if (src / "sycl" / "CMakeLists.txt").is_file() else src
         cxx = "icx" if platform.startswith("windows") else "icpx"
-        cfg = ["cmake", "-G", "Ninja", "-S", str(sycl_src), "-B", str(build), *release_flags(platform), f"-DGLIMMER_VERSION={ver}", "-DSTRATA_BUILD_TESTS=OFF", "-DCMAKE_C_COMPILER=icx", f"-DCMAKE_CXX_COMPILER={cxx}", "-DSTRATA_ENABLE_SYCL=ON", f"-DSTRATA_SYCL_AOT={cmake_archs}"]
+        cfg = ["cmake", "-G", "Ninja", "-S", str(sycl_src), "-B", str(build), *release_flags(platform), f"-DGLIMMER_VERSION={ver}", "-DAORYU_BUILD_TESTS=OFF", "-DCMAKE_C_COMPILER=icx", f"-DCMAKE_CXX_COMPILER={cxx}", "-DAORYU_ENABLE_SYCL=ON", f"-DAORYU_SYCL_AOT={cmake_archs}"]
         toolkit = "oneapi"
     else:  # metal
         manifest_archs = ["apple-gpu"]
@@ -250,7 +250,7 @@ def make_plan(
         if (src / "metal" / "build_mac.sh").is_file():
             cfg = ["bash", str(src / "metal" / "build_mac.sh")]
         else:
-            cfg = ["cmake", "-G", "Ninja", "-S", str(metal_src), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release", f"-DGLIMMER_VERSION={ver}", "-DSTRATA_BUILD_TESTS=OFF", "-DSTRATA_ENABLE_METAL=ON"]
+            cfg = ["cmake", "-G", "Ninja", "-S", str(metal_src), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release", f"-DGLIMMER_VERSION={ver}", "-DAORYU_BUILD_TESTS=OFF", "-DAORYU_ENABLE_METAL=ON"]
         toolkit = "xcode-clt"
 
     if cfg[0] == "cmake":
@@ -358,7 +358,7 @@ def stage_files(plan: Plan, stage: Path, exe: Path) -> None:
     shutil.copy2(exe, stage / plan["program"])
     (stage / "BUILD.json").write_text(json.dumps(plan["build_json"]) + "\n", encoding="utf-8")
     (stage / "licenses").mkdir(exist_ok=True)
-    for src, name in ((REPO / "LICENSE", "LICENSE-strata.txt"), (HERE / "NOTICE-glimmer.txt", "NOTICE-glimmer.txt")):
+    for src, name in ((REPO / "LICENSE", "LICENSE-aoryu.txt"), (HERE / "NOTICE-glimmer.txt", "NOTICE-glimmer.txt")):
         if src.is_file():
             shutil.copy2(src, stage / "licenses" / name)
 
@@ -419,7 +419,7 @@ def execute(plan: Plan, args) -> int:
         print(f"build.py: {plan['program']} was not built in {build}", file=sys.stderr)
         return 1
 
-    stage = Path(tempfile.mkdtemp(prefix="strata-glimmer-stage-"))
+    stage = Path(tempfile.mkdtemp(prefix="aoryu-glimmer-stage-"))
     try:
         stage_files(plan, stage, exe)
         if backend == "metal":
@@ -447,10 +447,10 @@ def execute(plan: Plan, args) -> int:
         elif plat.startswith("windows") and backend == "hip":
             rbin = Path(os.environ["ROCM_PATH"]) / "bin"
             # #10846 / #10899: stage the ROCm HIP runtime (amdhip64_*.dll), its LoadLibrary'd compiler
-            # (amd_comgr*.dll, not in the static PE import table), and rocm_kpack*.dll beside strata-glimmer.exe
+            # (amd_comgr*.dll, not in the static PE import table), and rocm_kpack*.dll beside aoryu-glimmer.exe
             # so Windows binds the bundled runtime ahead of System32 and clean PCs never hit 0xC0000135.
             # Remaining transitive imports (e.g. MSVC CRT) are closed by package_engine.py below while keeping
-            # strata-glimmer 100% Zero-BLAS (zero hipblas/rocblas/hipblaslt/rocsolver DLLs).
+            # aoryu-glimmer 100% Zero-BLAS (zero hipblas/rocblas/hipblaslt/rocsolver DLLs).
             staged_hip = False
             staged_comgr = False
             for pattern in ("amdhip64_*.dll", "amd_comgr*.dll", "rocm_kpack*.dll"):
@@ -468,7 +468,7 @@ def execute(plan: Plan, args) -> int:
         elif plat.startswith("windows") and backend == "sycl":
             sbin = Path(args.oneapi) / "compiler" / "latest" / "bin"
             # The Unified Runtime loads its Level Zero adapter by name at run time (not an import of the exe):
-            # stage the release ur_*.dll and umf*.dll alongside strata-glimmer.exe (skip debug *d.dll builds).
+            # stage the release ur_*.dll and umf*.dll alongside aoryu-glimmer.exe (skip debug *d.dll builds).
             for pattern in ("ur_*.dll", "umf*.dll"):
                 for dll in sorted(sbin.glob(pattern)):
                     if dll.stem.lower().endswith("d"):

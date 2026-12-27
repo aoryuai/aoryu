@@ -1,4 +1,4 @@
-"""Pure-GPU In-HBM LatentMoE Quantizer for Hy4-Flash (.strata v1.0).
+﻿"""Pure-GPU In-HBM LatentMoE Quantizer for Hy4-Flash (.aoryu v1.0).
 
 Implements docs/07-PIPELINE-SPEC.md §1:
   1. Zero-Cost MACaQ s_xform=2 Input Smoothing + 64-wide Block-Hadamard (H64) folding:
@@ -308,7 +308,7 @@ def gptq_flip_quantize_sk_gpu(
     else:
         Q_deq = Q_int.to(torch.float32) * S_col if is_s8 else (Q_int.to(torch.float32) - half) * S_col
 
-    # Step D: Pack exact .strata v1.0 wire bytes matching codecs.py bit-for-bit!
+    # Step D: Pack exact .aoryu v1.0 wire bytes matching codecs.py bit-for-bit!
     n_sb = M * n_sb_row
     hdr = np.empty((n_sb, 6), dtype=np.uint8)
     hdr[:, :2] = D_f16.cpu().numpy().view(np.uint8).reshape(n_sb, 2)

@@ -1,9 +1,9 @@
-[workspace]
+﻿[workspace]
 
 [package]
 name = "aoryu-desktop"
 version = "0.1.0"
-description = "AORYU Desktop — shell Tauri que sobe o daemon AORYU e abre a web (estilo Strata)"
+description = "AORYU Desktop — shell Tauri que sobe o daemon AORYU e abre a web (estilo Aoryu)"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 

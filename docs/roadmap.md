@@ -1,4 +1,4 @@
-# AORYU AI — Roadmap e estado real
+﻿# AORYU AI — Roadmap e estado real
 
 ## FASE 1 — FUNDAÇÃO ✅ concluída
 
@@ -27,7 +27,7 @@
 
 - ✅ Detecção Ollama/llama.cpp/LM Studio/vLLM/SGLang/LocalAI (dedupe por URL), listagem de modelos, scan de diretórios, load/unload/restart/stop-all via llama-server gerenciado (PID/porta/logs/background, flags `-ngl/-c/-t/-np`, estimativa de VRAM prévia). Registry persistido é recarregado em toda invocação — unload/restart funcionam entre sessões.
 - ✅ Validado ao vivo: GGUF do Hugging Face (Qwen2.5-1.5B-Instruct Q4_K_M) baixado, carregado na RTX 3060 (Vulkan), chat/stream/agente/daemon/paralelo (2 slots) e unload pelo próprio AORYU.
-- ⏳ Strata: adaptador honesto aguardando API/CLI documentada da versão instalada (sem endpoints inventados).
+- ⏳ Aoryu: adaptador honesto aguardando API/CLI documentada da versão instalada (sem endpoints inventados).
 - ⏳ Reattach de handles `Child` após reboot (o encerramento usa o PID persistido, suficiente para unload/restart).
 
 ## FASE 6 — MODEL ROUTER ✅ base
@@ -62,9 +62,9 @@
 
 - ✅ TUI: autocompletar slash (`/` com popup, Tab/Enter/setas/clique), fila de tasks, `/steer` + botão Direcionar (sobrescreve a task ativa), `/cancel`, thinking e texto em tempo real via streaming, ferramentas em execução com duração/resumo, status do motor, contexto estimado/reportado, painel de diffs/arquivos (git status/diff/stat + arquivos criados/modificados), spinner animado e dragão por estado, mouse habilitado.
 - ✅ Worker de tasks da TUI em thread própria com runtime Tokio, streaming de tool calls no adaptador OpenAI-compatible e fallback não-streaming para adaptadores sem SSE.
-- ✅ Motor local: backend automático (CUDA em RTX 2060+/Turing+, Vulkan nas demais GPUs, CPU sem GPU), auto-fit de camadas por padrão, MoE no CPU/RAM (`--cpu-moe`, `--n-cpu-moe`, `--moe-cache-mib`), threads padrão no offload parcial, opções completas do Strata (`--backend`, `--device`, `--threads`, `--ctx`, `--kv`, `--parallel`, `--vram-margin`, `--ram-margin`/`--max-ram`, `--cache-ram`, `--auto-unload`).
+- ✅ Motor local: backend automático (CUDA em RTX 2060+/Turing+, Vulkan nas demais GPUs, CPU sem GPU), auto-fit de camadas por padrão, MoE no CPU/RAM (`--cpu-moe`, `--n-cpu-moe`, `--moe-cache-mib`), threads padrão no offload parcial, opções completas do Aoryu (`--backend`, `--device`, `--threads`, `--ctx`, `--kv`, `--parallel`, `--vram-margin`, `--ram-margin`/`--max-ram`, `--cache-ram`, `--auto-unload`).
 - ✅ Regras de produção de memória e anti-vazamento documentadas em `docs/engine-and-resources.md` (tetos obrigatórios, recusa de carga acima do orçamento, buffers limitados).
-- ⏳ OpenGL e DLSS não são backends de inferência no llama.cpp/Strata — documentado de forma honesta (CUDA/Vulkan/HIP são os caminhos reais).
+- ⏳ OpenGL e DLSS não são backends de inferência no llama.cpp/Aoryu — documentado de forma honesta (CUDA/Vulkan/HIP são os caminhos reais).
 - ⏳ Aprovação destrutiva dentro da TUI (modal) — hoje a TUI roda no sandbox do workspace sem prompt no stdin.
 
 ## Critérios de aceitação (seção 29 do prompt)

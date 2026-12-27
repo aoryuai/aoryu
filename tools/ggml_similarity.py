@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """ggml_similarity.py - how much of our code is token-for-token the same as a reference tree (llama.cpp / ggml at a pin).
 
 usage: ggml_similarity.py --ref DIR [--ref DIR ...] [--root REPO] [--out report.tsv] [--k-exact 12] [--k-norm 20] [--df-max 12]
@@ -27,9 +27,9 @@ Short copies (under about 12 tokens, a one-line expression) are below what the m
 import os as _os
 _ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 _IS_AORYU = _os.path.isdir(_os.path.join(_ROOT, 'crates', 'aoryu-core')) and not _os.path.isdir(_os.path.join(_ROOT, 'engine', 'cuda'))
-if _IS_AORYU and '--force-strata' not in __import__('sys').argv:
-    print('N/A: this Strata-engine-specific tool does not apply to the AORYU (Rust) workspace.')
-    print('Pass --force-strata to run anyway.')
+if _IS_AORYU and '--force-aoryu' not in __import__('sys').argv:
+    print('N/A: this Aoryu-engine-specific tool does not apply to the AORYU (Rust) workspace.')
+    print('Pass --force-aoryu to run anyway.')
     raise SystemExit(0)
 # --- end guard ---
 

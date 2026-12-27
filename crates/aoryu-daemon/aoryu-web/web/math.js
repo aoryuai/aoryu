@@ -1,4 +1,4 @@
-// serve/web/math.js - chat math that never changes the source. Engine-independent: a renderer (math-adapter.js) is plugged in.
+﻿// serve/web/math.js - chat math that never changes the source. Engine-independent: a renderer (math-adapter.js) is plugged in.
 // Ported from PR #2972 by CC-David-CC. The text of a message stays as the model wrote it (history, copying, the Markdown
 // export and the requests all use it); math is only drawn over a placeholder in the page, and a formula that cannot be drawn
 // stays as its source text.
@@ -54,7 +54,7 @@
   // markdown(text, format): format() is the page's Markdown, run on the text with every formula swapped for a placeholder
   // word, then each word becomes <span class="chat-math" data-math="..."> holding the escaped source until it is drawn.
   function markdown(text, format) {
-    let prefix = "STRATAMATHPLACEHOLDER"; while (text.includes(prefix)) prefix += "X";
+    let prefix = "AORYUMATHPLACEHOLDER"; while (text.includes(prefix)) prefix += "X";
     const slots = [];
     const protectedText = split(text).map((p) => {
       if (p.source === undefined && !p.incomplete) return p.raw;

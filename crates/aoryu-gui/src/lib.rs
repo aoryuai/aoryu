@@ -1,4 +1,4 @@
-//! AORYU AI — Interface Gráfica Desktop (GUI)
+﻿//! AORYU AI — Interface Gráfica Desktop (GUI)
 //!
 //! Janela principal com chat, streaming de thinking em tempo real,
 //! status do engine (GPU/VRAM/RAM), fila de tasks, modo dark e
@@ -244,7 +244,7 @@ impl AoryuGui {
 
                 // Resposta simulada usando o tom do system prompt
                 let resposta = format!(
-                    "[{}] Recebi sua mensagem: \"{}\".\n\nEsta é uma resposta simulada da GUI do AORYU. Conecte ao Strata/llama.cpp para inferência real.",
+                    "[{}] Recebi sua mensagem: \"{}\".\n\nEsta é uma resposta simulada da GUI do AORYU. Conecte ao Aoryu/llama.cpp para inferência real.",
                     system_prompt.chars().take(30).collect::<String>(),
                     prompt
                 );
@@ -397,9 +397,9 @@ impl AoryuGui {
             self.cancel.store(true, Ordering::Relaxed);
             self.engine_status = "Cancelando...".to_string();
         }
-        if ui.button("Conectar ao Strata (localhost:8080)").clicked() {
+        if ui.button("Conectar ao Aoryu (localhost:8080)").clicked() {
             self.connected = true;
-            self.engine_status = "Conectado ao Strata na porta 8080".to_string();
+            self.engine_status = "Conectado ao Aoryu na porta 8080".to_string();
         }
     }
 

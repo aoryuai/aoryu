@@ -1,10 +1,10 @@
-"""Layer-streamed PyTorch reference & capture forward for Tencent Hy4-Flash (hy_v4_flash) + 5-Layer DFly2.
+﻿"""Layer-streamed PyTorch reference & capture forward for Tencent Hy4-Flash (hy_v4_flash) + 5-Layer DFly2.
 
 Implements every exact invariant from reference/hy-v4-flash.cpp & config.json:
   - 4-stream iHC (hc_mult=4, hc_magnitude=2.0, hc_eps=1e-6) + Sandwich RMSNorms (rms_norm_eps=1e-5)
   - 4-module Engram (layers 1, 11, 21, 31 0-based; HY_V4_FLASH_ENGRAM_EPS = 1.1920929e-7f;
     rolling XOR hash with ENGRAM_SEED_STRIDE=10007; sqrt-sign gate; engram_pre_gamma; engram_hc_scale)
-    supporting BOTH BF16 safetensors AND packed lossless Hy4-Flash-Engram-Q8.strata (40 rows/4K page)!
+    supporting BOTH BF16 safetensors AND packed lossless Hy4-Flash-Engram-Q8.aoryu (40 rows/4K page)!
   - Hybrid MLA (12 Sparse 32-head rope_theta=1e7 + Compressed IndexPool kpool=4 group_topk=512;
     30 SWA 64-head rope_theta=1e4 window=512), interleaved MRoPE (text plane -> standard interleaved RoPE),
     learnable_sink_param, linear_gate sigmoid output gate
@@ -34,7 +34,7 @@ from .pack_engram_vision import (
     ROWS_PER_4K_PAGE,
     compute_engram_metadata,
 )
-from .strata_format import PAGE_SIZE, parse_header_frame
+from .aoryu_format import PAGE_SIZE, parse_header_frame
 
 ENGRAM_EPS = 1.1920929e-7  # FLT_EPSILON exact match to hy-v4-flash.cpp
 
@@ -126,7 +126,7 @@ class ShardLoader:
 
 
 class EngramTableReader:
-    """Reads 4-module Engram rows either from packed Hy4-Flash-Engram-Q8.strata (4K pages) or BF16 safetensors."""
+    """Reads 4-module Engram rows either from packed Hy4-Flash-Engram-Q8.aoryu (4K pages) or BF16 safetensors."""
 
     def __init__(self, model_dir: Path, engram_q8_path: Optional[Path] = None):
         self.model_dir = Path(model_dir)
@@ -183,11 +183,11 @@ class EngramTableReader:
         return ids, valid
 
     def gather_rows(self, mod_idx: int, global_ids: np.ndarray, device: str = "cuda") -> torch.Tensor:
-        """Gather [T, 16, 96] float32 rows from either Engram-Q8.strata or BF16 safetensors."""
+        """Gather [T, 16, 96] float32 rows from either Engram-Q8.aoryu or BF16 safetensors."""
         shape = global_ids.shape
         flat_ids = global_ids.reshape(-1)
         if self.q8_file is not None:
-            # Read 4 KiB pages (deduplicated) from Hy4-Flash-Engram-Q8.strata
+            # Read 4 KiB pages (deduplicated) from Hy4-Flash-Engram-Q8.aoryu
             page_ids = flat_ids // ROWS_PER_4K_PAGE
             in_page = flat_ids % ROWS_PER_4K_PAGE
             uniq_pages, inv_idx = np.unique(page_ids, return_inverse=True)

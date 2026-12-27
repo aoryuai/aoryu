@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 # Start the hy4-flash service with a GGUF, a native SQ model, or a model directory.
 # Drafting follows the launcher defaults. Examples with MODEL set:
 #   MTP=on DRAFT_TOKENS=3 ./tools/hy4_flash/launch-hy4-flash.sh
@@ -19,7 +19,7 @@ fi
 
 for arg in "$@"; do
     case "$arg" in
-        -h|--help) exec "$PYTHON_BIN" "$DIR/terminal/strata.py" launch --help ;;
+        -h|--help) exec "$PYTHON_BIN" "$DIR/terminal/aoryu.py" launch --help ;;
     esac
 done
 
@@ -32,17 +32,17 @@ elif [[ " $* " != *" --model-path "* && " $* " != *" --status "* && " $* " != *"
 fi
 
 [[ -n "${PACK:-}" ]]         && ARGS+=(--pack-path "$PACK")
-[[ -n "${STRATA_BIN:-}" ]]   && ARGS+=(--engine-path "$STRATA_BIN")
+[[ -n "${AORYU_BIN:-}" ]]   && ARGS+=(--engine-path "$AORYU_BIN")
 [[ -n "${DRAFTING:-}" ]]     && ARGS+=(--drafting "$DRAFTING")
 [[ -n "${MTP:-}" ]]          && ARGS+=(--mtp "$MTP")
 [[ -n "${DFLY_MODEL:-}" ]]   && ARGS+=(--dfly-model "$DFLY_MODEL")
 [[ -n "${DRAFT_TOKENS:-}" ]] && ARGS+=(--draft-tokens "$DRAFT_TOKENS")
 [[ -n "${EXPERT_VRAM:-}" ]]  && ARGS+=(--expert-vram "$EXPERT_VRAM")
 [[ -n "${KV:-}" ]]           && ARGS+=(--kv "${KV/q8_0/int8}")
-[[ -n "${CPU_MISS_MAX:-}" ]] && ARGS+=(--set "STRATA_HY4_FLASH_CPU_MISS_MAX=$CPU_MISS_MAX")
-[[ -n "${GPU_SAMPLE:-}" ]]   && ARGS+=(--set "STRATA_HY4_FLASH_GPU_SAMPLE=$GPU_SAMPLE")
+[[ -n "${CPU_MISS_MAX:-}" ]] && ARGS+=(--set "AORYU_HY4_FLASH_CPU_MISS_MAX=$CPU_MISS_MAX")
+[[ -n "${GPU_SAMPLE:-}" ]]   && ARGS+=(--set "AORYU_HY4_FLASH_GPU_SAMPLE=$GPU_SAMPLE")
 
-exec "$PYTHON_BIN" "$DIR/terminal/strata.py" launch \
+exec "$PYTHON_BIN" "$DIR/terminal/aoryu.py" launch \
     --family hy4-flash \
     --gpu "${GPU:-0}" \
     --context "${CTX:-196608}" \

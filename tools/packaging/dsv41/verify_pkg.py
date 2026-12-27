@@ -1,8 +1,8 @@
-#!/usr/bin/env python3
-"""Verify a built `strata-dsv41` package directory or archive before signing/publishing.
+﻿#!/usr/bin/env python3
+"""Verify a built `aoryu-dsv41` package directory or archive before signing/publishing.
 
     python tools/packaging/dsv41/verify_pkg.py <package folder> [--no-run]
-    python tools/packaging/dsv41/verify_pkg.py --archive <strata-dsv41-....tar.gz>
+    python tools/packaging/dsv41/verify_pkg.py --archive <aoryu-dsv41-....tar.gz>
 """
 from __future__ import annotations
 
@@ -24,9 +24,9 @@ import binary_deps  # noqa: E402
 import elf_check  # noqa: E402
 import engine_version  # noqa: E402
 import lib_notices  # noqa: E402
-from strata_control import engine_component as ec, shape_engine  # noqa: E402
+from aoryu_control import engine_component as ec, shape_engine  # noqa: E402
 
-PROGRAM = "strata-dsv41"
+PROGRAM = "aoryu-dsv41"
 BUILD_ID_RE = re.compile(r"^[0-9a-f]{12}(-dirty)?\+[a-z0-9.]+-[a-z0-9_-]+$")
 ARCH_WORDS = {
     "linux-x86_64": "x86_64",
@@ -34,7 +34,7 @@ ARCH_WORDS = {
     "windows-x86_64": "win-x86_64",
     "macos-arm64": "macos-arm64",
 }
-MODEL_SUFFIXES = (".strata", ".gguf", ".safetensors")
+MODEL_SUFFIXES = (".aoryu", ".gguf", ".safetensors")
 MODEL_NAMES = ("tokenizer.json", "vocab.json")
 # Cleanroom provenance check markers (constructed dynamically to avoid false hits in source scans)
 CLEANROOM_MARKERS = (

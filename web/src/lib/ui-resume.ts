@@ -1,12 +1,12 @@
-/**
- * Persistent UI resume state (`strata.ui-resume.v1`) across desktop app restarts and seamless updates.
+﻿/**
+ * Persistent UI resume state (`aoryu.ui-resume.v1`) across desktop app restarts and seamless updates.
  *
  * Keeps track of the open route/window, active chat session, selected API model, open sidebar preview tab,
  * scroll offset, and unsent composer drafts (`sessionStorage` wipes when the Tauri process exits).
  */
 
-export const UI_RESUME_KEY = 'strata.ui-resume.v1';
-const DRAFT_PREFIX = 'strata.chat-draft.';
+export const UI_RESUME_KEY = 'aoryu.ui-resume.v1';
+const DRAFT_PREFIX = 'aoryu.chat-draft.';
 const UPDATE_WINDOW_MS = 2 * 60 * 60 * 1000;
 const SESSION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 

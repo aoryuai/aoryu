@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""The settings register: every STRATA_* environment setting the engine reads, in one file (terminal/data/settings-register.json).
+﻿#!/usr/bin/env python3
+"""The settings register: every AORYU_* environment setting the engine reads, in one file (terminal/data/settings-register.json).
 
     python tools/settings_register.py             # regenerate terminal/data/settings-register.json (keeps the hand-kept fields)
     python tools/settings_register.py --check     # scan only; print what is missing from / extra in the register; exit 1 on a difference
@@ -17,7 +17,7 @@ doc_mentions, first/last commit and the first release that has the name.
 Hand-kept fields (copied over from the old file on every run, never written by the scan): status, owner, note, retire_after, retired_in.
 
 Beside ``settings`` the register has ``launch_settings``: the options of a model family that are NOT an engine environment variable (command-line flags of
-`strata launch` / setup.py, the engine flags the launcher passes, and the environment variables only Python reads), kept by hand.  Each entry names where it is defined
+`aoryu launch` / setup.py, the engine flags the launcher passes, and the environment variables only Python reads), kept by hand.  Each entry names where it is defined
 (``where``: file -> the text that must be in it) and ``launch_setting_problems()`` checks that, so an entry cannot outlive its code.  Today: Ling-3.2-Air.
 ``status`` is one of STATUSES below. A new name comes in with status "" and the test refuses an empty status until somebody sets it.
 
@@ -39,7 +39,7 @@ REGISTER = ROOT / "terminal" / "data" / "settings-register.json"
 SETTINGS_PAGE = "docs/SETTINGS.md"
 
 ENGINE_DIRS = ("engine/src", "engine/include", "engine/metal/src", "engine/sycl/src", "engine/sycl/include")
-LAUNCH_PATHS = ("strata_control", "strata_cli", "terminal/setup.py", "app/host/server", "serve")
+LAUNCH_PATHS = ("aoryu_control", "aoryu_cli", "terminal/setup.py", "app/host/server", "serve")
 DOC_PATHS = ("docs", "README.md", "AGENTS.md")
 LAUNCH_EXT = (".py", ".mjs", ".js", ".cjs", ".ts")
 SKIP_PARTS = ("node_modules", "/tests/", "/test/", "__pycache__")
@@ -49,14 +49,14 @@ HAND_FIELDS = ("status", "owner", "note", "retire_after", "retired_in")
 LAUNCH_KEY = "launch_settings"
 LAUNCH_KINDS = ("launcher-flag", "setup-flag", "engine-flag", "env")
 
-NAME_RE = re.compile(r"STRATA_[A-Z0-9_]+")
+NAME_RE = re.compile(r"AORYU_[A-Z0-9_]+")
 # a call whose first argument is the name literal: getenv, env_on, env_int, pipe_dbg_env, il_env_on, kva_env_flag, RuntimeConfig::value ...
-CALL_RE = re.compile(r'(\w*(?:getenv|env\w*|\w*_env\w*|q4_arch_flag|q4_arch_int|sub_on|sub_exact|RuntimeConfig::value)\s*\(\s*)"(STRATA_[A-Z0-9_]+)"')
+CALL_RE = re.compile(r'(\w*(?:getenv|env\w*|\w*_env\w*|q4_arch_flag|q4_arch_int|sub_on|sub_exact|RuntimeConfig::value)\s*\(\s*)"(AORYU_[A-Z0-9_]+)"')
 # q4lite's sub_on(name, exact_name) (q4_arch_switches.hpp) reads both names
-SECOND_RE = re.compile(r'(\bsub_on\s*\(\s*)"STRATA_[A-Z0-9_]+"\s*,\s*"(STRATA_[A-Z0-9_]+)"')
+SECOND_RE = re.compile(r'(\bsub_on\s*\(\s*)"AORYU_[A-Z0-9_]+"\s*,\s*"(AORYU_[A-Z0-9_]+)"')
 # RuntimeConfig::resolve (runtime_config.hpp) reads settings through local lookup/flag/number/truthy lambdas
-RUNTIME_CFG_RE = re.compile(r'\b((?:lookup|flag|number|truthy)\s*\(\s*)"(STRATA_[A-Z0-9_]+)"')
-# the architecture switches (strata/core/q4_arch_switch.hpp, q4lite/q4_arch_switches.hpp): unset follows STRATA_Q4_ARCH (=1 turns them on)
+RUNTIME_CFG_RE = re.compile(r'\b((?:lookup|flag|number|truthy)\s*\(\s*)"(AORYU_[A-Z0-9_]+)"')
+# the architecture switches (aoryu/core/q4_arch_switch.hpp, q4lite/q4_arch_switches.hpp): unset follows AORYU_Q4_ARCH (=1 turns them on)
 ARCH_FNS = {"q4_arch_flag", "q4_arch_int", "sub_on", "sub_exact"}
 WRITE_FN_RE = re.compile(r"put|set_env|unset|setenv")
 
@@ -64,10 +64,10 @@ FLAG_FNS = {"env_on", "env_flag", "il_env_on", "kva_env_flag", "env_tri", "flag"
 INT_FNS = {"env_int", "env_int_or", "kva_env_i64", "a_env", "env_count", "lanes_env", "number"}
 FLOAT_FNS = {"env_num", "env_f"}
 
-HIP_MACROS = {"STRATA_USE_HIP", "__HIPCC__", "STRATA_HIP_GFX906", "FNX_HIP", "__HIP_PLATFORM_AMD__", "STRATA_HIPBLASLT_AVAILABLE",
-              "STRATA_ROCBLAS_AVAILABLE", "__HIP_DEVICE_COMPILE__", "STRATA_PREFILL_MMQ_HIP"}
-CUDA_ONLY_MACROS = {"__CUDA_ARCH__", "CUDART_VERSION", "__NVPTX__", "STRATA_EXPERIMENTAL_SM60"}
-METAL_MACROS = {"STRATA_METAL", "STRATA_GPU_METAL", "__APPLE__"}
+HIP_MACROS = {"AORYU_USE_HIP", "__HIPCC__", "AORYU_HIP_GFX906", "FNX_HIP", "__HIP_PLATFORM_AMD__", "AORYU_HIPBLASLT_AVAILABLE",
+              "AORYU_ROCBLAS_AVAILABLE", "__HIP_DEVICE_COMPILE__", "AORYU_PREFILL_MMQ_HIP"}
+CUDA_ONLY_MACROS = {"__CUDA_ARCH__", "CUDART_VERSION", "__NVPTX__", "AORYU_EXPERIMENTAL_SM60"}
+METAL_MACROS = {"AORYU_METAL", "AORYU_GPU_METAL", "__APPLE__"}
 
 
 # ---------------------------------------------------------------- file walking
@@ -254,8 +254,8 @@ def _analyze(lines, i, name, fn, col):
     if short in ARCH_FNS:
         if short == "q4_arch_int":   # q4_arch_int("X", default_val, arch_val[, lossy])
             m = re.match(r'[^"]*"' + re.escape(name) + r'"\s*,\s*([^,)]+)', first)
-            return "int", None, (_num_clean(m.group(1).strip()) + " (STRATA_Q4_ARCH=1: the arch value)") if m else None
-        return "flag", "off", "unset follows STRATA_Q4_ARCH"
+            return "int", None, (_num_clean(m.group(1).strip()) + " (AORYU_Q4_ARCH=1: the arch value)") if m else None
+        return "flag", "off", "unset follows AORYU_Q4_ARCH"
     if short in FLAG_FNS or short in INT_FNS or short in FLOAT_FNS or short == "pipe_dbg_env":
         arg = argm.group(1).strip() if argm else None
         if short == "il_env_on":
@@ -278,14 +278,14 @@ def _analyze(lines, i, name, fn, col):
         if short in FLOAT_FNS:
             return "float", None, (_num_clean(arg) if arg else None)
         if short == "pipe_dbg_env":
-            return "debug-gated", None, "read only when STRATA_PIPELINE_DEBUG=1"
+            return "debug-gated", None, "read only when AORYU_PIPELINE_DEBUG=1"
     # std::getenv: look at the rest of the statement and the next two lines
     win = [first]
     for k in range(1, 4):
         if i + k < len(lines):
             win.append(lines[i + k])
     text = "\n".join(win)
-    cut = re.search(r'(?:getenv|RuntimeConfig::value|lookup)\(\s*"STRATA_', text[len(first.split(name, 1)[0]) + len(name):])
+    cut = re.search(r'(?:getenv|RuntimeConfig::value|lookup)\(\s*"AORYU_', text[len(first.split(name, 1)[0]) + len(name):])
     if cut:
         text = text[: len(first.split(name, 1)[0]) + len(name) + cut.start()]
     prev = lines[i - 1] if i > 0 else ""
@@ -338,14 +338,14 @@ def scan_engine():
     for p in _files(ENGINE_DIRS):
         rel = _rel(p)
         lines = _read_lines(p)
-        if not any("STRATA_" in l for l in lines):
+        if not any("AORYU_" in l for l in lines):
             continue
         states = None
         for i, l in enumerate(lines):
-            if "STRATA_" not in l:
+            if "AORYU_" not in l:
                 continue
             matches = [*CALL_RE.finditer(l), *SECOND_RE.finditer(l)]
-            if rel == "engine/include/strata/program/runtime_config.hpp":
+            if rel == "engine/include/aoryu/program/runtime_config.hpp":
                 matches.extend(RUNTIME_CFG_RE.finditer(l))
             for m in matches:
                 fn, name = m.group(1), m.group(2)
@@ -358,9 +358,9 @@ def scan_engine():
                 backend = _backend_of(rel, states[i])[0]
                 # Shared generate.cpp wraps these getenv calls in numeric parsers.
                 # GreenPartition is a stub outside CUDA (green_ctx.hpp).
-                if name in ("STRATA_GREEN_PREFILL_SMS", "STRATA_GREEN_PREFILL_MIN_TOKENS"):
+                if name in ("AORYU_GREEN_PREFILL_SMS", "AORYU_GREEN_PREFILL_MIN_TOKENS"):
                     backend, kind, dstate = "cuda", "int", None
-                    dflt = "0" if name == "STRATA_GREEN_PREFILL_SMS" else "512"
+                    dflt = "0" if name == "AORYU_GREEN_PREFILL_SMS" else "512"
                 reads[name].append({
                     "file": rel, "line": i + 1,
                     "backend": backend,
@@ -403,11 +403,11 @@ def scan_launch(names):
             was_doc = in_doc
             if p.suffix == ".py" and l.count('"""') % 2 == 1:
                 in_doc = not in_doc
-            if "STRATA_" not in l:
+            if "AORYU_" not in l:
                 continue
             stripped = l.strip()
             is_comment = stripped.startswith(("#", "//", "*", "/*")) or was_doc or (in_doc and not was_doc and '"""' in l and False)
-            for nm in set(re.findall(r"STRATA_[A-Z0-9_]+(?![A-Z0-9_])", l)):
+            for nm in set(re.findall(r"AORYU_[A-Z0-9_]+(?![A-Z0-9_])", l)):
                 if nm not in names:
                     continue
                 named[nm].add(rel)
@@ -418,7 +418,7 @@ def scan_launch(names):
                         if m:
                             got = m.group("v").strip().rstrip(",;").strip()
                             break
-                if got is not None and (got.startswith(("\"STRATA_", "'STRATA_")) or "\\d" in got or got.endswith(":") or got in ('"reason"', '"when"', '"value"')):
+                if got is not None and (got.startswith(("\"AORYU_", "'AORYU_")) or "\\d" in got or got.endswith(":") or got in ('"reason"', '"when"', '"value"')):
                     got = None
                 if got is not None and not re.search(r"environ\.get|getenv|\.get\(", l[: l.find(nm)]):
                     sets[nm].append({"file": rel, "line": i + 1, "value": got[:80]})
@@ -445,7 +445,7 @@ _ARCH_LABELS = (
 
 
 def scan_engine_defaults(names):
-    """Entries of the engine's own default tables: {"STRATA_X", "v"} / push_back({"STRATA_X", "v"}). The engine applies them for a GPU
+    """Entries of the engine's own default tables: {"AORYU_X", "v"} / push_back({"AORYU_X", "v"}). The engine applies them for a GPU
     architecture when the person has not set the name. "arch" is the nearest architecture test above the entry (a label, to be checked
     by eye; "windows" is added when a Windows-only test sits between that test and the entry)."""
     out = collections.defaultdict(list)
@@ -453,7 +453,7 @@ def scan_engine_defaults(names):
         p = ROOT / rel
         lines = _read_lines(p)
         for i, l in enumerate(lines):
-            for m in re.finditer(r'\{\s*"(STRATA_[A-Z0-9_]+)"\s*,\s*"([^"]*)"\s*\}', l):
+            for m in re.finditer(r'\{\s*"(AORYU_[A-Z0-9_]+)"\s*,\s*"([^"]*)"\s*\}', l):
                 if m.group(1) not in names:
                     continue
                 label, win = "", False
@@ -479,9 +479,9 @@ def scan_docs(names):
         if rel == SETTINGS_PAGE:   # the generated page lists the names itself; it is not a source of documentation
             continue
         for i, l in enumerate(_read_lines(p)):
-            if "STRATA_" not in l:
+            if "AORYU_" not in l:
                 continue
-            for nm in set(re.findall(r"STRATA_[A-Z0-9_]+(?![A-Z0-9_])", l)):
+            for nm in set(re.findall(r"AORYU_[A-Z0-9_]+(?![A-Z0-9_])", l)):
                 if nm in names:
                     out[nm].append(f"{rel}:{i + 1}")
     return out
@@ -509,7 +509,7 @@ def _tag_of_commits():
 
 def scan_git(names):
     """first and last commit that adds or removes a line holding the name, in the engine directories."""
-    out = _git("log", "--reverse", "--no-color", "-U0", "--format=@@C %H %cs", "-G", "STRATA_[A-Z0-9_]+", "-p", "--", *ENGINE_DIRS)
+    out = _git("log", "--reverse", "--no-color", "-U0", "--format=@@C %H %cs", "-G", "AORYU_[A-Z0-9_]+", "-p", "--", *ENGINE_DIRS)
     tagmap = _tag_of_commits()
     first, last = {}, {}
     cur = None
@@ -574,12 +574,12 @@ def render_page(entries):
         "",
         "<!-- Generated from terminal/data/settings-register.json by tools/settings_register.py --docs. Do not edit by hand; change the register. -->",
         "",
-        "The engine reads its settings from environment variables whose names start with `STRATA_`. The Terminal and the app choose what",
+        "The engine reads its settings from environment variables whose names start with `AORYU_`. The Terminal and the app choose what",
         "your hardware needs, so most people never set one. This page lists the ones meant for people: switches that are off until you",
         "turn them on, and switches that take a newer default back to the earlier behaviour. The other settings are for measuring and",
         "debugging and are kept in `terminal/data/settings-register.json`.",
         "",
-        "A number or a word is set like any environment variable, for example `STRATA_KVA=1`. In the Terminal, `strata launch --set NAME=value`",
+        "A number or a word is set like any environment variable, for example `AORYU_KVA=1`. In the Terminal, `aoryu launch --set NAME=value`",
         "puts it in the model's run configuration.",
         "",
         f"## Switches you can turn on ({len(optin)})",
@@ -605,12 +605,12 @@ def render_page(entries):
         out.append(f"| `{e['name']}` | {_kind(e)} | {_where(e)} | {e.get('since') or '-'} | {_doc_links(e)} |")
     out += [
         "",
-        "The K-quant parallel switches (`STRATA_KQP_PARALLEL` and `STRATA_KQP_CUDA` on NVIDIA) are on by default from 0.2.34 for the K-quant GGUF tiers of Qwen4 on an engine package built with the wide windows (its BUILD.json says `verify_max_t` 128 or",
+        "The K-quant parallel switches (`AORYU_KQP_PARALLEL` and `AORYU_KQP_CUDA` on NVIDIA) are on by default from 0.2.34 for the K-quant GGUF tiers of Qwen4 on an engine package built with the wide windows (its BUILD.json says `verify_max_t` 128 or",
         "more) and with the engine fix they wait for (its BUILD.json says `kqp_fix` 1 or more; a package without it gets no default). On NVIDIA they are for single chats and several chats at once (at most 32 requests together on a card under 32 GB, 64 from 32 GB) on an RTX 30, RTX 40 or RTX 50 class card (one setting per class in the Control), for the K-quant GGUF tiers only (turning them on yourself for a Compact / Balanced / Ultra tier can stop the engine when parallel chats start, fix planned), and a single chat also gets `--lookup-max-t 12`. Setting any of their",
         "names yourself, `=0` included, keeps the default out and nothing is added. Switching them off on a wide package is an explicit opt-out: the answers then differ numerically",
-        "from 0.2.33 at 12-row windows. `STRATA_LOOKUP_MAX_T=0` leaves out the lookup windows.",
-        "`STRATA_KQP_R9700` stays a switch you turn on: off by default in 0.2.34 (the release checks on the R9700 did not pass).",
-        "`STRATA_KQP_B70` is on by default on a Windows Intel Arc Pro B70 for the K-quant GGUF tiers, only with an engine package that has the fix (`kqp_fix`).",
+        "from 0.2.33 at 12-row windows. `AORYU_LOOKUP_MAX_T=0` leaves out the lookup windows.",
+        "`AORYU_KQP_R9700` stays a switch you turn on: off by default in 0.2.34 (the release checks on the R9700 did not pass).",
+        "`AORYU_KQP_B70` is on by default on a Windows Intel Arc Pro B70 for the K-quant GGUF tiers, only with an engine package that has the fix (`kqp_fix`).",
     ]
     ling = [e for e in launch_settings() if e.get("family") == "ling-3.2-air"]
     if ling:
@@ -618,7 +618,7 @@ def render_page(entries):
             "",
             f"## Ling-3.2-Air options ({len(ling)})",
             "",
-            "These are command-line options and variables of `strata launch` and setup, not engine variables. Nothing here is on unless you ask,",
+            "These are command-line options and variables of `aoryu launch` and setup, not engine variables. Nothing here is on unless you ask,",
             "except the thinking default (off) and the memory tier (chosen for your computer when you say `auto`).",
             "",
             "| Option | What it does | Kind | Status |",
@@ -633,7 +633,7 @@ def render_page(entries):
             "",
             f"## Qwen4-35B-A3B options ({len(q4)})",
             "",
-            "These are command-line options and variables of `strata launch` and setup, not engine variables. Nothing here is on unless you ask,",
+            "These are command-line options and variables of `aoryu launch` and setup, not engine variables. Nothing here is on unless you ask,",
             "except the build and the PLE table (chosen for your computer), pictures and the MTP sidecar (on by default; `--mtp off` and `--vision off` leave them out).",
             "The engine flags named here are provisional until the engine's own list is final.",
             "",

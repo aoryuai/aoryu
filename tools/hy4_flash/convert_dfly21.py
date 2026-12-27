@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Cleanroom converter: tencent/Hy4.1-flash DFly2.1 safetensors -> GGUF v3 (Q8_0 & optional BF16).
 
 Reads the single 1.704 GB DFly2.1 shard (`model-00132-of-00132.safetensors`) plus `config.json`
@@ -448,7 +448,7 @@ def convert_dfly21(
         raise RuntimeError(f"unconsumed source tensors: {unconsumed}")
 
     sha256 = writer.write(out_path)
-    # Round-trip structural verification with Strata's own GGUFFile reader
+    # Round-trip structural verification with Aoryu's own GGUFFile reader
     parsed = GGUFFile(out_path)
     assert parsed.metadata["general.architecture"] == "hy_v4_next_dfly"
     assert parsed.metadata[A + "schema_version"] == 2

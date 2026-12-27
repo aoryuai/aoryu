@@ -1,4 +1,4 @@
-export interface DownloadProgress {percent?:number;done_gb?:number;total_gb?:number;remaining_gb?:number;file?:string}
+﻿export interface DownloadProgress {percent?:number;done_gb?:number;total_gb?:number;remaining_gb?:number;file?:string}
 /** What the plan says is already on this computer (Control's plan: files_complete = every file whole at its pinned size, partly_downloaded = some file is there,
  *  download_left_gb = what is still to fetch). */
 export interface FilesHere{complete?:boolean|null;partly?:boolean|null;left?:number|null}
@@ -49,5 +49,5 @@ export function onboardingError(message:string){
  return {title:'Something needs your attention.',message,next:undefined,storage:false};
 }
 export function modelFolderLabel(path:string){
- return /[\\/]Documents[\\/]Strata[\\/]Models[\\/]?$/i.test(path)?'Documents / Strata / Models':path;
+ return /[\\/]Documents[\\/]Aoryu[\\/]Models[\\/]?$/i.test(path)?'Documents / Aoryu / Models':path;
 }

@@ -15,6 +15,7 @@ use aoryu_providers::catalog::ModelCatalog;
 use aoryu_providers::credentials::CredentialManager;
 use aoryu_providers::gateway::ApiGateway;
 use aoryu_tui::{FileChangeKind, SubmitRequest, TuiEvent, UiCommand};
+use crate::{parse_port_from_base_url, parse_host_from_base_url, endpoint_healthy, auto_start_runtime};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -271,6 +272,9 @@ async fn run_task_inner(
         let _ = events.send(ev);
     };
 
+    // Garante que um runtime local esteja servindo o modelo antes de tentar
+    // a requisicao: detecta se o endpoint responde e, se nao, sobe o llama-server
+    // automaticamente (sem exigir `aoryu models load` manual).
     let instance = cfg
         .default_instance()
         .cloned()
@@ -284,6 +288,25 @@ async fn run_task_inner(
             "Nenhum modelo padrÃ£o definido. Rode `aoryu models use <provedor/modelo>`.".into(),
         ));
     };
+    let base_url_str = instance.base_url.clone().unwrap_or_default();
+    if !base_url_str.is_empty() {
+        if let Some(port) = parse_port_from_base_url(&base_url_str) {
+            let host = parse_host_from_base_url(&base_url_str);
+            // Verifica se o endpoint esta saudavel; se nao, inicia llama-server automaticamente
+            if !endpoint_healthy(&host, port) {
+                eprintln!("[runtime local nao detectado em {host}:{port}; iniciando llama-server automaticamente…]");
+            }
+            match auto_start_runtime(&model_id, port, cfg).await {
+                Ok(()) => {
+                    eprintln!("[runtime pronto em {host}:{port}]");
+                }
+                Err(e) => {
+                    eprintln!("[falha ao iniciar runtime local: {e}]");
+                    eprintln!("[dica: rode `aoryu models load \"{model_id}\" --port {port}` manualmente ou configure um provedor remoto]");
+                }
+            }
+        }
+    }
     let creds = CredentialManager::new().map_err(|e| TaskFailure::Error(format!("Erro de credenciais: {e}")))?;
     let mut catalog = ModelCatalog::new();
     let _ = catalog.load_cache();

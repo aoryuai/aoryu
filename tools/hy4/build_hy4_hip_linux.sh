@@ -1,5 +1,5 @@
-#!/usr/bin/env bash
-# Build strata-hy4 (HIP, GGUF + legacy .strata) from source on Linux (GLIBC <= 2.35 compatible).
+﻿#!/usr/bin/env bash
+# Build aoryu-hy4 (HIP, GGUF + legacy .aoryu) from source on Linux (GLIBC <= 2.35 compatible).
 # Env:
 #   ROCM_PATH (default /opt/rocm)
 #   HY4_ARCH  (default "gfx1030;gfx1100;gfx1151;gfx1201" — RDNA2 + RDNA3 + RDNA3.5 UMA + RDNA4;
@@ -26,7 +26,7 @@ for c in "$Z"/common/*.c "$Z"/decompress/*.c; do
   [ "$o" -nt "$c" ] || "$CC" -O3 -DZSTD_DISABLE_ASM=1 -DXXH_NAMESPACE=ZSTD_ $INC -c "$c" -o "$o" &
   objs+=("$o")
 done
-for c in "$E/src/artifact/strata_reader.cpp" "$E/src/quant/sk_codecs.cpp" "$RUN/hy4_engram.cpp" "$RUN/hy4_cpu_k512.cpp"; do
+for c in "$E/src/artifact/aoryu_reader.cpp" "$E/src/quant/sk_codecs.cpp" "$RUN/hy4_engram.cpp" "$RUN/hy4_cpu_k512.cpp"; do
   o="$OUT/obj/$(basename "$c" .cpp).o"
   [ "$o" -nt "$c" ] || "$CXX" -std=c++20 -O3 -pthread $INC -c "$c" -o "$o" &
   objs+=("$o")
@@ -44,5 +44,5 @@ for c in "$RUN/mla_attn.hip.cpp" "$RUN/hy4_main.hip.cpp"; do
   objs+=("$o")
 done
 wait
-"$CXX" $OFFLOAD --rocm-path="$ROCM" "${objs[@]}" -L"$ROCM/lib" -Wl,-rpath,"$ROCM/lib" -lamdhip64 -lpthread -lm -o "$OUT/strata-hy4"
-echo "built $OUT/strata-hy4 (arch=$ARCH)"
+"$CXX" $OFFLOAD --rocm-path="$ROCM" "${objs[@]}" -L"$ROCM/lib" -Wl,-rpath,"$ROCM/lib" -lamdhip64 -lpthread -lm -o "$OUT/aoryu-hy4"
+echo "built $OUT/aoryu-hy4 (arch=$ARCH)"

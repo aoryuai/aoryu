@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Is decode at 56K limited by KV streaming? Raise --kv-resident to the whole context if it fits, and re-measure the same
 56K prompt. Writes one row; compare it with the 31.0 tok/s of the shipped 32,768-cell setting.
 
@@ -34,7 +34,7 @@ def main():
     cfg["log"] = "/tmp/kvresident.log"
     tmp = Path("/tmp/kvresident.json")
     tmp.write_text(json.dumps(cfg, indent=1))
-    proc = subprocess.Popen([sys.executable, str(ROOT / "serve" / "server.py"), "--engine", "strata", "--config",
+    proc = subprocess.Popen([sys.executable, str(ROOT / "serve" / "server.py"), "--engine", "aoryu", "--config",
                              str(tmp), "--port", str(port)], cwd=str(ROOT),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

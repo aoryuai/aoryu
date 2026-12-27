@@ -1,13 +1,13 @@
-//! `aoryu launch` / `aoryu monitor` / `aoryu status --url`: o fluxo do
-//! terminal do Strata (`strata launch`, `strata monitor`, `strata status
+﻿//! `aoryu launch` / `aoryu monitor` / `aoryu status --url`: o fluxo do
+//! terminal do Aoryu (`aoryu launch`, `aoryu monitor`, `aoryu status
 //! --url`) adaptado ao daemon AORYU.
 //!
 //! - `launch`: resolve modelo/provider configurados (ou `--model`), mostra/
 //!   executa o plano sem telas quando `--plan`/`--yes --no-tui`, sobe o daemon
-//!   se estiver fora do ar e imprime as URLs (web React em `/`, web do Strata
-//!   adaptada em `/strata/`).
+//!   se estiver fora do ar e imprime as URLs (web React em `/`, web do Aoryu
+//!   adaptada em `/aoryu/`).
 //! - `monitor`: painel de terminal (texto) sobre `GET /metrics` do daemon ou
-//!   de um servidor Strata — estado, tok/s, totais, hardware e requisições
+//!   de um servidor Aoryu — estado, tok/s, totais, hardware e requisições
 //!   recentes. `--once` um quadro; `--json` o JSON cru.
 
 use anyhow::Result;
@@ -39,7 +39,7 @@ pub async fn probe(base: &str) -> (bool, Value, Value) {
     (h_ok, health, status)
 }
 
-/// `aoryu status --url URL [--json]`: lê um daemon AORYU (ou servidor Strata).
+/// `aoryu status --url URL [--json]`: lê um daemon AORYU (ou servidor Aoryu).
 pub async fn cmd_status_url(url: &str, as_json: bool) -> Result<()> {
     let base = url.trim_end_matches('/');
     let (ok, _health, status) = probe(base).await;
@@ -76,7 +76,7 @@ pub async fn cmd_status_url(url: &str, as_json: bool) -> Result<()> {
             println!("Servindo: {eng}");
         }
     }
-    println!("Web:      {base}/        (AORYU)   {base}/strata/   (web do Strata adaptada)");
+    println!("Web:      {base}/        (AORYU)   {base}/aoryu/   (web do Aoryu adaptada)");
     println!("APIs:     {base}/v1/chat/completions  {base}/v1/messages  {base}/metrics");
     Ok(())
 }
@@ -161,7 +161,7 @@ pub async fn cmd_launch(opts: LaunchOpts) -> Result<()> {
     }
 
     // Modelo pedido (opcional): resolve no catálogo; desconhecido avisa com
-    // sugestões, nunca bloqueia (mesma regra do `strata launch`).
+    // sugestões, nunca bloqueia (mesma regra do `aoryu launch`).
     let requested = opts.model.clone().or_else(|| opts.family.clone());
     let mut chosen: Option<(String, String)> = None;
     if let Some(req) = &requested {
@@ -185,7 +185,7 @@ pub async fn cmd_launch(opts: LaunchOpts) -> Result<()> {
         println!("aoryu launch — plano (nada será alterado):");
         println!("  1. daemon em {base} (API + web; se estiver fora do ar: `aoryu daemon start`)");
         println!("  2. web AORYU:      {base}/");
-        println!("  3. web do Strata:  {base}/strata/");
+        println!("  3. web do Aoryu:  {base}/aoryu/");
         println!("  4. modelo:         {p_default}/{m_default}{}", if chosen.is_some() { " (pedido via --model; rode com --yes para gravar como padrão)" } else { " (padrão da config)" });
         println!("  5. ferramentas:    aoryu connect <opencode|codex|claude-code|omp|pi|hermes|openclaw>");
         println!("  6. monitor:        aoryu monitor --url {base}");
@@ -234,15 +234,15 @@ pub async fn cmd_launch(opts: LaunchOpts) -> Result<()> {
 
     println!("\nAORYU pronto:");
     println!("  Web AORYU:        {base}/");
-    println!("  Web (Strata):     {base}/strata/");
+    println!("  Web (Aoryu):     {base}/aoryu/");
     println!("  OpenAI-compat:    {base}/v1/chat/completions");
     println!("  Anthropic-compat: {base}/v1/messages");
-    println!("  Monitor web:      {base}/strata/web/monitor.html");
+    println!("  Monitor web:      {base}/aoryu/web/monitor.html");
     println!("  Monitor terminal: aoryu monitor");
     println!("  Conectar apps:    aoryu connect opencode");
 
     if opts.open {
-        open_url(&format!("{base}/strata/"));
+        open_url(&format!("{base}/aoryu/"));
     }
     let _ = opts.no_tui;
     Ok(())

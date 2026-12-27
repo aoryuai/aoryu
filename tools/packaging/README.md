@@ -1,4 +1,4 @@
-# Strata packaging: targets, recipes and locks
+﻿# Aoryu packaging: targets, recipes and locks
 
 This page is for developers who build the desktop app, the Terminal archive and the engine packages. To install AORYU, use the workspace README at the repository root. It describes the AORYU packaging/tooling layout in this workspace.
 How packages are signed and published is in [UPDATES.md](UPDATES.md), and the package format is in [ENGINE-COMPONENT.md](ENGINE-COMPONENT.md).
@@ -24,13 +24,13 @@ Each row is an OS, CPU ABI and backend. A row is `qualified` only after the acce
 
 | Target | App artifact | Engine package recipe | Status |
 | --- | --- | --- | --- |
-| `macos-arm64-metal` | `.app` and `.dmg` (Tauri) | Metal package recipe (`packaging/build_vision_mac.sh`) | Strata-origin recipe; adapt before use in AORYU releases. |
+| `macos-arm64-metal` | `.app` and `.dmg` (Tauri) | Metal package recipe (`packaging/build_vision_mac.sh`) | Aoryu-origin recipe; adapt before use in AORYU releases. |
 | `darwin-arm64` Terminal | self-contained `.tar.gz` | any | Built and verified. Runs from a moved directory with no system Python. |
 | `windows-x86_64-cuda` | NSIS `.exe` (Tauri) | `cuda13` and `cuda12` | Built and tested on a Windows PC with an NVIDIA card: silent install with a System32-only PATH, a real model, an agent chat. |
-| `windows-x86_64-hip` | NSIS `.exe` (Tauri) | `tools/hip/build_windows.bat` | Strata-origin recipe; validate on target hardware before publishing. |
+| `windows-x86_64-hip` | NSIS `.exe` (Tauri) | `tools/hip/build_windows.bat` | Aoryu-origin recipe; validate on target hardware before publishing. |
 | `linux-x86_64-cuda` | AppImage (Tauri) | `packaging/build_cuda_linux.sh`, built in a glibc 2.35 chroot | `cuda13` built and tested on RTX 3060 and RTX A4000 (app in the browser, a real model, a picture). `cuda12` built. |
 | `linux-x86_64-hip` | AppImage (Tauri) | `packaging/build_hip_linux.sh` | `rx9070` (gfx1200 / gfx1201) built and tested on a Radeon AI PRO R9700. `rx7900` (gfx1100 / 1101 / 1102) built, not run on an RX 7000 card. `rx6000` (gfx1030 / 1031) built, not tested on a real RX 6000 card. |
-| `linux-aarch64-cuda` | none (no AppImage for arm64) | `packaging/build_cuda_linux_aarch64.sh`, built on DGX Spark (`cuda13`, `sm_121`) | Strata-origin recipe; validate on target hardware before publishing. |
+| `linux-aarch64-cuda` | none (no AppImage for arm64) | `packaging/build_cuda_linux_aarch64.sh`, built on DGX Spark (`cuda13`, `sm_121`) | Aoryu-origin recipe; validate on target hardware before publishing. |
 | `linux-x86_64-sycl` | none | `packaging/build_sycl_linux.sh` (one JIT package for Alchemist and Battlemage) | Engine package built and tested on an Arc A750. Battlemage is supported and untested by us. |
 | `windows-x86_64-sycl` | none | none | Gated. No native Windows SYCL path exists upstream. |
 | `macos-x86_64-*` | none | none | Unsupported. The macOS engine is Apple Silicon only. |
@@ -50,7 +50,7 @@ app/desktop/scripts/fetch-node.sh --check         # verify what is installed
 ```
 
 The script refuses an archive whose SHA-256 differs from the digest recorded for that target. The digests come from nodejs.org's
-`SHASUMS256.txt` for the pinned version. To bump the version, change `STRATA_NODE_VERSION`, add the new digests and run `--check`.
+`SHASUMS256.txt` for the pinned version. To bump the version, change `AORYU_NODE_VERSION`, add the new digests and run `--check`.
 `fetch-node.ps1` is the Windows equivalent.
 
 ## Desktop app
@@ -59,27 +59,27 @@ The script refuses an archive whose SHA-256 differs from the digest recorded for
 cd app/desktop
 ./scripts/fetch-node.sh                                                      # the sidecar (once)
 npm install --prefix ../host && npm --prefix ../host run build                # the UI
-cargo tauri build --bundles app                                              # macOS: Strata.app
+cargo tauri build --bundles app                                              # macOS: Aoryu.app
 ./scripts/make-dmg.sh                                                        # macOS DMG (headless; Tauri's default step needs a Finder session)
 cargo tauri build --bundles nsis                                             # Windows, on Windows: per-user NSIS installer
 cargo tauri build --bundles appimage deb                                     # Linux, on Linux
 ```
 
 The Windows installer is per-user and needs no elevation (`installMode: currentUser` in `tauri.conf.json`). Models, profiles and
-sessions live outside the install directory (`~/.strata` and the platform state directories), so uninstalling the app does not remove them.
+sessions live outside the install directory (`~/.aoryu` and the platform state directories), so uninstalling the app does not remove them.
 
 Build boxes build without a signing key: the default `tauri.conf.json` has `createUpdaterArtifacts: false`. Signing happens on the
 release PC ([UPDATES.md](UPDATES.md#releasing)).
 
-## Strata Control and the engine in the installed app
+## Aoryu Control and the engine in the installed app
 
 The installer carries Control, and on a Mac the Metal engine too. Neither fetches anything when it runs.
 
 **Control** (`<install>/control`, built by `app/desktop/scripts/stage-control.py`) is the same bundle as the Terminal archive:
-the pinned CPython 3.12.15, the hash-locked wheels, `strata_control`, `strata_cli` and `serve`, plus a `BUNDLE.json` with the
-interpreter and lock digests. The host finds it beside itself or through `STRATA_CONTROL_DIR`, runs it on its own interpreter
-(`PYTHONNOUSERSITE=1`, no `PYTHONHOME` or `PYTHONPATH`) and starts a model with `strata profile create|use-config` and
-`strata runtime start`. The engine then runs under the owner runtime (loopback TCP and a 256-bit token on Windows, a private
+the pinned CPython 3.12.15, the hash-locked wheels, `aoryu_control`, `aoryu_cli` and `serve`, plus a `BUNDLE.json` with the
+interpreter and lock digests. The host finds it beside itself or through `AORYU_CONTROL_DIR`, runs it on its own interpreter
+(`PYTHONNOUSERSITE=1`, no `PYTHONHOME` or `PYTHONPATH`) and starts a model with `aoryu profile create|use-config` and
+`aoryu runtime start`. The engine then runs under the owner runtime (loopback TCP and a 256-bit token on Windows, a private
 socket elsewhere; a Job Object or process group; leases), and a second client such as the Terminal can attach to the same instance.
 
 The app starts each engine with `runtime start --die-with-pid <host>`, so the engine ends with the host. The host ends with the shell
@@ -89,24 +89,24 @@ the open window. One app can run several engines (profiles `app-1`, `app-2`, ...
 **The engine.** The Windows and Linux installers carry no engine. On the first start the app shows the engine for the card with its size
 and one Download button (with progress and resume), or installs an engine file the person already has ("I already have the file").
 The Mac dmg keeps its small Metal engine in `<install>/engine-bundle/<package folder>`. Either way the engine ends up in the per-user
-component folder, after the package is checked against its manifest (`%LOCALAPPDATA%\Strata\components`, `$XDG_DATA_HOME/strata/components`, or `STRATA_COMPONENTS_DIR`),
-where Control finds it like any engine that `strata update` installed:
+component folder, after the package is checked against its manifest (`%LOCALAPPDATA%\Aoryu\components`, `$XDG_DATA_HOME/aoryu/components`, or `AORYU_COMPONENTS_DIR`),
+where Control finds it like any engine that `aoryu update` installed:
 
     components/engine/<version>-<platform>-<backend>[-<variant>]/
         engine-component.json     the manifest (see ENGINE-COMPONENT.md)
-        strata[.exe]  *.dll | *.so   the binary and the GPU runtime libraries beside it
+        aoryu[.exe]  *.dll | *.so   the binary and the GPU runtime libraries beside it
 
-A run config names it as `"exe": "component:strata-engine"`. At start, `strata_control/engine_component.py` picks the package for this PC
-(platform, then the backend its GPU needs, found with nvidia-smi, rocminfo or sycl-ls, or `STRATA_ENGINE_BACKEND`), checks every
+A run config names it as `"exe": "component:aoryu-engine"`. At start, `aoryu_control/engine_component.py` picks the package for this PC
+(platform, then the backend its GPU needs, found with nvidia-smi, rocminfo or sycl-ls, or `AORYU_ENGINE_BACKEND`), checks every
 file's size and SHA-256 and puts the package folder first on the library path. A mismatch is `EngineIntegrityError` and nothing starts.
 
-When no package matches, `strata serve` ends with exit 5 and "No engine for this PC was found". It never fetches. Before that point
-everything is a warning: `strata launch` says it could not find an engine, asks whether to go on, downloads the model and ends with
+When no package matches, `aoryu serve` ends with exit 5 and "No engine for this PC was found". It never fetches. Before that point
+everything is a warning: `aoryu launch` says it could not find an engine, asks whether to go on, downloads the model and ends with
 the next step (exit 0, nothing started). The app shows the same warning with an "Update engine" button in Settings.
 `packaging/package_engine.py` makes a local package from a build folder.
 
-**No acquisition at run time.** `STRATA_NO_ACQUIRE=1` (set by the Tauri shell for the host, and by the host for Control) makes
-`strata_control/acquisition.py` refuse pip, downloads and compiles. On the host side `server/acquisition.mjs` refuses the llama.cpp
+**No acquisition at run time.** `AORYU_NO_ACQUIRE=1` (set by the Tauri shell for the host, and by the host for Control) makes
+`aoryu_control/acquisition.py` refuse pip, downloads and compiles. On the host side `server/acquisition.mjs` refuses the llama.cpp
 and cloudflared fetches (a connector placed in `components/cloudflared/` is used as it is). Models the user chooses to download are a
 separate, explicit action. `app/host/tests/no-acquire.test.mjs` fails on any outbound request or installer process.
 `app/desktop/scripts/installed-flow.mjs` drives an installed app end to end.
@@ -119,7 +119,7 @@ The Terminal bundles a private Python and its dependencies for `windows-x86_64`,
 - The interpreter is python-build-standalone CPython 3.12.15, digest-checked at build time.
 - Packages come from `packaging/locks/runtime-<target>-cp312.txt` and are installed with
   `pip install --require-hashes --no-deps --only-binary=:all:` at build time only. `lock_wheels.py` makes the lock; review its diff when a pin changes.
-- Wrappers: `bin/strata.cmd` and `bin/strata-direct.ps1` on Windows (never a `strata.ps1`: PowerShell would run it before `strata.cmd`, and the default execution policy refuses it), `bin/strata` on POSIX. `START-HERE.bat`, `SETUP.bat`, `UPDATE.bat`, `setup.sh`
+- Wrappers: `bin/aoryu.cmd` and `bin/aoryu-direct.ps1` on Windows (never a `aoryu.ps1`: PowerShell would run it before `aoryu.cmd`, and the default execution policy refuses it), `bin/aoryu` on POSIX. `START-HERE.bat`, `SETUP.bat`, `UPDATE.bat`, `setup.sh`
   and `update.sh` use a `python/` folder beside them when there is one.
 - `smoke_terminal.py <archive>` extracts an archive into a clean environment (a path with a space, a PATH with no Python) and runs
   `--version`, `doctor`, `profile list`, `install` and `serve --engine mock`.

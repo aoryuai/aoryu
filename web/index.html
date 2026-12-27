@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
@@ -10,7 +10,7 @@
     <script>
       // Set the saved appearance before CSS and logo images are painted.
       try {
-        const saved = JSON.parse(localStorage.getItem('aoryu.prefs.v2') || localStorage.getItem('strata.prefs.v2') || localStorage.getItem('strata.prefs.v1') || '{}');
+        const saved = JSON.parse(localStorage.getItem('aoryu.prefs.v2') || localStorage.getItem('aoryu.prefs.v2') || localStorage.getItem('aoryu.prefs.v1') || '{}');
         const choice = saved.theme ?? 'system';
         const theme = choice === 'dark' || (choice === 'system' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
         document.documentElement.dataset.theme = theme;

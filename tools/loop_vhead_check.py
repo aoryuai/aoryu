@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """tools/loop_vhead_check.py - which GDN value-head order a looped-Qwen LoRA needs on the llama.cpp GGUF.
 
     python tools/loop_vhead_check.py --cache DIR       (needs numpy; downloads about 200 MB by HTTP range)
@@ -8,7 +8,7 @@ original BF16 checkpoint, and both published adapters' core_steps.0 LoRAs. It th
   A. checks that the GGUF holds value heads TILED (llama.cpp's _reorder_v_heads), the F32 tensors exactly;
   B. runs one GDN layer over 12 random tokens: the HF math (grouped heads, LoRA as trained) against the engine's
      (tiled weights, key head v % HK) with the LoRA reordered (loop_adapter.cu's default) and as-is
-     (STRATA_LOOP_VHEAD_ORDER=asis, the upload before the fix);
+     (AORYU_LOOP_VHEAD_ORDER=asis, the upload before the fix);
   C. checks the map in loop_adapter.cu's vhead_reorder() against the converter's permutation.
 See docs/LOOPED_ADAPTER.md, "GDN value-head order".
 """

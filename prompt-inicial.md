@@ -1,4 +1,4 @@
-# AORYU AI — MASTER ENGINEERING PROMPT
+﻿# AORYU AI — MASTER ENGINEERING PROMPT
 ## Plataforma autônoma de IA, multi-provider, multi-modelo, agentes inteligentes e engenharia de software
 
 **Versão do documento:** 2.0  
@@ -460,7 +460,7 @@ Integre:
 
 - llama.cpp.
 - Ollama.
-- Strata.
+- Aoryu.
 - LM Studio.
 - vLLM.
 - SGLang.
@@ -1053,7 +1053,7 @@ MODELS
 └── LOCAL
     ├── llama.cpp
     ├── Ollama
-    ├── Strata
+    ├── Aoryu
     └── LM Studio
 ```
 
@@ -1279,14 +1279,14 @@ Priorize:
 
 - llama.cpp.
 - Ollama.
-- Strata.
+- Aoryu.
 - LM Studio.
 - vLLM.
 - SGLang.
 - LocalAI.
 - Outros runtimes documentados.
 
-O Strata deverá possuir um adaptador próprio baseado na API, protocolo, CLI e capacidades efetivamente disponíveis na versão instalada.
+O Aoryu deverá possuir um adaptador próprio baseado na API, protocolo, CLI e capacidades efetivamente disponíveis na versão instalada.
 
 Não invente endpoints.
 
@@ -2392,7 +2392,7 @@ Resultado: lista dinâmica de modelos.
 
 - llama.cpp.
 - Ollama.
-- Strata.
+- Aoryu.
 - LM Studio.
 - vLLM.
 - Detecção.

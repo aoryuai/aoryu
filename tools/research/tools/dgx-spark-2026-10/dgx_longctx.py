@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Coverage past 32K: one 60K-token prompt on the 64K-context configuration, with a hidden code, so the run measures prompt
 throughput at that length and checks recall in the same request.
 
@@ -35,7 +35,7 @@ def main():
     cfg["log"] = "/tmp/long-context.log"
     tmp = Path("/tmp/long-context.json")
     tmp.write_text(json.dumps(cfg, indent=1))
-    proc = subprocess.Popen([sys.executable, str(ROOT / "serve" / "server.py"), "--engine", "strata", "--config",
+    proc = subprocess.Popen([sys.executable, str(ROOT / "serve" / "server.py"), "--engine", "aoryu", "--config",
                              str(tmp), "--port", str(port)], cwd=str(ROOT),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

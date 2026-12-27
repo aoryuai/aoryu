@@ -1,7 +1,7 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Check that no code reachable on an AVX2-only CPU can contain wider-ISA instructions (#795).
 
-Strata compiles a few translation units for AVX-512 (expert.cpp, iq_avx512.cpp) and some for AVX2 + AVX-VNNI
+Aoryu compiles a few translation units for AVX-512 (expert.cpp, iq_avx512.cpp) and some for AVX2 + AVX-VNNI
 (q2_avx2.cpp, iq_avx2.cpp); the engine picks them at run time.  Two things go wrong when that is done carelessly,
 and both end in an illegal instruction on the CPU that lacks the feature:
 
@@ -15,7 +15,7 @@ GFNI / SHA instruction, and fails unless the function is one of the kernels mean
 check: internal linkage (anonymous namespace) or a named public kernel entry point below, defined in a wide-ISA
 object file, and not a weak / COMDAT symbol.  MSVC's own auto-vectorizer guard (`cmp [__isa_available], 6`) is accepted.
 
-  Linux : check_isa_guard.py libstrata_kernels_cpu.a  (needs objdump and nm from binutils)
+  Linux : check_isa_guard.py libaoryu_kernels_cpu.a  (needs objdump and nm from binutils)
   Windows: check_isa_guard.py EXE --map EXE.map      (link with /MAP; needs `pip install capstone pefile`)
 
 Exit 0 = clean, 1 = a violation, 77 = cannot run here (tools missing; ctest SKIP_RETURN_CODE).
@@ -25,9 +25,9 @@ Exit 0 = clean, 1 = a violation, 77 = cannot run here (tools missing; ctest SKIP
 import os as _os
 _ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 _IS_AORYU = _os.path.isdir(_os.path.join(_ROOT, 'crates', 'aoryu-core')) and not _os.path.isdir(_os.path.join(_ROOT, 'engine', 'cuda'))
-if _IS_AORYU and '--force-strata' not in __import__('sys').argv:
-    print('N/A: this Strata-engine-specific tool does not apply to the AORYU (Rust) workspace.')
-    print('Pass --force-strata to run anyway.')
+if _IS_AORYU and '--force-aoryu' not in __import__('sys').argv:
+    print('N/A: this Aoryu-engine-specific tool does not apply to the AORYU (Rust) workspace.')
+    print('Pass --force-aoryu to run anyway.')
     raise SystemExit(0)
 # --- end guard ---
 
@@ -50,8 +50,8 @@ WIDE_PUBLIC = {
     "act_quant_q8_1_avx2", "q8k_quant_avx2", "kq256_gu_rows", "kq256_rows", "bf16_rows_dot_multi",
     "kq512_gu_rows", "kq512_rows",   # UD-Q4_K_XL's AVX-512 VNNI rows (native_expert.cpp: behind cpu_avx512_ok() and kq512_ok)
     "tq_rows_avx512", "q50_512_down_rows", "iq512_fused_gu_rows", "iq512_reference_gu_rows", "iq512x_rows",                        # trellis rows (tq_cpu.cpp: behind cpu_avx512_ok())
-    "i8_cpu_avx512_quantize", "i8_cpu_avx512_expert", "i8_cpu_avx512_expert_wide",   # STRATA_RDNA23's int8 CPU expert (prefill.cpp: behind i8_cpu_avx512_supported, native_expert.cpp)
-    "r23_avx512_transpose_vec", "r23_avx512_dot_rows", "r23_avx512_fwht128_transpose",   # q4lite's STRATA_RDNA23 CPU pool (q4_moe_cpu_rdna23.cpp: behind rdna23_avx512_supported)
+    "i8_cpu_avx512_quantize", "i8_cpu_avx512_expert", "i8_cpu_avx512_expert_wide",   # AORYU_RDNA23's int8 CPU expert (prefill.cpp: behind i8_cpu_avx512_supported, native_expert.cpp)
+    "r23_avx512_transpose_vec", "r23_avx512_dot_rows", "r23_avx512_fwht128_transpose",   # q4lite's AORYU_RDNA23 CPU pool (q4_moe_cpu_rdna23.cpp: behind rdna23_avx512_supported)
     "vnni_kernels",   # Hy4-Flash GGUF AVX-512 VNNI row kernels (own_rows_vnni.cpp: behind own_rows.cpp cpuid probe)
     "store_block", "store_block_hi", "rows_gemm", "rows_gemm_gguf",   # Hy4-Flash AVX-512 k512 kernels (hy4_cpu_k512.cpp: behind hy4_cpu_experts.cpp cpuid probe)
 }
@@ -97,7 +97,7 @@ def judge(name, obj, wide_text, guarded, weak, is_elf):
 
 # ---------------------------------------------------------------- ELF
 def run_elf(path):
-    """An archive (libstrata_kernels_cpu.a), an object or a linked binary.  Give it the archive: a linked binary also
+    """An archive (libaoryu_kernels_cpu.a), an object or a linked binary.  Give it the archive: a linked binary also
     holds ggml-cpu, which a Linux source build compiles for the build machine (-march=native) on purpose."""
     for tool in ("objdump", "nm"):
         if shutil.which(tool) is None:

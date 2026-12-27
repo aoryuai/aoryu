@@ -1,4 +1,4 @@
-import { tr } from '../lib/i18n';
+﻿import { tr } from '../lib/i18n';
 import { useRef, useState } from 'react';
 import { Btn, Dialog, Icon } from './ui';
 import { FloatingMenu } from './FloatingMenu';
@@ -7,7 +7,7 @@ type Preset = {
     name: string;
     values: Record<string, any>;
 };
-const key = 'strata.native-presets.v1';
+const key = 'aoryu.native-presets.v1';
 export function NativePresets({ values, onApply }: {
     values: Record<string, any>;
     onApply: (value: Record<string, any>) => void;

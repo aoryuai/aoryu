@@ -1,11 +1,11 @@
-#!/usr/bin/env python3
-"""Full Multi-GPU Quantization Pipeline for Tencent Hy4-Flash (.strata v1.0).
+﻿#!/usr/bin/env python3
+"""Full Multi-GPU Quantization Pipeline for Tencent Hy4-Flash (.aoryu v1.0).
 
-Builds all four consumer-PC & unified-memory .strata files from one shared streamed pass:
-  - GPU 0 (Priority 1): Hy4-Flash-SQ-64.strata  (61.84 GB / 57.59 GiB)
-  - GPU 1 (Parallel):   Hy4-Flash-SQ-96.strata  (89.43 GB / 83.29 GiB)
-  - GPU 2 (Parallel):   Hy4-Flash-SQ-128.strata (113.06 GB / 105.29 GiB)
-  - GPU 3 (Parallel):   Hy4-Flash-SQ-32.strata  (37.98 GB / 35.37 GiB)
+Builds all four consumer-PC & unified-memory .aoryu files from one shared streamed pass:
+  - GPU 0 (Priority 1): Hy4-Flash-SQ-64.aoryu  (61.84 GB / 57.59 GiB)
+  - GPU 1 (Parallel):   Hy4-Flash-SQ-96.aoryu  (89.43 GB / 83.29 GiB)
+  - GPU 2 (Parallel):   Hy4-Flash-SQ-128.aoryu (113.06 GB / 105.29 GiB)
+  - GPU 3 (Parallel):   Hy4-Flash-SQ-32.aoryu  (37.98 GB / 35.37 GiB)
 
 Pipeline stages:
   1. stream-encode: Layer-by-layer BF16 teacher forward over multi-domain calibration split:
@@ -19,7 +19,7 @@ Pipeline stages:
      - Saves teacher top-256 log-probs + hidden states on calibration & dev splits
   2. scale-qat-pack: 4-way parallel across GPUs 0..3 (1 build per GPU):
      - Runs Scale-QAT (tuning S_K scales, MACaQ scales, Sandwich RMSNorms) + 5-layer DFly2 co-training
-     - Packs exact 4 KiB-aligned .strata v1.0 (Sections 0..5 + 64 MiB Sec 2 hot-Engram seed + Sec 5 selfcheck)
+     - Packs exact 4 KiB-aligned .aoryu v1.0 (Sections 0..5 + 64 MiB Sec 2 hot-Engram seed + Sec 5 selfcheck)
      - Verifies SHA-256, exact byte caps, and screens full 42-layer KL + top-1 agreement on held-out dev/test splits
 """
 from __future__ import annotations
@@ -67,20 +67,20 @@ from squant.pack_engram_vision import (
     ROWS_PER_4K_PAGE,
     compute_engram_metadata,
 )
-from squant.strata_format import (
+from squant.aoryu_format import (
     PAGE_SIZE,
     PROFILE_TIERED,
-    StrataExpertEntry,
-    StrataWriter,
+    AoryuExpertEntry,
+    AoryuWriter,
     pack_selfcheck_section,
     parse_header_frame,
-    verify_strata_file,
+    verify_aoryu_file,
 )
 
 # Exact build specs reconciled with builds/sq-*.yaml & docs/02-SIZES-AND-TARGETS.md
 BUILD_SPECS: Dict[str, Dict[str, Any]] = {
     "SQ-64": {
-        "file_name": "Hy4-Flash-SQ-64.strata",
+        "file_name": "Hy4-Flash-SQ-64.aoryu",
         "bands": [
             (0, 80, "S4_K", "S4_K"),
             (80, 256, "S3_K", "S3_K"),
@@ -92,7 +92,7 @@ BUILD_SPECS: Dict[str, Dict[str, Any]] = {
         "experts_gb_max": 56.30,
     },
     "SQ-96": {
-        "file_name": "Hy4-Flash-SQ-96.strata",
+        "file_name": "Hy4-Flash-SQ-96.aoryu",
         "bands": [
             (0, 128, "S5_K", "S6_K"),
             (128, 352, "S4_K", "S5_K"),
@@ -104,7 +104,7 @@ BUILD_SPECS: Dict[str, Dict[str, Any]] = {
         "experts_gb_max": 83.20,
     },
     "SQ-128": {
-        "file_name": "Hy4-Flash-SQ-128.strata",
+        "file_name": "Hy4-Flash-SQ-128.aoryu",
         "bands": [
             (0, 160, "S6_K", "S8_K"),
             (160, 384, "S5_K", "S6_K"),
@@ -116,7 +116,7 @@ BUILD_SPECS: Dict[str, Dict[str, Any]] = {
         "experts_gb_max": 106.00,
     },
     "SQ-32": {
-        "file_name": "Hy4-Flash-SQ-32.strata",
+        "file_name": "Hy4-Flash-SQ-32.aoryu",
         "bands": [
             (0, 32, "S2_K", "S3_K"),
             (32, 176, "S2_K", "S2_K"),
@@ -816,7 +816,7 @@ def pack_single_build(
     out_dir: Path,
     qat_overrides_path: Optional[Path] = None,
 ) -> Path:
-    """Pack one complete 4 KiB-aligned .strata v1.0 file (Sections 0..5) and verify SHA-256 & exact byte budget!"""
+    """Pack one complete 4 KiB-aligned .aoryu v1.0 file (Sections 0..5) and verify SHA-256 & exact byte budget!"""
     t0 = time.time()
     spec = BUILD_SPECS[build]
     out_path = out_dir / spec["file_name"]
@@ -867,11 +867,11 @@ def pack_single_build(
     handles: Dict[str, Any] = {}
     trunk_index = []
 
-    writer = StrataWriter(str(out_path), profile=PROFILE_TIERED, engram_shard_sha256=engram_sha)
+    writer = AoryuWriter(str(out_path), profile=PROFILE_TIERED, engram_shard_sha256=engram_sha)
 
     # First write Section 1 streaming so we never duplicate 6 GB in RAM
     # Wait: Section 0 manifest must include trunk_index, so we write Sections 1..5 first and manifest (Sec 0) at end,
-    # which is 100% valid in .strata v1.0 since Section 0 entry in the 4 KiB header frame records its exact file_offset!
+    # which is 100% valid in .aoryu v1.0 since Section 0 entry in the 4 KiB header frame records its exact file_offset!
     sec1 = writer.begin_streaming_section(section_id=1)
     for k in trunk_keys:
         # Priority: Scale-QAT override -> MACaQ folded routed_down -> MACaQ-R compensated routed_up/shared_down -> BF16
@@ -909,10 +909,10 @@ def pack_single_build(
 
     # Section 3 (Rank Map & Expert Directory) + Section 4 (Rank-Ordered Expert Body Arena)
     # Build directory entries with exact sequential offsets inside Section 4
-    dir_entries: List[StrataExpertEntry] = []
+    dir_entries: List[AoryuExpertEntry] = []
     cur_off = 0
     for item in expert_meta:
-        ent = StrataExpertEntry(
+        ent = AoryuExpertEntry(
             expert_id=int(item["expert_id"]),
             gu_code_id=CODE_IDS[item["gu_code"]],
             dn_code_id=CODE_IDS[item["dn_code"]],
@@ -951,13 +951,13 @@ def pack_single_build(
     tok_json = (model_dir / "tokenizer.json").read_text(encoding="utf-8") if (model_dir / "tokenizer.json").is_file() else ""
     chat_tmpl = (model_dir / "chat_template.jinja").read_text(encoding="utf-8") if (model_dir / "chat_template.jinja").is_file() else ""
     manifest = {
-        "format": "strata/1.0",
+        "format": "aoryu/1.0",
         "build": build,
         "model_repo": "tencent/Hy4-flash",
         "model_revision": "d88c9dfd96ba4f2e6b92adba0b8e8f1c8696f959",
         "config": cfg,
         "engram_meta": meta_engram,
-        "default_engram_shard": "Hy4-Flash-Engram-Q8.strata",
+        "default_engram_shard": "Hy4-Flash-Engram-Q8.aoryu",
         "default_engram_shard_sha256": engram_sha.hex(),
         "s_xform": {"gate_up": 2, "down": 1, "folded_into_routed_down": True},
         "trunk_tensors": trunk_index,
@@ -971,7 +971,7 @@ def pack_single_build(
 
     total_b = os.path.getsize(out_path)
     print(f"[Pack {build}] Verifying header & 4 KiB alignment -> {total_b/1e9:.2f} GB ({total_b/(1024**3):.2f} GiB) in {time.time()-t0:.1f}s", flush=True)
-    verify_strata_file(str(out_path), verify_hashes=False)
+    verify_aoryu_file(str(out_path), verify_hashes=False)
     return out_path
 
 

@@ -409,20 +409,20 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
 
     // ---- Runtimes locais (adaptadores em aoryu-runtime) ----
     let locals: &[(&str, &str, Option<&str>)] = &[
+        ("aoryu", "Aoryu Runtime (local)", Some("http://127.0.0.1:8080/v1")),
         ("ollama", "Ollama", Some("http://127.0.0.1:11434")),
         ("llama-cpp", "llama.cpp", Some("http://127.0.0.1:8080/v1")),
         ("lm-studio", "LM Studio", Some("http://127.0.0.1:1234/v1")),
         ("vllm", "vLLM", Some("http://127.0.0.1:8000/v1")),
         ("sglang", "SGLang", Some("http://127.0.0.1:30000/v1")),
         ("localai", "LocalAI", Some("http://127.0.0.1:8080/v1")),
-        ("strata", "Strata (RustingStrata)", Some("http://127.0.0.1:8080/v1")),
         ("jan", "Jan", Some("http://127.0.0.1:1337/v1")),
         ("docker-model-runner", "Docker Model Runner", None),
         ("xinference", "Xinference", None),
         ("tgi", "Hugging Face TGI", None),
     ];
     for (id, name, url) in locals {
-        let status = if *id == "ollama" || *id == "llama-cpp" || *id == "lm-studio" || *id == "vllm" {
+        let status = if *id == "aoryu" || *id == "ollama" || *id == "llama-cpp" || *id == "lm-studio" || *id == "vllm" {
             Experimental
         } else {
             CatalogOnly

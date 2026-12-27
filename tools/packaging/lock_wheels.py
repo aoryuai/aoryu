@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Write the hash-pinned runtime lock of one terminal target.
 
 The terminal archive installs its Python packages from `packaging/locks/runtime-<target>-cp312.txt` with
@@ -93,7 +93,7 @@ def _dropped_for_target(target: str) -> set[str]:
 
 def build_lock(target: str) -> str:
     spec = TARGETS[target]
-    with tempfile.TemporaryDirectory(prefix="strata-lock-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="aoryu-lock-") as tmp:
         cmd = [sys.executable, "-m", "pip", "download", "--quiet", "--only-binary=:all:",
                "--python-version", PYTHON, "--implementation", "cp", "--abi", ABI, "-d", tmp]
         for p in spec["platforms"]:

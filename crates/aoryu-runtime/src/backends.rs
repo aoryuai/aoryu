@@ -1,4 +1,4 @@
-//! Backends de runtime local baseados em APIs públicas documentadas.
+﻿//! Backends de runtime local baseados em APIs públicas documentadas.
 
 use aoryu_core::{AoryuError, ModelInfo, Result};
 use async_trait::async_trait;
@@ -13,7 +13,7 @@ pub enum RuntimeKind {
     Vllm,
     Sglang,
     LocalAi,
-    Strata,
+    Aoryu,
     Unknown,
 }
 
@@ -26,7 +26,7 @@ impl RuntimeKind {
             RuntimeKind::Vllm => "vllm",
             RuntimeKind::Sglang => "sglang",
             RuntimeKind::LocalAi => "localai",
-            RuntimeKind::Strata => "strata",
+            RuntimeKind::Aoryu => "aoryu",
             RuntimeKind::Unknown => "unknown",
         }
     }
@@ -38,7 +38,7 @@ impl RuntimeKind {
             RuntimeKind::Vllm => 8000,
             RuntimeKind::Sglang => 30000,
             RuntimeKind::LocalAi => 8080,
-            RuntimeKind::Strata => 0,
+            RuntimeKind::Aoryu => 0,
             RuntimeKind::Unknown => 0,
         }
     }
@@ -50,7 +50,7 @@ impl RuntimeKind {
             RuntimeKind::Vllm => "http://127.0.0.1:8000".to_string(),
             RuntimeKind::Sglang => "http://127.0.0.1:30000".to_string(),
             RuntimeKind::LocalAi => "http://127.0.0.1:8080".to_string(),
-            RuntimeKind::Strata => "http://127.0.0.1:8080".to_string(),
+            RuntimeKind::Aoryu => "http://127.0.0.1:8080".to_string(),
             RuntimeKind::Unknown => String::new(),
         }
     }
@@ -213,25 +213,25 @@ impl LocalBackend for OpenAiLocalBackend {
 }
 
 // ---------------------------------------------------------------------------
-// Strata (RustingStrata) — motor GGUF externo (CUDA/Vulkan/HIP) com servidor
+// Aoryu (Aoryu) — motor GGUF externo (CUDA/Vulkan/HIP) com servidor
 // OpenAI-compatible (`serve`). O AORYU o gerencia como processo externo
 // (sem copiar código — licença customizada do projeto, ver docs/license-audit).
 // ---------------------------------------------------------------------------
 
-pub struct StrataBackend {
+pub struct AoryuBackend {
     pub base: String,
 }
 
 #[async_trait]
-impl LocalBackend for StrataBackend {
+impl LocalBackend for AoryuBackend {
     fn kind(&self) -> RuntimeKind {
-        RuntimeKind::Strata
+        RuntimeKind::Aoryu
     }
     fn base_url(&self) -> &str {
         &self.base
     }
     async fn health(&self) -> Result<bool> {
-        // RustingStrata `serve` expõe API OpenAI-compatible: GET /v1/models
+        // Aoryu `serve` expõe API OpenAI-compatible: GET /v1/models
         // responde somente quando o servidor está de pé (mesmo contrato do
         // backend OpenAI-local). Sem servidor, saúde = false (honesto).
         if self.base.trim().is_empty() {
@@ -248,7 +248,7 @@ impl LocalBackend for StrataBackend {
         if let Some(arr) = v.get("data").and_then(|d| d.as_array()) {
             for m in arr {
                 if let Some(id) = m.get("id").and_then(|x| x.as_str()) {
-                    let mut info = ModelInfo::new(id.to_string(), "strata", "provider:strata");
+                    let mut info = ModelInfo::new(id.to_string(), "aoryu", "provider:aoryu");
                     info.is_local = true;
                     info.accessible = true;
                     info.confidence = aoryu_core::Confidence::ProviderReported;
@@ -260,7 +260,7 @@ impl LocalBackend for StrataBackend {
     }
 }
 
-impl StrataBackend {
+impl AoryuBackend {
     fn models_url(&self) -> String {
         let b = self.base.trim_end_matches('/');
         if b.ends_with("/v1") {
@@ -302,7 +302,7 @@ pub async fn detect_all() -> Vec<Box<dyn LocalBackend>> {
 pub fn backend_for(kind: RuntimeKind, base: Option<String>) -> Box<dyn LocalBackend> {
     match kind {
         RuntimeKind::Ollama => Box::new(OllamaBackend::new(base)),
-        RuntimeKind::Strata => Box::new(StrataBackend { base: base.unwrap_or_default() }),
+        RuntimeKind::Aoryu => Box::new(AoryuBackend { base: base.unwrap_or_default() }),
         _ => Box::new(OpenAiLocalBackend::new(kind, base)),
     }
 }
@@ -319,16 +319,16 @@ mod tests {
     }
 
     #[test]
-    fn strata_is_honest_about_no_endpoint() {
-        let b = StrataBackend { base: String::new() };
-        assert_eq!(b.kind(), RuntimeKind::Strata);
+    fn aoryu_is_honest_about_no_endpoint() {
+        let b = AoryuBackend { base: String::new() };
+        assert_eq!(b.kind(), RuntimeKind::Aoryu);
         // Sem base configurada: URL de modelos continua bem-formada p/ teste.
         assert!(b.models_url().ends_with("/v1/models") || b.models_url().ends_with("models"));
     }
 
     #[tokio::test]
-    async fn strata_health_false_when_down() {
-        let b = StrataBackend { base: "http://127.0.0.1:1".to_string() };
+    async fn aoryu_health_false_when_down() {
+        let b = AoryuBackend { base: "http://127.0.0.1:1".to_string() };
         assert!(!b.health().await.unwrap_or(true));
     }
 }

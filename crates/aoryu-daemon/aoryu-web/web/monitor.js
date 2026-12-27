@@ -1,18 +1,18 @@
-"use strict";
+﻿"use strict";
 const $ = id => document.getElementById(id);
 const theme = matchMedia("(prefers-color-scheme: dark)");
 const narrow = matchMedia("(max-width: 880px)");
-const keyName = "strata.monitor.key";
+const keyName = "aoryu.monitor.key";
 let apiKey = "", preference = "";
 try { apiKey = sessionStorage.getItem(keyName) || ""; } catch {}
-try { preference = localStorage.getItem("strata.theme"); } catch {}
+try { preference = localStorage.getItem("aoryu.theme"); } catch {}
 function applyTheme() {
   const dark = preference === "dark" || (preference !== "light" && theme.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 theme.addEventListener("change", applyTheme);
 window.addEventListener("storage", event => {
-  if (event.key === "strata.theme" || !event.key) { preference = event.newValue; applyTheme(); }
+  if (event.key === "aoryu.theme" || !event.key) { preference = event.newValue; applyTheme(); }
 });
 applyTheme();
 

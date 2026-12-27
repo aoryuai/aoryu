@@ -1,4 +1,4 @@
-//! Contexto interno do AORYU (aoryo.json).
+﻿//! Contexto interno do AORYU (aoryo.json).
 //!
 //! Este arquivo contÃ©m o system prompt interno que NÃƒO Ã© editÃ¡vel pelo usuÃ¡rio.
 //! Ele Ã© carregado automaticamente e injetado no contexto de todas as sessÃµes.
@@ -87,12 +87,12 @@ Possui motor nativo (aoryu-engine) que gera texto de GGUF sem llama.cpp, suporta
 - `aoryu plugins` â€” Manifesto de plugins
 - `aoryu usage` â€” Telemetria de uso
 - `aoryu logs` â€” Logs recentes
-- `aoryu engines` â€” Motores locais (llama.cpp, RustingStrata)
+- `aoryu engines` â€” Motores locais (llama.cpp, Aoryu)
 - `aoryu engine` â€” Motor nativo (aoryu-engine)
 - `aoryu connect [ferramenta]` â€” Setup de app externo no daemon (opencode|codex|claude-code|cline|omp|pi|hermes|openclaw); flags `--write` (backup+merge), `--check` (prompt+tool call reais), `--output json`, `--url/--key/--key-env/--model/--context`, `--show-key`
-- `aoryu launch` â€” Sobe/resolve o daemon e mostra URLs (web `/`, web estilo Strata `/strata/`, APIs /v1); flags `--plan` (nada muda), `--status`, `--stop`, `--yes` (grava `--model` como padrÃ£o), `--no-tui`, `--open`, `--model/--family`, `--port`
-- `aoryu monitor [--url] [--once] [--json] [--interval N]` â€” Painel de terminal sobre GET /metrics do daemon (ou servidor Strata): estado, tok/s, totais, hardware, requisiÃ§Ãµes recentes
-- `aoryu status --url URL [--json]` - Status de daemon AORYU/servidor Strata remoto via /status+/metrics
+- `aoryu launch` â€” Sobe/resolve o daemon e mostra URLs (web `/`, web estilo Aoryu `/aoryu/`, APIs /v1); flags `--plan` (nada muda), `--status`, `--stop`, `--yes` (grava `--model` como padrÃ£o), `--no-tui`, `--open`, `--model/--family`, `--port`
+- `aoryu monitor [--url] [--once] [--json] [--interval N]` â€” Painel de terminal sobre GET /metrics do daemon (ou servidor Aoryu): estado, tok/s, totais, hardware, requisiÃ§Ãµes recentes
+- `aoryu status --url URL [--json]` - Status de daemon AORYU/servidor Aoryu remoto via /status+/metrics
 - `aoryu skydive capture|status|mouse-move|click|type|key|stop|agent` - Controle de computador (captura de tela, mouse/teclado, seguranca); base do modo Skydive
 - oryu image generate <prompt> - Gera??o de imagem via modelo (DALL-E/gpt-image/compat OpenAI). Salva PNG local ou mostra URL. Flags: --model --provider --size --quality --n --out.
 - oryu audio speak <texto> - Gera??o de fala/?udio TTS via modelo (tts-1/gpt-4o-mini-tts/compat). Salva arquivo. Flags: --model --provider --voice --format --speed --out.
@@ -111,9 +111,9 @@ Possui motor nativo (aoryu-engine) que gera texto de GGUF sem llama.cpp, suporta
 - Capacidades alvo: visÃ£o, thinking/raciocÃ­nio, web search, tools/function calling.
 - Web search: tool `web_search` no agente (requer `[security] allow_external_network=true`). Providers: `AORYU_WEB_SEARCH_PROVIDER=ddg|searxng|custom`; `AORYU_SEARXNG_URL` (default `http://127.0.0.1:8085/search`); `AORYU_WEB_SEARCH_URL` para endpoint custom.
 - Skydive (computer use): crate `aoryu-skydive` (captura de tela, mouse/teclado, seguranca, overlay/cursor state). CLI: `aoryu skydive capture|status|mouse-move|click|type|key|stop`. Desktop Tauri: menu "Skydive Overlay" abre janela transparente (`skydive-overlay.html`). Integracao de tools no agente e bridge em tempo real: em andamento.
-- Multiagente/runtime: `aoryu agent team` suporta `--assign agent=tarefa` (tarefa específica por agente, paralelo). Base de runtime em `aoryu-agent/src/run.rs` (`AgentRunStatus/AgentRunRecord/RunRegistry`). Daemon registra runs de `/agent/run` e `/agent/run/stream` e expõe `GET /agent/runs` + `GET /agent/runs/stream` (SSE) e `GET /api/agent/runs` (web). Monitor HTML: `/strata/web/agent-runs.html`. CLI tem `aoryu agent runs`/`run-info`. Orchestrator já tem dependências/DAG e detecção de conflito de arquivos.
+- Multiagente/runtime: `aoryu agent team` suporta `--assign agent=tarefa` (tarefa específica por agente, paralelo). Base de runtime em `aoryu-agent/src/run.rs` (`AgentRunStatus/AgentRunRecord/RunRegistry`). Daemon registra runs de `/agent/run` e `/agent/run/stream` e expõe `GET /agent/runs` + `GET /agent/runs/stream` (SSE) e `GET /api/agent/runs` (web). Monitor HTML: `/aoryu/web/agent-runs.html`. CLI tem `aoryu agent runs`/`run-info`. Orchestrator já tem dependências/DAG e detecção de conflito de arquivos.
 - VisÃ£o (scaffolding): tipos `ImageInput`/`ChatMessage.images`/`ChatRequest.images` existem no core; pipeline multimodal ainda pendente.
-- Providers locais: llama.cpp e Strata conectados em portas diferentes no config.
+- Providers locais: llama.cpp e Aoryu conectados em portas diferentes no config.
 ### Comandos REPL (modo chat interativo)
 - Colar prompt grande (Ctrl+V): varias linhas coladas em sequencia sao agrupadas em uma unica mensagem (salva em `data_dir/pastes/`); `/paste` (termina com `/end`) e `/file` sao fallback.
 - `/connect` â€” Conecta uma conta/provedor (API key)
@@ -170,6 +170,18 @@ Agentes built-in: master-orchestrator, architect, developer, code-reviewer, debu
 3. Ativar skill: `/skill <nome>` (ex: `/skill rust`)
 4. Desativar: `/skills off`
 
+### Frameworks TUI (slash commands)
+- `/react`, `/django`, `/flask`, `/express`, `/angular`, `/vue`, `/spring`, `/rails`, `/laravel`, `/dotnet`, `/go`, `/flutter`, `/kubernetes`, `/terraform`, `/ansible`, `/redis`, `/postgres`, `/mysql`, `/mongodb` â€” Ferramentas de frameworks e infraestrutura disponiveis no TUI.
+### Atalhos TUI de tarefa
+- Esc — cancela task ativa (ou limpa input se ocioso).
+- Ctrl+L — limpa input e foca no painel Chat.
+- Ctrl+R — busca reversa no historico de prompts.
+- Ctrl+Z — desfaz ultima alteracao de arquivo (git checkout).
+- Ctrl+Shift+T — reabre ultima task cancelada.
+- Ctrl+Shift+Z — desfaz ultima alteracao de arquivo.
+- Comandos: /tasks (task ativa + fila), /workflow undo (restaura workflows deletados).
+
+
 ### Ferramentas do agente (tool calling)
 - `read_file` â€” LÃª um arquivo do workspace
 - `write_file` â€” Escreve/sobrescreve um arquivo (cria backup .aoryu-bak)
@@ -219,6 +231,8 @@ Agentes built-in: master-orchestrator, architect, developer, code-reviewer, debu
 - Skills: `%LOCALAPPDATA%\aoryu\skills` + `.aoryu/skills` (override: `AORYU_SKILLS_DIR`)
 
 ### Motor nativo (aoryu-engine)
+- `engine-rs/` (reescrita Rust, fase 2 bootstrap): pipeline CPU m?nimo para GGUF llama/qwen2 (`aoryu-engine-rs run/info/gguf-check`). Carrega e gera tokens em CPU (validado com Qwen2.5 0.5B Q4_K_M), mas sa?da ainda sem paridade/corre??o completa; n?o ? runtime de produ??o. Motor de produ??o segue sendo `engine/` (C++).
+
 - Gera texto de GGUF sem llama.cpp
 - CPU: kernels Q4_K/Q6_K otimizados (SIMD/blocos)
 - GPU: CUDA (RTX 3060, 12288 MiB VRAM) + fallback CPU
@@ -226,10 +240,10 @@ Agentes built-in: master-orchestrator, architect, developer, code-reviewer, debu
 - Comandos: `aoryu engine devices`, `aoryu engine run <gguf> --device auto|cpu|cuda|vulkan`
 - Extracao: `aoryu engine inspect <gguf>` despeja metadados/tensores de QUALQUER arquitetura (incl. qwen35/Qwen3.5, ainda nao executavel nativamente) â€” usar p/ estudar/destilar modelos.
 - Quantizacao nativa: `aoryu engine quantize <in.gguf> <out.gguf> --type q4_k|q6_k|q4_k_m|q8_0|q4_0` (escritor GGUF proprio em crates/aoryu-engine/src/quantize.rs, sem llama.cpp; q4_k_m = Q6_K em token_embd/output/attn_v/output).
-- Execucao nativa hoje: apenas arquiteturas qwen2/llama densas; qwen35 (hibrido SSM+GatedDeltaNet) e MoE/A3B NAO executam no motor nativo (so via engine externo llama/strata, quando permitido).
+- Execucao nativa hoje: apenas arquiteturas qwen2/llama densas; qwen35 (hibrido SSM+GatedDeltaNet) e MoE/A3B NAO executam no motor nativo (so via engine externo llama/aoryu, quando permitido).
 - Meta â‰¤2GB VRAM: aluno denso qwen2 ~3B em Q4_K_M (~1,9GB arquivo; GPU exclui token_embd) ou ~1,5B em Q6_K; exige [resources] vram_reserve_mb pequeno (256) senao o teto padrao (1024) joga p/ CPU.
 - Treinamento total autonomo: `aoryu-train/train_total.py` (deadline amanha 09:00) encadeia v1 -> export Q4_K_M -> QLoRA 4-bit 7B (bitsandbytes, NF4, experimento) -> treino estendido 3B -> destilacao Qwen3.5-9B (transformers) -> treino final -> benchmark; logs em aoryu-train/runs/total-training.log. Modelo de 40B nao e treinavel nesta maquina (3060 12GB/24GB RAM); aluno alvo e o 3B. QLoRA no trainer: [training] qlora=true em train_lora.py.
-- Modelos locais na UI Strata: GET /api/local-models/browse, POST /api/local-models/inspect, POST /api/local-models, POST /api/models/{id}/load, POST /api/models/unload, DELETE /api/models/{id}, PATCH /api/engine, POST /api/engine/restart|reset, GET /api/engine/export. Modelo ativo em DaemonState.active_model; biblioteca lista .gguf/.strata de modelsDir e de data_dir/local_models.json.
+- Modelos locais na UI Aoryu: GET /api/local-models/browse, POST /api/local-models/inspect, POST /api/local-models, POST /api/models/{id}/load, POST /api/models/unload, DELETE /api/models/{id}, PATCH /api/engine, POST /api/engine/restart|reset, GET /api/engine/export. Modelo ativo em DaemonState.active_model; biblioteca lista .gguf/.aoryu de modelsDir e de data_dir/local_models.json.
 
 ### MCP (Model Context Protocol)
 - Config: `[mcp.servers]` em config.toml
@@ -239,12 +253,12 @@ Agentes built-in: master-orchestrator, architect, developer, code-reviewer, debu
 ### Daemon/API
 - `aoryu daemon start` â€” Inicia daemon local (API HTTP, padrÃ£o 127.0.0.1:8089)
 - Endpoints prÃ³prios: /health, /status, /providers, /models, /runtimes, /agents, /system, /usage, /logs, /chat, /chat/stream, /agent/run, /agent/run/stream, /agent/team, /agent/plan, /sessions, /memory, /config
-- Endpoints compatÃ­veis com Strata/OpenAI/Anthropic (port de 2026-12-26, `crates/aoryu-daemon/src/compat.rs`): /v1/models[/{id}], /v1/chat/completions, /v1/completions, /v1/responses, /v1/messages, /v1/images/generations (501 sem backend de imagem), /v1/status, /props, /slots, /metrics (+?format=prometheus, /metrics/prometheus), /mcp, /api/requests, /api-monitor, /api/expert-heat (configured:false), /load, /unload, /settings, /shutdown. Na raiz e aninhados em /strata.
+- Endpoints compatÃ­veis com Aoryu/OpenAI/Anthropic (port de 2026-12-26, `crates/aoryu-daemon/src/compat.rs`): /v1/models[/{id}], /v1/chat/completions, /v1/completions, /v1/responses, /v1/messages, /v1/images/generations (501 sem backend de imagem), /v1/status, /props, /slots, /metrics (+?format=prometheus, /metrics/prometheus), /mcp, /api/requests, /api-monitor, /api/expert-heat (configured:false), /load, /unload, /settings, /shutdown. Na raiz e aninhados em /aoryu.
 - Rotas de boot/UI no daemon: `crates/aoryu-daemon/src/web_api.rs` (GET /api/setup, /api/engine, /api/workspaces, /api/models com variants, /api/serving, /api/events SSE, /api/monitor, /api/shell, /api/chats, /api/model-providers) e `crates/aoryu-daemon/src/web_ui.rs` (`api_router()`, montado com `.merge` em lib.rs): POST /api/chat/stream (NDJSON: start/delta/reasoning/done/error, historico + system prompt AORYU, modelo ativo via compat::resolve_compat), /api/chat/attach|stop|title|queue|folder|helpers|active, /api/chats CRUD + /api/chats/import (data_dir/chats/<id>.json), /api/setup + /api/setup/step|complete (data_dir/setup.json), /api/workspaces CRUD (workspaces.json), /api/workspace, /api/tasks CRUD + run|stop (tasks.json), /api/skills CRUD (aoryu_core::skills), /api/serving + share|tunnel, /api/runtime + load + plan (GET/POST) + {id}/{action}, /api/monitor, /api/hardware, /api/model-providers + catalogo, /api/image-models, /api/engines, /api/rules, /api/plan|goal, /api/fonts; stubs honestos p/ motor nativo inexistente (/api/native*, timeskip, visual-browser). SSE /api/events envia MonitorState completo no evento monitor. POST /api/engine/validate devolve {ok,valid,engine,issues:[]}.
-- Web: UI propria AORYU (app React completo baseado no host do Strata, pasta `web/`, build em `web/dist`, marca AORYU via i18n tr()) servida na raiz `/` pelo daemon (procura web/dist no CWD e ao lado do exe, ex.: %APPDATA%/aoryu/web/dist). Tela de Modelos usa a biblioteca do AORYU (modelos locais/provedores) quando o motor nativo do Strata nao existe. Web vanilla antiga do Strata adaptada em /strata/ (+ monitor /strata/web/monitor.html). Dev: `cd web && npm run dev` com proxy para AORYU_HOST ?? STRATA_HOST ?? http://127.0.0.1:8089. Origem dos estaticos vanilla: AORYU_STRATA_WEB_DIR ou crates/aoryu-daemon/strata-web.
-- Desktop: apps/aoryu-desktop (Tauri) sobe o daemon e abre /strata/.
-- Mapa do port e limitaÃ§Ãµes: docs/STRATA_PORT.md
-- AutenticaÃ§Ã£o por token (config daemon.token) â€” vale tambÃ©m p/ /v1 e /strata (Bearer)
+- Web: UI propria AORYU (app React completo baseado no host do Aoryu, pasta `web/`, build em `web/dist`, marca AORYU via i18n tr()) servida na raiz `/` pelo daemon (procura web/dist no CWD e ao lado do exe, ex.: %APPDATA%/aoryu/web/dist). Tela de Modelos usa a biblioteca do AORYU (modelos locais/provedores) quando o motor nativo do Aoryu nao existe. Web vanilla antiga do Aoryu adaptada em /aoryu/ (+ monitor /aoryu/web/monitor.html). Dev: `cd web && npm run dev` com proxy para AORYU_HOST ?? AORYU_HOST ?? http://127.0.0.1:8089. Origem dos estaticos vanilla: AORYU_WEB_DIR ou crates/aoryu-daemon/aoryu-web.
+- Desktop: apps/aoryu-desktop (Tauri) sobe o daemon e abre /aoryu/.
+- Mapa do port e limitaÃ§Ãµes: docs/AORYU_PORT.md
+- AutenticaÃ§Ã£o por token (config daemon.token) â€” vale tambÃ©m p/ /v1 e /aoryu (Bearer)
 
 ### LSP (Language Server Protocol)
 - Cliente LSP via stdio JSON-RPC

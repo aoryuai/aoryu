@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { api } from './client';
 
 export interface HelperMessage {
@@ -22,7 +22,7 @@ let channel: BroadcastChannel | undefined;
 function helperChannel() {
   // Initialize only in the app. The same row is also rendered in server-side tests.
   if (!channel && typeof window !== 'undefined' && typeof BroadcastChannel === 'function') {
-    channel = new BroadcastChannel('strata-helper-records');
+    channel = new BroadcastChannel('aoryu-helper-records');
     channel.onmessage = event => changed.dispatchEvent(new CustomEvent('change', { detail: event.data }));
   }
   return channel;

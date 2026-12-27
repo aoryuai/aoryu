@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""The ONE version of the NemoChonk-Nano-95B-A7B engine: the shared engine project version, `project(strata VERSION x.y.z ...)` in engine/CMakeLists.txt (the line strata-engine, Inkling, Hy4 and
+﻿#!/usr/bin/env python3
+"""The ONE version of the NemoChonk-Nano-95B-A7B engine: the shared engine project version, `project(aoryu VERSION x.y.z ...)` in engine/CMakeLists.txt (the line aoryu-engine, Inkling, Hy4 and
 Ling take theirs from).  Nothing else carries a literal:
 
   - engine/src/nemochonk/CMakeLists.txt reads the same line and passes it to the program as the define NEMOCHONK_VERSION;
@@ -16,14 +16,14 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-PATTERN = re.compile(r"^\s*project\(\s*strata\s+VERSION\s+([0-9]+(?:\.[0-9]+)*)", re.MULTILINE)
+PATTERN = re.compile(r"^\s*project\(\s*aoryu\s+VERSION\s+([0-9]+(?:\.[0-9]+)*)", re.MULTILINE)
 
 
 def engine_version(repo: Path | None = None) -> str:
     cmake = Path(repo or REPO) / "engine" / "CMakeLists.txt"
     found = PATTERN.search(cmake.read_text(encoding="utf-8"))
     if not found:
-        raise SystemExit(f"engine_version.py: no `project(strata VERSION x.y.z` line in {cmake}")
+        raise SystemExit(f"engine_version.py: no `project(aoryu VERSION x.y.z` line in {cmake}")
     return found.group(1)
 
 

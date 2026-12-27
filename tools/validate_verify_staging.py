@@ -1,12 +1,12 @@
-"""Stress a dedicated Strata server with four concurrent conversations.
+﻿"""Stress a dedicated Aoryu server with four concurrent conversations.
 
-Use STRATA_PF_ALIAS=1, a full expert cache, speculative verification and
---batch 4. Run on the server with STRATA_API_KEY set if authentication is on.
+Use AORYU_PF_ALIAS=1, a full expert cache, speculative verification and
+--batch 4. Run on the server with AORYU_API_KEY set if authentication is on.
 Pass --pid for the engine process to detect an automatic restart on Linux.
 
 For the Qwen4 UD-Q5_K_XL regression, start a fresh engine using the test
 library described in engine/tests/core/verify_staging_oom.cpp. Set the same
-STRATA_TEST_STAGING_ARM path here and pass --pid. The engine must log stderr
+AORYU_TEST_STAGING_ARM path here and pass --pid. The engine must log stderr
 to a regular file. A run without an expert eviction is inconclusive and fails.
 """
 import argparse
@@ -30,8 +30,8 @@ def main():
         parser.error("rounds and words must be positive")
     base = f"http://127.0.0.1:{args.port}"
     headers = {"Content-Type": "application/json"}
-    if os.environ.get("STRATA_API_KEY"):
-        headers["Authorization"] = "Bearer " + os.environ["STRATA_API_KEY"]
+    if os.environ.get("AORYU_API_KEY"):
+        headers["Authorization"] = "Bearer " + os.environ["AORYU_API_KEY"]
 
     def request(path, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -64,14 +64,14 @@ def main():
             raise RuntimeError("Incomplete generation")
         return result["usage"]["prompt_tokens"]
 
-    marker = os.environ.get("STRATA_TEST_STAGING_ARM")
+    marker = os.environ.get("AORYU_TEST_STAGING_ARM")
     if marker:
         if not args.pid:
             parser.error("fault injection requires --pid")
         proc = Path(f"/proc/{args.pid}")
         if "staging.so" not in (proc / "maps").read_text():
             raise RuntimeError("staging.so is missing from the engine")
-        if f"STRATA_TEST_STAGING_ARM={marker}".encode() not in (proc / "environ").read_bytes().split(b"\0"):
+        if f"AORYU_TEST_STAGING_ARM={marker}".encode() not in (proc / "environ").read_bytes().split(b"\0"):
             raise RuntimeError("Engine and validator must use the same marker")
         log = proc / "fd/2"
         if not log.is_file():

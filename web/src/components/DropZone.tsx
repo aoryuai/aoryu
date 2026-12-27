@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+﻿import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NATIVE_DRAG_EVENT, NATIVE_DROP_EVENT, dragHasFiles, fetchDropped, readDroppedRefs } from '../lib/native-drop';
 import { pushToast } from '../lib/store';
 import { tr } from '../lib/i18n';
 import { Icon } from './ui';
 
-/** Files dropped on the chat go where the attach button would put them: the composer reads the 'strata:drop-files' event. */
-export const DROP_EVENT = 'strata:drop-files';
+/** Files dropped on the chat go where the attach button would put them: the composer reads the 'aoryu:drop-files' event. */
+export const DROP_EVENT = 'aoryu:drop-files';
 export { pastedFiles } from '../lib/pasted-files';
 const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
 

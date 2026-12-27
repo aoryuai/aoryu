@@ -1,11 +1,11 @@
-"""The "kqp_fix" mark of an engine package's BUILD.json: the KQP fixes the source it was built from carries.
+﻿"""The "kqp_fix" mark of an engine package's BUILD.json: the KQP fixes the source it was built from carries.
 
 The Control turns a KQP default on (NVIDIA, R9700, B70; terminal/serve/kqp_default.py) only for a package whose BUILD.json says
 "kqp_fix" >= its minimum.  A package without the key (every 0.2.33 one, the release 0.2.34 X / X4 packages and the unfixed
 wide-window test builds) keeps KQP off.  The build recipes write the key only when the source tree they built has the fix,
 found here by its code, never by a flag on the command line, so a build of an older tree can not claim it:
 
-    level 1, cuda / hip:  engine/include/strata/core/mtp.hpp sizes the drafter's graph arrays with kMtpGraphT >= 65
+    level 1, cuda / hip:  engine/include/aoryu/core/mtp.hpp sizes the drafter's graph arrays with kMtpGraphT >= 65
                           (the arrays were 9 wide; a KQP window past 8 rows wrote past them)
     level 1, sycl:        engine/sycl's MtpDrafter has draft_long() and generate.cpp calls it (the B70 KQP lookup
                           windows of up to 11 rows against a drafter of 8)
@@ -23,8 +23,8 @@ REPO = Path(__file__).resolve().parents[2]
 KEY = "kqp_fix"
 BACKENDS = ("cuda", "hip", "sycl")
 
-_GRAPH_HPP = "engine/include/strata/core/mtp.hpp"
-_SYCL_HPP = "engine/sycl/include/strata/core/mtp.hpp"
+_GRAPH_HPP = "engine/include/aoryu/core/mtp.hpp"
+_SYCL_HPP = "engine/sycl/include/aoryu/core/mtp.hpp"
 _SYCL_GEN = "engine/sycl/src/program/generate.cpp"
 _GRAPH_T_MIN = 65
 

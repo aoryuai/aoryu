@@ -1,4 +1,4 @@
-//! AORYU Daemon — API HTTP local (127.0.0.1 por padrão, nunca exposta
+﻿//! AORYU Daemon — API HTTP local (127.0.0.1 por padrão, nunca exposta
 //! externamente por padrão). Autenticação por token local quando configurado.
 
 use aoryu_agent::agents::AgentRegistry;
@@ -37,7 +37,7 @@ pub struct DaemonState {
     pub last_tok_s: Arc<tokio::sync::Mutex<Option<f64>>>,
     /// Modelo "carregado" para fins de /load /unload e do monitor.
     pub loaded: Arc<std::sync::atomic::AtomicBool>,
-    /// Defaults compartilhados da UI web do Strata (POST /settings).
+    /// Defaults compartilhados da UI web do Aoryu (POST /settings).
     pub shared_settings: Arc<tokio::sync::Mutex<Option<serde_json::Value>>>,
     /// Época (s) em que o daemon subiu: janela de totals do /metrics.
     pub started_at_epoch: f64,
@@ -96,14 +96,14 @@ impl DaemonState {
     }
 }
 
-/// Diretório da web vanilla do Strata adaptada (env > relativo ao repo > relativo ao exe).
-fn strata_web_dir() -> std::path::PathBuf {
-    if let Ok(v) = std::env::var("AORYU_STRATA_WEB_DIR") {
+/// Diretório da web vanilla do Aoryu adaptada (env > relativo ao repo > relativo ao exe).
+fn aoryu_web_dir() -> std::path::PathBuf {
+    if let Ok(v) = std::env::var("AORYU_WEB_DIR") {
         if !v.is_empty() {
             return std::path::PathBuf::from(v);
         }
     }
-    let rel = std::path::Path::new("crates/aoryu-daemon/strata-web");
+    let rel = std::path::Path::new("crates/aoryu-daemon/aoryu-web");
     if rel.is_dir() {
         return rel.to_path_buf();
     }
@@ -112,7 +112,7 @@ fn strata_web_dir() -> std::path::PathBuf {
         for _ in 0..5 {
             match cur {
                 Some(d) => {
-                    let cand = d.join("crates/aoryu-daemon/strata-web");
+                    let cand = d.join("crates/aoryu-daemon/aoryu-web");
                     if cand.is_dir() {
                         return cand;
                     }
@@ -189,17 +189,17 @@ pub fn build_router(state: DaemonState) -> Router {
         .route("/agents", get(list_agents).post(create_agent))
         .route("/memory", get(get_memory).post(set_memory).put(replace_memory).delete(clear_memory_handler))
         .route("/config", get(get_config))
-        // API compatível com o Strata/OpenAI/Anthropic na raiz (ferramentas de
-        // código) e aninhada em /strata (UI vanilla com URLs relativas).
+        // API compatível com o Aoryu/OpenAI/Anthropic na raiz (ferramentas de
+        // código) e aninhada em /aoryu (UI vanilla com URLs relativas).
         .merge(compat::compat_router_root())
-        .nest("/strata", compat::compat_router())
+        .nest("/aoryu", compat::compat_router())
         // Rotas /api/* da UI web AORYU (contrato completo em web_ui.rs).
         .merge(web_ui::api_router())
-        // Web vanilla do Strata adaptada: /strata/ + assets em /strata/web/.
-        .route_service("/strata", ServeFile::new(strata_web_dir().join("index.html")))
-        .route_service("/strata/", ServeFile::new(strata_web_dir().join("index.html")))
-        .route_service("/strata/index.html", ServeFile::new(strata_web_dir().join("index.html")))
-        .nest_service("/strata/web", ServeDir::new(strata_web_dir().join("web")))
+        // Web vanilla do Aoryu adaptada: /aoryu/ + assets em /aoryu/web/.
+        .route_service("/aoryu", ServeFile::new(aoryu_web_dir().join("index.html")))
+        .route_service("/aoryu/", ServeFile::new(aoryu_web_dir().join("index.html")))
+        .route_service("/aoryu/index.html", ServeFile::new(aoryu_web_dir().join("index.html")))
+        .nest_service("/aoryu/web", ServeDir::new(aoryu_web_dir().join("web")))
         .fallback(api_fallback)
         .with_state(Arc::new(state))
 }

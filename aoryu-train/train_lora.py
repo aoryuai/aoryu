@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Treino LoRA/SFT para modelo Aoryu (texto + visão quando suportado).
 
 Uso:
@@ -157,7 +157,7 @@ def main():
     trainer.save_model(str(out_dir / 'adapter'))
     tokenizer.save_pretrained(str(out_dir / 'tokenizer'))
     print(f'\nTreino concluído. Adapter salvo em: {out_dir / "adapter"}')
-    print('Proximo (motor nativo Aoryu, sem llama.cpp/Strata):')
+    print('Proximo (motor nativo Aoryu, sem llama.cpp/Aoryu):')
     print(f'  1) python merge_export.py --base {base_model} --adapter runs/{out_name}/adapter --out exports/{out_name}-merged')
     print(f'  2) python convert_llama_min.py exports/{out_name}-merged --outfile exports/{out_name}-f16.gguf')
     print(f'  3) aoryu engine quantize exports/{out_name}-f16.gguf exports/{out_name}-q4_k_m.gguf --type q4_k_m')

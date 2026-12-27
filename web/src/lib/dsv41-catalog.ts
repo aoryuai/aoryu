@@ -1,7 +1,7 @@
-/**
- * DeepSeek-V4.1-Flash-1214 (`strata-dsv41`) catalog, ordering, effort, and Vision helpers for WebUI.
+﻿/**
+ * DeepSeek-V4.1-Flash-1214 (`aoryu-dsv41`) catalog, ordering, effort, and Vision helpers for WebUI.
  *
- * `DSV41_ROW_KEYS` is pinned against `terminal/strata_control/dsv41_fit.py` by `app/host/tests/dsv41-catalog.test.mjs`.
+ * `DSV41_ROW_KEYS` is pinned against `terminal/aoryu_control/dsv41_fit.py` by `app/host/tests/dsv41-catalog.test.mjs`.
  */
 export const DSV41_FAMILY_ID = 'deepseek41';
 

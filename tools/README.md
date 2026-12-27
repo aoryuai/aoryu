@@ -1,4 +1,4 @@
-# AORYU Tools
+﻿# AORYU Tools
 
 Ferramentas de verifica??o/empacotamento do workspace AORYU.
 
@@ -31,11 +31,11 @@ python tools/check --skip web-build
 - `BENCH.bat` / `bench.sh` ? status r?pido do modelo/runtime via `aoryu models status`.
 - `check_links.py` ? checagem de links Markdown.
 - `doc_pages.py` ? utilit?rio de p?ginas/docs.
-- `release/*`, `packaging/*`, `docker/*` ? scripts de release/empacotamento (origem Strata; adaptar conforme alvo/plataforma).
+- `release/*`, `packaging/*`, `docker/*` ? scripts de release/empacotamento (origem Aoryu; adaptar conforme alvo/plataforma).
 - `squant/*`, `bench/*`, `research/*` ? ferramentas de pesquisa/benchmark (algumas exigem inputs/modelos espec?ficos).
 
-## Ferramentas espec?ficas de engine Strata
+## Ferramentas espec?ficas de engine Aoryu
 
 Alguns scripts (`check_no_ggml.py`, `check_vendored.py`, `check_no_mmq.py`, `check_cuda_spills.py`,
-`check_isa_guard.py`, `ggml_similarity.py`, `capability_table.py`) s?o espec?ficos do engine C++ da Strata.
-No workspace AORYU (Rust) eles retornam `N/A` por padr?o; use `--force-strata` para for?ar execu??o.
+`check_isa_guard.py`, `ggml_similarity.py`, `capability_table.py`) s?o espec?ficos do engine C++ da Aoryu.
+No workspace AORYU (Rust) eles retornam `N/A` por padr?o; use `--force-aoryu` para for?ar execu??o.

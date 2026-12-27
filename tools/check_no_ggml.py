@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""check_no_ggml.py: the release check that Strata holds no ggml / llama.cpp code it has not declared.  Two looks, next to tools/check_no_mmq.py.
+﻿#!/usr/bin/env python3
+"""check_no_ggml.py: the release check that Aoryu holds no ggml / llama.cpp code it has not declared.  Two looks, next to tools/check_no_mmq.py.
 
   binaries   check_no_ggml.py [--nm NM] [--allow FILE] <binary or library> ...
   sources    check_no_ggml.py --sources [--root DIR] [--allowlist FILE] [--write-allowlist] [--similar-ref DIR ...]
@@ -20,7 +20,7 @@ from llama.cpp or ggml, "The ggml authors", ...).  A file that carries it must b
 line; `derived: path` for a file known to hold ggml-derived code that has no wording of its own).  So a new derived file cannot arrive without an
 entry, and the entries are the list of files still to be rewritten: a rewritten file is deleted from the list (an entry whose file no longer
 carries the wording is printed as stale, and --strict-stale makes it a failure).  Also a failure: a llama.cpp tree inside the repo
-(engine/third_party/strata-llama, third_party/llama.cpp).  With --similar-ref DIR (a llama.cpp checkout at the pin; needs numpy and tools/ggml_similarity.py)
+(engine/third_party/aoryu-llama, third_party/llama.cpp).  With --similar-ref DIR (a llama.cpp checkout at the pin; needs numpy and tools/ggml_similarity.py)
 files that have no wording are compared token for token with it (renamed identifiers do not hide a copy), and a file with at least --max-derived derived lines and 15 % coverage that is
 not listed is a hit too.  --write-allowlist writes the current set (marker files, plus the existing `derived:` entries) instead of checking."""
 
@@ -28,9 +28,9 @@ not listed is a hit too.  --write-allowlist writes the current set (marker files
 import os as _os
 _ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 _IS_AORYU = _os.path.isdir(_os.path.join(_ROOT, 'crates', 'aoryu-core')) and not _os.path.isdir(_os.path.join(_ROOT, 'engine', 'cuda'))
-if _IS_AORYU and '--force-strata' not in __import__('sys').argv:
-    print('N/A: this Strata-engine-specific tool does not apply to the AORYU (Rust) workspace.')
-    print('Pass --force-strata to run anyway.')
+if _IS_AORYU and '--force-aoryu' not in __import__('sys').argv:
+    print('N/A: this Aoryu-engine-specific tool does not apply to the AORYU (Rust) workspace.')
+    print('Pass --force-aoryu to run anyway.')
     raise SystemExit(0)
 # --- end guard ---
 
@@ -62,7 +62,7 @@ CODE_EXT = {".c", ".cc", ".cpp", ".cxx", ".cu", ".cuh", ".h", ".hpp", ".hh", ".i
 TOP = ("engine", "terminal", "tools", "app", ".github")
 SKIP = ("engine/third_party/", "docs/", "node_modules/", "tools/check_no_ggml.py", "tools/test_check_no_ggml.py", "tools/ggml_similarity.py",
         "tools/no_ggml_allowlist.txt")
-FORBIDDEN_TREES = ("engine/third_party/strata-llama", "engine/third_party/llama.cpp", "terminal/third_party/llama.cpp")
+FORBIDDEN_TREES = ("engine/third_party/aoryu-llama", "engine/third_party/llama.cpp", "terminal/third_party/llama.cpp")
 # provenance wording: a verb of copying, then llama.cpp / ggml; or the licence line of the ggml authors
 MARKER = re.compile(r"\b(adapted|transcribed|transcription|specialized|ported|derived|copied|verbatim|translated|lifted)\b[^.\n]{0,80}"
                     r"(llama\.cpp|ggml|vecdotq|ggml-common|ggml-quants)|(llama\.cpp|ggml)\b[^.\n]{0,60}\b(transcribed|verbatim|adapted|ported)\b"

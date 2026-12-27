@@ -1,6 +1,6 @@
-//! Compatibilidade com o servidor do Strata (e com as APIs OpenAI/Anthropic):
-//! mesmos endpoints e formatos que o `strata serve` expõe, para que
-//! 1. a interface web vanilla do Strata (`strata-web/`) funcione no daemon AORYU;
+﻿//! Compatibilidade com o servidor do Aoryu (e com as APIs OpenAI/Anthropic):
+//! mesmos endpoints e formatos que o `aoryu serve` expõe, para que
+//! 1. a interface web vanilla do Aoryu (`aoryu-web/`) funcione no daemon AORYU;
 //! 2. ferramentas de código (OpenCode, Codex CLI, Claude Code, omp, pi,
 //!    Hermes, OpenClaw...) apontem para o AORYU como base URL OpenAI/Anthropic.
 //!
@@ -117,7 +117,7 @@ async fn finish_record(
 
 // ---------------------------------------------------------------------------
 // Resolução de conta/modelo (aceita "provider/modelo", modelo do catálogo,
-// placeholder "aoryu"/"strata" ou vazio = padrão configurado)
+// placeholder "aoryu"/"aoryu" ou vazio = padrão configurado)
 // ---------------------------------------------------------------------------
 
 pub struct Resolved {
@@ -134,7 +134,7 @@ pub fn resolve_compat(cfg: &aoryu_core::AoryuConfig, model_req: Option<&str>) ->
         }
     }
     let inst = resolve_instance(cfg, None)?.clone();
-    let effective = if req.is_empty() || matches!(req.as_str(), "aoryu" | "strata" | "aoryu-local" | "strata-local") {
+    let effective = if req.is_empty() || matches!(req.as_str(), "aoryu" | "aoryu" | "aoryu-local" | "aoryu-local") {
         cfg.models.default_model.clone()
     } else {
         req.clone()
@@ -632,7 +632,7 @@ async fn images_generations(State(state): State<Arc<DaemonState>>, headers: Head
 }
 
 // ---------------------------------------------------------------------------
-// Telemetria do Strata: /metrics, /props, /slots, /v1/status, /mcp, requests
+// Telemetria do Aoryu: /metrics, /props, /slots, /v1/status, /mcp, requests
 // ---------------------------------------------------------------------------
 
 fn live_state(state: &DaemonState) -> String {
@@ -817,16 +817,16 @@ async fn post_settings(State(state): State<Arc<DaemonState>>, headers: HeaderMap
     Json(json!({"ok": true, "shared": state.shared_settings.lock().await.is_some()})).into_response()
 }
 
-async fn get_config_strata(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> axum::response::Response {
+async fn get_config_aoryu(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> axum::response::Response {
     if !check_auth(&state, &headers) { return unauthorized(); }
     // Sem chaves editáveis nesta UI: o cartão de config some sozinho.
     // A configuração real do AORYU vive em `aoryu config` / GET /config.
     Json(json!({"keys": []})).into_response()
 }
 
-async fn post_config_strata(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> axum::response::Response {
+async fn post_config_aoryu(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> axum::response::Response {
     if !check_auth(&state, &headers) { return unauthorized(); }
-    (StatusCode::NOT_IMPLEMENTED, Json(openai_error("edição de config pela web do Strata não suportada no AORYU; use `aoryu config --set k=v`", "not_implemented"))).into_response()
+    (StatusCode::NOT_IMPLEMENTED, Json(openai_error("edição de config pela web do Aoryu não suportada no AORYU; use `aoryu config --set k=v`", "not_implemented"))).into_response()
 }
 
 async fn shutdown(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> axum::response::Response {
@@ -842,7 +842,7 @@ pub fn compat_router_root() -> Router<Arc<DaemonState>> {
     compat_routes(false)
 }
 
-/// Router compatível montável em `/strata` (a UI vanilla usa URLs relativas;
+/// Router compatível montável em `/aoryu` (a UI vanilla usa URLs relativas;
 /// o monitor antigo usa absolutas, que a raiz também atende).
 pub fn compat_router() -> Router<Arc<DaemonState>> {
     compat_routes(true)
@@ -874,7 +874,7 @@ fn compat_routes(with_config: bool) -> Router<Arc<DaemonState>> {
         .route("/settings", get(get_settings).post(post_settings))
         .route("/shutdown", post(shutdown));
     if with_config {
-        r = r.route("/config", get(get_config_strata).post(post_config_strata));
+        r = r.route("/config", get(get_config_aoryu).post(post_config_aoryu));
     }
     r
 }

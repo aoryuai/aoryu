@@ -1,4 +1,4 @@
-import { tr } from '../lib/i18n';
+﻿import { tr } from '../lib/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Btn, Icon, IconBtn } from './ui';
@@ -77,8 +77,8 @@ export function DictationControl({ draft, onDraft, sessionId, disabled }: {
             if (!document.querySelector('.dialog-layer'))
                 toggleRef.current();
         };
-        window.addEventListener('strata:dictation', event);
-        return () => window.removeEventListener('strata:dictation', event);
+        window.addEventListener('aoryu:dictation', event);
+        return () => window.removeEventListener('aoryu:dictation', event);
     }, []);
     useEffect(() => { controller.current?.dispose(); controller.current = null; active.current = false; setState('finished'); setVisible(false); return () => controller.current?.dispose(); }, [sessionId]);
     useEffect(() => {

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Run the same token prompts through hy4-flash serve with and without MTP; retain raw evidence."""
 import argparse
 import json
@@ -13,8 +13,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "terminal"))
-from strata_control.hy4_flash import environment
-from tools.strata_tokenizer import Tokenizer
+from aoryu_control.hy4_flash import environment
+from tools.aoryu_tokenizer import Tokenizer
 from serve.frontend import ChatTemplate
 
 
@@ -79,7 +79,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--model',type=Path,required=True)
     p.add_argument('--pack',type=Path,required=True)
-    p.add_argument('--engine',type=Path,default=ROOT/'build/strata')
+    p.add_argument('--engine',type=Path,default=ROOT/'build/aoryu')
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--gpu',type=int,default=1)
     p.add_argument('--context',type=int,default=8192)
@@ -97,10 +97,10 @@ def main():
     # and library so another build cannot truncate live code under the test.
     runtime=a.out.resolve()/'runtime';runtime.mkdir(exist_ok=True)
     engine=a.engine.resolve()
-    shutil.copy2(engine,runtime/'strata')
-    for library in engine.parent.glob('libstrata*.so'):
+    shutil.copy2(engine,runtime/'aoryu')
+    for library in engine.parent.glob('libaoryu*.so'):
         shutil.copy2(library,runtime/library.name)
-    a.engine=runtime/'strata'
+    a.engine=runtime/'aoryu'
     tokenizer=Tokenizer.from_gguf(a.model)
     template=ChatTemplate(a.pack/'tokenizer/chat_template.jinja')
     prompts=[]

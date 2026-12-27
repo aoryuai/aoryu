@@ -1,20 +1,20 @@
-"""Native .strata v1.0 binary container reader/writer for Hy4-Flash.
+﻿"""Native .aoryu v1.0 binary container reader/writer for Hy4-Flash.
 
 Implements docs/FORMAT-SPEC.md §2 exactly:
   - Section 0 (0x0000, 4 KiB aligned):
       Fixed 4,096 B header frame:
-        0x0000..0x0007 (8 B):   Magic b"STRATA\\x00\\x01" (major=1, minor=0)
+        0x0000..0x0007 (8 B):   Magic b"AORYU\\x00\\x01" (major=1, minor=0)
         0x0008..0x000B (4 B):   uint32 flags
         0x000C..0x000D (2 B):   uint16 profile (0=tiered, 1=unified, 2=engram_shard, 3=vision_shard)
         0x000E..0x000F (2 B):   uint16 num_sections (6)
-        0x0010..0x018F (384 B): 6 x 64 B StrataSectionEntry:
+        0x0010..0x018F (384 B): 6 x 64 B AoryuSectionEntry:
                                   <QQ32sIIQ (file_offset, byte_length, sha256[32], section_id, flags, reserved)
         0x0190..0x01AF (32 B):  default engram_shard_sha256[32]
         0x01B0..0x0FFF:         zero padding
       0x1000.. (4 KiB aligned): ZSTD-compressed JSON manifest (graph params, engram maps, tokenizer, metadata)
   - Section 1 (4 KiB aligned): Contiguous GPU Trunk Arena (ordered tensor blobs + index in manifest)
   - Section 2 (4 KiB aligned): Embedded Hot-Engram Seed Cache (64 MiB: 524,288 rows x 100 B + sorted 12 B index)
-  - Section 3 (4 KiB aligned): Rank Map & Expert Directory (20,992 x 32 B StrataExpertEntry)
+  - Section 3 (4 KiB aligned): Rank Map & Expert Directory (20,992 x 32 B AoryuExpertEntry)
   - Section 4 (4 KiB aligned): Rank-Ordered Expert Body Arena (4 KiB-aligned per expert)
   - Section 5 (4 KiB aligned): Golden Self-Check Vectors (sq.selfcheck)
 """
@@ -30,7 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import zstandard as zstd
 
-MAGIC = b"STRATA\x00\x01"
+MAGIC = b"AORYU\x00\x01"
 PAGE_SIZE = 4096
 NUM_SECTIONS = 6
 
@@ -53,7 +53,7 @@ def align4k(n: int) -> int:
 
 
 @dataclass
-class StrataSectionEntry:
+class AoryuSectionEntry:
     file_offset: int
     byte_length: int
     sha256: bytes
@@ -74,13 +74,13 @@ class StrataSectionEntry:
         )
 
     @classmethod
-    def unpack(cls, buf: bytes) -> "StrataSectionEntry":
+    def unpack(cls, buf: bytes) -> "AoryuSectionEntry":
         fo, bl, h, sid, fl, res = struct.unpack(SECTION_ENTRY_FMT, buf)
         return cls(fo, bl, h, sid, fl, res)
 
 
 @dataclass
-class StrataExpertEntry:
+class AoryuExpertEntry:
     expert_id: int
     gu_code_id: int
     dn_code_id: int
@@ -108,7 +108,7 @@ class StrataExpertEntry:
         )
 
     @classmethod
-    def unpack(cls, buf: bytes) -> "StrataExpertEntry":
+    def unpack(cls, buf: bytes) -> "AoryuExpertEntry":
         vals = struct.unpack(EXPERT_ENTRY_FMT, buf)
         return cls(*vals)
 
@@ -120,7 +120,7 @@ PAGE_SIZE_16K = 16384
 
 def build_header_frame(
     profile: int,
-    sections: List[StrataSectionEntry],
+    sections: List[AoryuSectionEntry],
     engram_shard_sha256: bytes = b"\x00" * 32,
     flags: int = 0,
     layout_16k: bool = False,
@@ -145,7 +145,7 @@ def build_header_frame(
 
 
 def _probe_table(frame: bytes, base: int, page: int, file_size: int):
-    secs = [StrataSectionEntry.unpack(frame[base + i * SECTION_ENTRY_SIZE : base + (i + 1) * SECTION_ENTRY_SIZE]) for i in range(NUM_SECTIONS)]
+    secs = [AoryuSectionEntry.unpack(frame[base + i * SECTION_ENTRY_SIZE : base + (i + 1) * SECTION_ENTRY_SIZE]) for i in range(NUM_SECTIONS)]
     live = sorted((s.file_offset, s.file_offset + s.byte_length, i) for i, s in enumerate(secs) if s.byte_length)
     ids = all(s.section_id == i for i, s in enumerate(secs))
     aligned = all(lo % page == 0 for lo, _, _ in live)
@@ -157,24 +157,24 @@ def detect_layout(frame: bytes, file_size: int = 0) -> int:
     """The section-table offset of a header frame: 0x20 (the 16 KiB layout) only when that table is valid (every section_id its
     index, sections 16 KiB aligned, inside the file, not overlapping) and the 4 KiB table at 0x10 is not; otherwise 0x10, read as it
     always was.  Both valid raises ValueError (ambiguous). file_size 0 = unknown (the inside-the-file test is skipped).
-    The same rule as the engine's reader, engine/include/strata/artifact/strata_layout.hpp."""
+    The same rule as the engine's reader, engine/include/aoryu/artifact/aoryu_layout.hpp."""
     _, a_ok = _probe_table(frame, TABLE_OFFSET_4K, PAGE_SIZE, file_size)
     _, b_ok = _probe_table(frame, TABLE_OFFSET_16K, PAGE_SIZE_16K, file_size)
     if a_ok and b_ok:
-        raise ValueError("Ambiguous .strata header: the section table reads as both the 4 KiB layout (at 0x10) and the 16 KiB layout (at 0x20)")
+        raise ValueError("Ambiguous .aoryu header: the section table reads as both the 4 KiB layout (at 0x10) and the 16 KiB layout (at 0x20)")
     return TABLE_OFFSET_16K if b_ok else TABLE_OFFSET_4K
 
 
-def parse_header_frame(frame: bytes, file_size: int = 0) -> Tuple[int, int, List[StrataSectionEntry], bytes]:
+def parse_header_frame(frame: bytes, file_size: int = 0) -> Tuple[int, int, List[AoryuSectionEntry], bytes]:
     assert len(frame) >= PAGE_SIZE
     if frame[0:8] != MAGIC:
-        raise ValueError(f"Bad .strata magic: {frame[0:8]!r}")
+        raise ValueError(f"Bad .aoryu magic: {frame[0:8]!r}")
     flags, profile, num_sec = struct.unpack_from("<IHH", frame, 8)
     assert num_sec == NUM_SECTIONS, f"Unexpected num_sections={num_sec}"
     sections = []
     pos = detect_layout(frame, file_size)
     for _ in range(NUM_SECTIONS):
-        sections.append(StrataSectionEntry.unpack(frame[pos : pos + SECTION_ENTRY_SIZE]))
+        sections.append(AoryuSectionEntry.unpack(frame[pos : pos + SECTION_ENTRY_SIZE]))
         pos += SECTION_ENTRY_SIZE
     engram_sha = bytes(frame[pos : pos + 32])
     return flags, profile, sections, engram_sha
@@ -223,8 +223,8 @@ def pack_selfcheck_section(code_pairs: List[Tuple[str, str]], seed: int = 202611
     return out
 
 
-class StrataWriter:
-    """Streaming writer for .strata v1.0 files (supports 100+ GB files with constant RAM)."""
+class AoryuWriter:
+    """Streaming writer for .aoryu v1.0 files (supports 100+ GB files with constant RAM)."""
 
     def __init__(self, path: str, profile: int = PROFILE_TIERED, engram_shard_sha256: bytes = b"\x00" * 32):
         self.path = path
@@ -233,7 +233,7 @@ class StrataWriter:
         self.f = open(path, "wb")
         # Reserve 4 KiB header frame at offset 0
         self.f.write(b"\x00" * PAGE_SIZE)
-        self.sections: Dict[int, StrataSectionEntry] = {}
+        self.sections: Dict[int, AoryuSectionEntry] = {}
 
     def _pad_4k(self) -> int:
         pos = self.f.tell()
@@ -243,11 +243,11 @@ class StrataWriter:
             pos = self.f.tell()
         return pos
 
-    def write_section_bytes(self, section_id: int, data: bytes, flags: int = 0) -> StrataSectionEntry:
+    def write_section_bytes(self, section_id: int, data: bytes, flags: int = 0) -> AoryuSectionEntry:
         offset = self._pad_4k()
         h = hashlib.sha256(data).digest()
         self.f.write(data)
-        entry = StrataSectionEntry(offset, len(data), h, section_id, flags)
+        entry = AoryuSectionEntry(offset, len(data), h, section_id, flags)
         self.sections[section_id] = entry
         return entry
 
@@ -255,7 +255,7 @@ class StrataWriter:
         offset = self._pad_4k()
         return _StreamingSection(self, section_id, offset, flags)
 
-    def write_manifest(self, manifest: Dict[str, Any]) -> StrataSectionEntry:
+    def write_manifest(self, manifest: Dict[str, Any]) -> AoryuSectionEntry:
         raw = json.dumps(manifest, separators=(",", ":")).encode("utf-8")
         cctx = zstd.ZstdCompressor(level=6)
         comp = cctx.compress(raw)
@@ -268,7 +268,7 @@ class StrataWriter:
             if sid in self.sections:
                 sec_list.append(self.sections[sid])
             else:
-                sec_list.append(StrataSectionEntry(0, 0, hashlib.sha256(b"").digest(), sid, 0))
+                sec_list.append(AoryuSectionEntry(0, 0, hashlib.sha256(b"").digest(), sid, 0))
         frame = build_header_frame(self.profile, sec_list, self.engram_shard_sha256)
         self.f.seek(0)
         self.f.write(frame)
@@ -277,7 +277,7 @@ class StrataWriter:
 
 
 class _StreamingSection:
-    def __init__(self, writer: StrataWriter, section_id: int, offset: int, flags: int):
+    def __init__(self, writer: AoryuWriter, section_id: int, offset: int, flags: int):
         self.writer = writer
         self.section_id = section_id
         self.offset = offset
@@ -299,14 +299,14 @@ class _StreamingSection:
             self.write(pad)
         return self.length
 
-    def finish(self) -> StrataSectionEntry:
-        entry = StrataSectionEntry(self.offset, self.length, self.hasher.digest(), self.section_id, self.flags)
+    def finish(self) -> AoryuSectionEntry:
+        entry = AoryuSectionEntry(self.offset, self.length, self.hasher.digest(), self.section_id, self.flags)
         self.writer.sections[self.section_id] = entry
         return entry
 
 
-def verify_strata_file(path: str, verify_hashes: bool = True) -> Dict[str, Any]:
-    """Verify a .strata v1.0 file's header (4 KiB or 16 KiB layout), 4 KiB section alignment (a 16 KiB-aligned section passes too), SHA-256 digests, and manifest."""
+def verify_aoryu_file(path: str, verify_hashes: bool = True) -> Dict[str, Any]:
+    """Verify a .aoryu v1.0 file's header (4 KiB or 16 KiB layout), 4 KiB section alignment (a 16 KiB-aligned section passes too), SHA-256 digests, and manifest."""
     with open(path, "rb") as f:
         frame = f.read(PAGE_SIZE)
         flags, profile, sections, engram_sha = parse_header_frame(frame, os.path.getsize(path))

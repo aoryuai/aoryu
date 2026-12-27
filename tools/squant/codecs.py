@@ -1,4 +1,4 @@
-"""Strata Quant (.strata v1.0) S_K codecs, 64-wide Block-Hadamard (s_xform=2),
+﻿"""Aoryu Quant (.aoryu v1.0) S_K codecs, 64-wide Block-Hadamard (s_xform=2),
 q8_1 activation quantizer, exact dot products, and in-HBM Block-LDL + MACaQ flip refinement.
 
 Exact super-block byte sizes (256 weights = 4 sub-groups of 64 weights, 6 B header):
@@ -166,7 +166,7 @@ def _compute_scales(
 
 
 def encode_sk(w: np.ndarray, code_name: str) -> bytes:
-    """Encode a 1D/2D float32 array (last dim multiple of 256) into exact .strata v1.0 S_K bytes."""
+    """Encode a 1D/2D float32 array (last dim multiple of 256) into exact .aoryu v1.0 S_K bytes."""
     w = np.asarray(w, dtype=np.float32)
     assert w.size % QK_S == 0
     n_sb = w.size // QK_S
@@ -298,7 +298,7 @@ def encode_sk(w: np.ndarray, code_name: str) -> bytes:
 
 
 def decode_sk(raw: bytes | np.ndarray, code_name: str) -> np.ndarray:
-    """Decode exact .strata v1.0 S_K bytes -> float32 array of shape [n_sb * 256]."""
+    """Decode exact .aoryu v1.0 S_K bytes -> float32 array of shape [n_sb * 256]."""
     sb_b = SUPERBLOCK_BYTES[code_name]
     buf = np.frombuffer(raw, dtype=np.uint8) if isinstance(raw, (bytes, bytearray, memoryview)) else raw
     assert buf.size % sb_b == 0
@@ -363,7 +363,7 @@ _TORCH_TABLES: Dict[str, Tuple] = {}
 
 
 def decode_sk_torch(raw: bytes | np.ndarray, code_name: str, device: str | "torch.device") -> "torch.Tensor":
-    """GPU-accelerated bit-exact .strata v1.0 S_K decoder -> float32 tensor [n_sb * 256] on `device`.
+    """GPU-accelerated bit-exact .aoryu v1.0 S_K decoder -> float32 tensor [n_sb * 256] on `device`.
     ~100x faster than NumPy CPU decode_sk for MACaQ-R, Scale-QAT, and full 42-layer eval.
     """
     import torch

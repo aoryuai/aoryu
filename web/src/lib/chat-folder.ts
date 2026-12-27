@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+﻿import { useEffect, useSyncExternalStore } from 'react';
 import { api } from './client';
 import { postWithFolderFallback } from './folder-pick';
 
@@ -8,7 +8,7 @@ const folders = new Map<string, ChatFolder | null>();
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 const emit = () => listeners.forEach(fn => fn());
-const INITIAL_FOLDER_KEY = 'strata.folder.initially-chosen';
+const INITIAL_FOLDER_KEY = 'aoryu.folder.initially-chosen';
 
 export function hasInitiallyChosenFolder(): boolean {
   try { return typeof localStorage !== 'undefined' && localStorage.getItem(INITIAL_FOLDER_KEY) === '1'; }

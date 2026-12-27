@@ -1,9 +1,9 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Fase 2 (destilacao): gera respostas do teacher Qwen3.5-9B p/ treinar o aluno.
 
 Fonte do teacher: pesos HF oficiais Qwen/Qwen3.5-9B (mesmo modelo do GGUF
 extraido com `aoryu engine inspect`) via transformers com offload CPU/GPU -
-SEM llama.cpp/Strata. Continuavel: prompts ja respondidos sao pulados.
+SEM llama.cpp/Aoryu. Continuavel: prompts ja respondidos sao pulados.
 
 Uso:
   python distill_teacher.py --prompts datasets/distill-prompts-pt.jsonl --limit 20

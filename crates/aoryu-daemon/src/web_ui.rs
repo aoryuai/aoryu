@@ -1,4 +1,4 @@
-//! Rotas /api/* da UI web AORYU (app React em web/).
+﻿//! Rotas /api/* da UI web AORYU (app React em web/).
 //!
 //! Centraliza o contrato com a UI: chat em streaming NDJSON, persistencia de
 //! chats/workspaces/tasks, setup, skills, serving, runtime, monitor e
@@ -124,7 +124,7 @@ pub fn api_router() -> Router<Arc<DaemonState>> {
         .route("/api/runtime/load", post(api_runtime_load))
         .route("/api/runtime/plan", get(api_runtime_plan).post(api_runtime_plan_post))
         .route("/api/runtime/{id}/{action}", post(api_runtime_action))
-        // --- native (motor nativo do Strata nao existe no AORYU) ---
+        // --- native (motor nativo do Aoryu nao existe no AORYU) ---
         .route("/api/native", get(web_api::api_native))
         .route("/api/native/models", get(web_api::api_native_models))
         .route("/api/native/auto-load", get(web_api::api_native_auto_load))
@@ -658,7 +658,7 @@ pub async fn api_chat_put(State(state): State<Arc<DaemonState>>, headers: Header
     };
     let existing = read_json_file(&chat_file(&id));
     let cur_rev = existing.get("rev").and_then(|r| r.as_u64()).unwrap_or(0);
-    let base_rev = headers.get("x-strata-base-rev").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok());
+    let base_rev = headers.get("x-aoryu-base-rev").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok());
     if let Some(base) = base_rev {
         if cur_rev > 0 && base != cur_rev {
             return ok(json!({"rev": cur_rev, "conflict": true}));
@@ -1188,12 +1188,12 @@ pub async fn api_serving_same(State(state): State<Arc<DaemonState>>, headers: He
 }
 
 // ---------------------------------------------------------------------------
-// Native (stubs honestos: o motor nativo do Strata nao existe no AORYU)
+// Native (stubs honestos: o motor nativo do Aoryu nao existe no AORYU)
 // ---------------------------------------------------------------------------
 
 pub async fn api_native_empty() -> Response { ok(json!({})) }
 pub async fn api_native_unavailable() -> Response {
-    err(501, "O motor nativo do Strata nao esta disponivel no AORYU. Use os modelos locais em /api/models.")
+    err(501, "O motor nativo do Aoryu nao esta disponivel no AORYU. Use os modelos locais em /api/models.")
 }
 
 // ---------------------------------------------------------------------------

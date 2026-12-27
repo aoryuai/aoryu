@@ -1,16 +1,16 @@
-/**
- * NemoChonk-Nano-95B-A7B in the catalog Control hands the app (terminal/tools/strata_mcp.py): every size carries a `nemochonk` row (nemochonk_fit_row: where the experts go on this PC) and, on a
+﻿/**
+ * NemoChonk-Nano-95B-A7B in the catalog Control hands the app (terminal/tools/aoryu_mcp.py): every size carries a `nemochonk` row (nemochonk_fit_row: where the experts go on this PC) and, on a
  * computer whose backend this release ships no engine for, `offered: false` with `offered_note` (nemochonk_family.SHIPPED_BACKENDS is the one switch). Such a size is not offered: the Models page
  * shows it greyed with the note and no Load / Download, the setup screen leaves it out, and the host refuses an install or a load of it (server/engine-version.mjs engineRefusal).
- * NEMOCHONK_ROW_KEYS is the row's key list as strata_mcp.py writes it; tests/nemochonk-catalog.test.mjs compares the two so they cannot drift.
+ * NEMOCHONK_ROW_KEYS is the row's key list as aoryu_mcp.py writes it; tests/nemochonk-catalog.test.mjs compares the two so they cannot drift.
  */
 export const NEMOCHONK_FAMILY_ID = 'nemochonk';
 
-/** Kujirachan CHiPS-Abliterated .strata packs (exact same sizes as official Ultra/Compact; share DMTP5, Vision, and tokenizer). */
+/** Kujirachan CHiPS-Abliterated .aoryu packs (exact same sizes as official Ultra/Compact; share DMTP5, Vision, and tokenizer). */
 export const NEMOCHONK_CHIPS_MODELS = ['CHiPS-Ultra', 'CHiPS-Compact'] as const;
 export const NEMOCHONK_CHIPS_META = {
-  'CHiPS-Ultra': { file: 'NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Ultra.strata', bytes: 50_699_124_736, gib: 47.22 },
-  'CHiPS-Compact': { file: 'NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Compact.strata', bytes: 38_153_666_560, gib: 35.53 },
+  'CHiPS-Ultra': { file: 'NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Ultra.aoryu', bytes: 50_699_124_736, gib: 47.22 },
+  'CHiPS-Compact': { file: 'NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Compact.aoryu', bytes: 38_153_666_560, gib: 35.53 },
 } as const;
 export const isNemochonkChipsModel = (model: string | null | undefined): boolean =>
   !!model && (NEMOCHONK_CHIPS_MODELS as readonly string[]).includes(model);
@@ -23,7 +23,7 @@ export function nemochonkVersionLabel(model: string): string {
   return m;
 }
 
-/** Official ISTA-DASLab GSQ-RCO GGUF builds (unified ncx runtime; single metadata mirror of terminal/strata_control/nemochonk_family.py). */
+/** Official ISTA-DASLab GSQ-RCO GGUF builds (unified ncx runtime; single metadata mirror of terminal/aoryu_control/nemochonk_family.py). */
 export const NEMOCHONK_GSQRCO_MODELS = [
   'GSQ-RCO-IQ3_S',
   'GSQ-RCO-IQ3_XXS',
@@ -56,8 +56,8 @@ export const nemochonkVersionHint = (model: string | null | undefined): string |
   if (gsq) return gsq.hint;
   if (/^CHiPS-Ultra$/i.test(model)) return 'Kujirachan CHiPS · Abliterated full-quality pack';
   if (/^CHiPS-Compact$/i.test(model)) return 'Kujirachan CHiPS · Abliterated compact pack';
-  if (/^Ultra$/i.test(model)) return 'Highest quality Strata pack (MXFP4)';
-  if (/^Compact$/i.test(model)) return 'Smaller Strata pack';
+  if (/^Ultra$/i.test(model)) return 'Highest quality Aoryu pack (MXFP4)';
+  if (/^Compact$/i.test(model)) return 'Smaller Aoryu pack';
   return null;
 };
 export function nemochonkRank(model: string, offered?: boolean): number {

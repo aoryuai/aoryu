@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""Q0-02 & Q1-04/Q1-06: Verify layer-streamed PyTorch hy_v4_flash parity (BF16 vs Engram-Q8.strata)
+﻿#!/usr/bin/env python3
+"""Q0-02 & Q1-04/Q1-06: Verify layer-streamed PyTorch hy_v4_flash parity (BF16 vs Engram-Q8.aoryu)
 and run the Controlled 3-Layer Pilot Substitution (Layers 0, 1, 2) with In-HBM Block-LDL + MACaQ
 s_xform=2 folding + 64-flip Hessian refinement across SQ-64, SQ-96, SQ-128, and SQ-32 rates!
 """
@@ -64,8 +64,8 @@ def run_pilot(model_dir: Path, engram_q8_path: Path, out_json: Path, device: str
     top_next = int(logits_bf16[-1].argmax().item())
     print(f"[Q0-02] BF16 forward complete in {time.time()-t0:.1f}s | last-token pred={top_next} ({tok.decode([top_next])!r})")
 
-    # 2. Verify lossless Hy4-Flash-Engram-Q8.strata parity vs BF16 Engram!
-    print("[Q0-02] Verifying Hy4-Flash-Engram-Q8.strata parity against BF16 Engram...")
+    # 2. Verify lossless Hy4-Flash-Engram-Q8.aoryu parity vs BF16 Engram!
+    print("[Q0-02] Verifying Hy4-Flash-Engram-Q8.aoryu parity against BF16 Engram...")
     model_q8eng = Hy4FlashStreamedModel(model_dir, engram_q8_path=engram_q8_path, device=device)
     out_q8eng = model_q8eng.forward(eval_ids)
     logits_q8eng = out_q8eng["logits"].detach().cpu()
@@ -75,7 +75,7 @@ def run_pilot(model_dir: Path, engram_q8_path: Path, out_json: Path, device: str
     ent = -(p_ref * F.log_softmax(logits_bf16.float(), dim=-1)).sum(dim=-1)
     low_m = ent < 2.5
     kl_eng_low, _, top1_eng_low = kl_divergence(logits_bf16[low_m], logits_q8eng[low_m]) if low_m.any() else (kl_eng, kl_eng_max, top1_eng)
-    print(f"[Q0-02] Engram-Q8.strata vs BF16: all-prompt KL={kl_eng:.6f} (top1={top1_eng*100:.2f}%) | low-entropy KL={kl_eng_low:.6f} (top1={top1_eng_low*100:.2f}%)")
+    print(f"[Q0-02] Engram-Q8.aoryu vs BF16: all-prompt KL={kl_eng:.6f} (top1={top1_eng*100:.2f}%) | low-entropy KL={kl_eng_low:.6f} (top1={top1_eng_low*100:.2f}%)")
     assert kl_eng_low < 0.025, f"Engram-Q8 low-entropy parity failed: KL={kl_eng_low}"
 
     # 3. Controlled 3-layer Pilot Capture on Layers 0, 1, 2 (Q1-04)

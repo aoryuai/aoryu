@@ -1,4 +1,4 @@
-// serve/web/app.js - the AORYU web app: Chat, Monitor, About. No framework, no network beyond this server.
+﻿// serve/web/app.js - the AORYU web app: Chat, Monitor, About. No framework, no network beyond this server.
 // The Monitor tab rebuilds PR #22's dashboard idea (code-martin) on the server's own /metrics.
 "use strict";
 
@@ -23,11 +23,11 @@ const ctxfmt = (n) => (n && n % 1024 === 0 ? `${fmt(n / 1024)}K` : kfmt(n));
 const gb = (b, d = 1) => (b == null ? "–" : fmt(b / 1073741824, d));   // memory: binary GB, as Windows shows it
 
 const store = {
-  get(k, d) { try { const v = localStorage.getItem("strata." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem("strata." + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+  get(k, d) { try { const v = localStorage.getItem("aoryu." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("aoryu." + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
 };
 
-// #10010: the "Experts in VRAM" bar is the share of the model's experts held in VRAM (expert_slots / experts), as `strata monitor`
+// #10010: the "Experts in VRAM" bar is the share of the model's experts held in VRAM (expert_slots / experts), as `aoryu monitor`
 // draws it; only an engine that does not report its expert count falls back to the cache's share of the card's memory.
 function expertsInVramPct(eng, hw) {
   if (eng.expert_slots > 0 && eng.experts > 0) return Math.min(100, (100 * eng.expert_slots) / eng.experts);
@@ -96,13 +96,13 @@ async function copyText(text, btn) {
 // Follow the system unless About has an explicit local override.
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let appearance = "system";
-try { appearance = localStorage.getItem("strata.theme") || "system"; } catch {}
+try { appearance = localStorage.getItem("aoryu.theme") || "system"; } catch {}
 function setTheme(choice, save = true) {
   appearance = ["light", "dark"].includes(choice) ? choice : "system";
   const t = appearance === "system" ? (systemDark.matches ? "dark" : "light") : appearance;
   if (save) try {
-    if (appearance === "system") localStorage.removeItem("strata.theme");
-    else localStorage.setItem("strata.theme", t);
+    if (appearance === "system") localStorage.removeItem("aoryu.theme");
+    else localStorage.setItem("aoryu.theme", t);
   } catch {}
   document.documentElement.dataset.theme = t;
   $("appearance").value = appearance;
@@ -110,7 +110,7 @@ function setTheme(choice, save = true) {
   AORYUExperts.redraw?.();
 }
 window.addEventListener("storage", event => {
-  if (event.key === "strata.theme" || event.key === null) setTheme(event.newValue, false);
+  if (event.key === "aoryu.theme" || event.key === null) setTheme(event.newValue, false);
 });
 $("appearance").onchange = e => setTheme(e.target.value);
 setTheme(appearance, false);
@@ -208,7 +208,7 @@ $("api-key").onkeydown = e => {
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); $("api-key").value = apiKey; }
 };
 
-const unknownModel = {model:"strata", family:null, images:false, image_generation:false, max_context:0};
+const unknownModel = {model:"aoryu", family:null, images:false, image_generation:false, max_context:0};
 let health = unknownModel;
 function resetModelInfo() {
   // A queued follow-up was meant for the previous model and credentials.
@@ -257,7 +257,7 @@ function renderEmptyChat() {
   $("attach-btn").title = health.images ? tr("composer.attachPictures", "Attach a text file or a picture (or drop it here)")
                                         : tr("composer.attach", "Attach a text file (or drop it here). Pictures are not available with this model.");
   $("drop-types").textContent = health.images ? tr("file.types", "Pictures up to 20 MB · Text files up to 512 KB") : tr("file.textTypes", "Text files up to 512 KB");
-  $("chat-empty-sub").textContent = health.model && health.model !== "strata" ? tr("chat.emptyModel", "{model}", {model: health.model}) : "";
+  $("chat-empty-sub").textContent = health.model && health.model !== "aoryu" ? tr("chat.emptyModel", "{model}", {model: health.model}) : "";
 }
 // Short metadata reads have a deadline. Generation and model loads can take much longer.
 function metadata(endpoint) {
@@ -272,7 +272,7 @@ async function loadHealth() {
     const result = await r.json();
     if (request !== healthEpoch || authBlocked) return;
     if (!result || typeof result !== "object" || result.error) throw new Error("No model information");
-    health = {...result, model:result.model || "strata"};
+    health = {...result, model:result.model || "aoryu"};
     // Inkling-2-Mini: a page that never saved a thinking level starts at the server's own default level (low), not at the Qwen default (high)
     if (health.family === "inkling2" && typeof settings !== "undefined" && !(store.get("sampling", {}) || {}).thinking) settings.thinking = "low";
     renderEmptyChat();
@@ -387,7 +387,7 @@ function metricsAgree(live, state) {
   return s !== "" && s !== "unloaded";
 }
 // #7063: the 401 messages say where the key comes from, in one more sentence
-const keyFrom = () => tr("toast.keyFrom", "That is the key the server was started with: --api-key, STRATA_API_KEY, the run config's api_key, or the sk-strata- key that strata launch made when sharing beyond this computer.");
+const keyFrom = () => tr("toast.keyFrom", "That is the key the server was started with: --api-key, AORYU_API_KEY, the run config's api_key, or the sk-aoryu- key that aoryu launch made when sharing beyond this computer.");
 function clearProtectedReadings() {
   document.querySelector("dialog.snapshot[open]")?.close();
   if (!authBlocked) clearToolMedia();
@@ -1107,8 +1107,8 @@ function renderAbout(eng, hw, st) {
     ["Context", eng.max_context ? `${fmt(eng.max_context)} tokens` : null],
     ["KV cache", kv ? `${kv}${eng.kv_resident ? `, streamed: ${fmt(eng.kv_resident)} positions per layer in VRAM, the rest in RAM` : ", all in VRAM"}` : null],
     ["Experts in VRAM", eng.expert_slots ? `${fmt(eng.expert_slots)} (${gb((eng.expert_cache_mib || 0) * 1048576)} GB)` : null],
-    // #5080: the MTP line only when the MTP is the drafter (eng.drafting, strata_control/drafting.py engine_info; an engine too old to say had only the MTP)
-    // #8052: strata-q4-lite's INFO says spec=mtp|off (a word, no mtp_max): the row then names the layer without a count, never "NaN tokens"
+    // #5080: the MTP line only when the MTP is the drafter (eng.drafting, aoryu_control/drafting.py engine_info; an engine too old to say had only the MTP)
+    // #8052: aoryu-q4-lite's INFO says spec=mtp|off (a word, no mtp_max): the row then names the layer without a count, never "NaN tokens"
     ["Speculation", eng.spec && eng.spec !== "off" && (eng.drafting == null || eng.drafting === "mtp") ? `${Number.isFinite(Number(eng.mtp_max || eng.spec)) ? `MTP drafts up to ${Math.max(0, (eng.mtp_max || eng.spec) - 1)} tokens` : "MTP draft layer on"}${eng.lookup ? ", prompt lookup on" : ""}` : null],
     ["Images", [health.images && "Chat attachments", health.image_generation && "Image generation"].filter(Boolean).join(" · ") || "off"],
     ["Experimental speed projection", projectionText(eng.cvec)],
@@ -1134,7 +1134,7 @@ $("req-all").addEventListener("click", () => { reqShowAll = !reqShowAll; if (las
 
 // ------------------------------------------------------------------ MCP servers (GET /mcp)
 // Tools from the MCP servers in the run config: the chat offers them to the model (opt-in per request,
-// "strata_mcp": true, which only this page sends); the Monitor lists the servers and what they offer.
+// "aoryu_mcp": true, which only this page sends); the Monitor lists the servers and what they offer.
 let mcpInfo = {servers: [], tools: 0}, mcpRetry = null, mcpVersion = 0;
 async function loadMcp() {
   if (authBlocked) return;
@@ -1175,7 +1175,7 @@ function renderMcp() {
 }
 
 // ------------------------------------------------------------------ Model settings (GET / POST /config, #564)
-// A few documented keys of the run config (strata-<model>.json), for every client, from the next start on.  The
+// A few documented keys of the run config (aoryu-<model>.json), for every client, from the next start on.  The
 // server lists them, checks every value and keeps every other key of the file as it is.
 let cfgKeys = [], configVersion = 0, cfgDirty = false;
 $("cfg-form").addEventListener("input", () => { cfgDirty = true; $("cfg-msg").textContent = ""; });
@@ -1273,7 +1273,7 @@ function inline(s, row = false) {
     (raw, escaped, wide, code, label, url) => {
       if (escaped) return keep(esc(escaped));
       if (!url) return keep('<code class="inline">' + esc(wide || code) + '</code>');
-      if (url.includes("STRATAMATHPLACEHOLDER")) return raw;
+      if (url.includes("AORYUMATHPLACEHOLDER")) return raw;
       return keep('<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + inline(label) + '</a>');
     });
   const format = part => {
@@ -1567,7 +1567,7 @@ function answerHtml(m) {
   });
   return html + answerMarkdown(m.text.slice(pos));
 }
-// a tool event from the stream (the `strata_mcp` field of a chunk)
+// a tool event from the stream (the `aoryu_mcp` field of a chunk)
 function onTool(m, x) {
   if (x.event === "limit") { m.limit = x.max_rounds; return; }
   m.tools = m.tools || [];
@@ -1796,7 +1796,7 @@ function assistantMessages(m) {
     for (const t of calls) {
       const pictures = t.vision ? (t.images || []).filter((im) => safeToolMedia(im.url)) : [];
       const content = pictures.length ? [{type: "text", text: t.result}, ...pictures.map((im) =>
-        ({type: "image_url", image_url: {url: "strata-tool-media:" + im.url.split("/").pop()}}))] : t.result;
+        ({type: "image_url", image_url: {url: "aoryu-tool-media:" + im.url.split("/").pop()}}))] : t.result;
       out.push({role: "tool", tool_call_id: t.id, content});
     }
     pos = at;
@@ -1995,7 +1995,7 @@ async function generateReply(opts = {}) {
     delete body.top_p; delete body.top_k;
   }
   if (projectionLoaded()) body.experimental_speed_projection = !!settings.esp;
-  if (settings.mcp !== false && mcpInfo.tools > 0) body.strata_mcp = true;   // this server may run MCP tools for it
+  if (settings.mcp !== false && mcpInfo.tools > 0) body.aoryu_mcp = true;   // this server may run MCP tools for it
 
   const cacheKey = qwen4CacheKey(health.family, body.model, body.reasoning_effort);
   let finishReason = null, streamDone = false;
@@ -2065,8 +2065,8 @@ async function generateReply(opts = {}) {
         try { j = JSON.parse(data); } catch { throw new Error(tr("chat.interrupted", "Interrupted")); }
         if (j.error) throw new Error(j.error.message || tr("toast.engineError", "the engine reported an error"));
         if (j.usage) usage = j.usage;
-        if (j.strata_mcp) {
-          onTool(m, j.strata_mcp);
+        if (j.aoryu_mcp) {
+          onTool(m, j.aoryu_mcp);
           // an interjection waited for a running tool: it has its result now, so the answer can stop
           if (busy.cutAfterTool && !busy.cut && !(m.tools || []).some((t) => t.state === "running")) { busy.cut = true; controller.abort(); }
         }
@@ -2205,7 +2205,7 @@ $("export-btn").onclick = () => {
     `## ${health.model}\n\n${m.reasoning ? `<details><summary>Thinking</summary>\n\n${m.reasoning}\n\n</details>\n\n` : ""}${tools(m)}${m.text || m.error || ""}\n`).join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([md], {type: "text/markdown"}));
-  a.download = `strata-chat-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.md`;
+  a.download = `aoryu-chat-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.md`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
@@ -2482,7 +2482,7 @@ $("sidebar-toggle").addEventListener("click", () => requestAnimationFrame(() => 
   if (!sidebarOpen) $("open-list").focus({preventScroll: true});
 }));
 compactHistory.addEventListener("change", e => setSidebar(!e.matches && store.get("sidebar", true), false));
-document.addEventListener("strata-chat-change", () => {
+document.addEventListener("aoryu-chat-change", () => {
   if (compactHistory.matches && sidebarOpen) hideHistory();
 });
 let drawerVersion = 0;
@@ -2882,7 +2882,7 @@ async function generateImage() {
         makeImage:() => new Image(), makeCanvas:() => document.createElement("canvas"), onDecodeError:() => { invalid = true; }
       });
       if (invalid || signal.aborted) throw new Error();
-      images.push({name:`strata-${m.time}-${images.length+1}.png`, size:Math.floor(d.b64_json.replace(/=+$/, "").length*.75), url, thumb});
+      images.push({name:`aoryu-${m.time}-${images.length+1}.png`, size:Math.floor(d.b64_json.replace(/=+$/, "").length*.75), url, thumb});
     }
     const seed = json.data[0].seed ?? body.seed;
     const size = /^\d{1,5}x\d{1,5}$/.test(json.size) ? json.size : body.size;

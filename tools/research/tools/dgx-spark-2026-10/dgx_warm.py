@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """One server, several repeats per cell: the warm-state runner (the per-start page cache and the tens-of-GB expert
 prefetch are the main variance sources on a unified-memory box, so repeats inside one server are the comparable ones).
 
@@ -65,7 +65,7 @@ def main():
     cpath = out / f"{a.tag}.config.json"
     cpath.write_text(json.dumps(cfg, indent=1))
     log = open(out / f"{a.tag}.jsonl", "a", encoding="utf-8")
-    proc = subprocess.Popen([sys.executable, str(ROOT / "serve" / "server.py"), "--engine", "strata", "--config",
+    proc = subprocess.Popen([sys.executable, str(ROOT / "serve" / "server.py"), "--engine", "aoryu", "--config",
                              str(cpath), "--port", str(a.port)], cwd=str(ROOT),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

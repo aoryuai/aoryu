@@ -1,4 +1,4 @@
-"""The capability table (docs/data/capabilities.json) against the release's packages and the pages that quote it."""
+﻿"""The capability table (docs/data/capabilities.json) against the release's packages and the pages that quote it."""
 import copy
 import os
 import sys
@@ -44,26 +44,26 @@ class CapabilityTable(unittest.TestCase):
         self.assertIn("intel_win", [c["id"] for c in self.cap["columns"]])
         self.assertEqual(ct.column_for("windows", "x86_64", "sycl"), "intel_win")
         fam = {f["id"]: f for f in self.cap["families"]}["qwen38"]
-        ev = next(a.split("-")[2] for a in self.release["assets"] if a.startswith("strata-engine-") and a.endswith("-windows-x86_64-sycl.tar.gz"))   # 0.2.35: the strata-engine rows may be carried at their 0.1.84 packages (not rebuilt): the version the asset list names
+        ev = next(a.split("-")[2] for a in self.release["assets"] if a.startswith("aoryu-engine-") and a.endswith("-windows-x86_64-sycl.tar.gz"))   # 0.2.35: the aoryu-engine rows may be carried at their 0.1.84 packages (not rebuilt): the version the asset list names
         self.assertEqual(ct.packages(self.release, fam)["intel_win"], [("sycl", ev)])
-        self.assertIn("strata-engine-%s-windows-x86_64-sycl.tar.gz" % ev, self.release["assets"])
-        for fam_pkg in ("strata-inkling", "strata-ling32"):        # 0.2.34: these families are carried at their 0.1.83 packages (not rebuilt), so any version
+        self.assertIn("aoryu-engine-%s-windows-x86_64-sycl.tar.gz" % ev, self.release["assets"])
+        for fam_pkg in ("aoryu-inkling", "aoryu-ling32"):        # 0.2.34: these families are carried at their 0.1.83 packages (not rebuilt), so any version
             self.assertTrue(any(a.startswith(fam_pkg + "-") and a.endswith("-windows-x86_64-sycl.tar.gz") for a in self.release["assets"]), fam_pkg)
 
     def test_the_version_line_names_carried_packages(self):
         rel = {"product_version": "0.2.14", "control_version": "0.1.60", "engine_version": "0.1.60",
-               "assets": ["strata-engine-0.1.60-linux-x86_64-cuda-cuda13.tar.gz", "strata-engine-0.1.59-linux-x86_64-sycl.tar.gz",
-                          "strata-control-0.1.60-windows-x86_64.zip", "strata-control-0.1.59-linux-aarch64.tar.gz",
-                          "strata-dsv41-0.1.59-macos-arm64-metal.tar.gz", "Strata-0.2.14-macos-arm64.dmg"]}
+               "assets": ["aoryu-engine-0.1.60-linux-x86_64-cuda-cuda13.tar.gz", "aoryu-engine-0.1.59-linux-x86_64-sycl.tar.gz",
+                          "aoryu-control-0.1.60-windows-x86_64.zip", "aoryu-control-0.1.59-linux-aarch64.tar.gz",
+                          "aoryu-dsv41-0.1.59-macos-arm64-metal.tar.gz", "Aoryu-0.2.14-macos-arm64.dmg"]}
         self.assertEqual(ct.versions_line(rel), "App and Terminal 0.2.14, Control and engines 0.1.60; these packages stay at 0.1.59: "
                          "Control linux-aarch64; DeepSeek engines macos-arm64-metal; engines linux-x86_64-sycl. "
                          "App, Control and engine versions differ on purpose.")
         hotfix = {"product_version": "0.2.13", "control_version": "0.1.59.1", "engine_version": "0.1.59",
-                  "assets": ["strata-control-0.1.59.1-linux-x86_64.tar.gz", "strata-engine-0.1.59-linux-x86_64-sycl.tar.gz"]}
+                  "assets": ["aoryu-control-0.1.59.1-linux-x86_64.tar.gz", "aoryu-engine-0.1.59-linux-x86_64-sycl.tar.gz"]}
         self.assertEqual(ct.versions_line(hotfix), "App and Terminal 0.2.13, Control and engines 0.1.59. "
                          "App, Control and engine versions differ on purpose.")
         carried = {"product_version": "0.2.15", "control_version": "0.1.61", "engine_version": "0.1.60",
-                   "assets": ["strata-control-0.1.61-linux-x86_64.tar.gz", "strata-engine-0.1.60-linux-x86_64-cuda-cuda13.tar.gz"]}
+                   "assets": ["aoryu-control-0.1.61-linux-x86_64.tar.gz", "aoryu-engine-0.1.60-linux-x86_64-cuda-cuda13.tar.gz"]}
         self.assertEqual(ct.versions_line(carried), "App and Terminal 0.2.15, Control 0.1.61, engines 0.1.60. "
                          "App, Control and engine versions differ on purpose.")
 

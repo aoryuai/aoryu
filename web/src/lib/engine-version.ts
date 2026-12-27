@@ -1,15 +1,15 @@
-/** The host's design-mode placeholder for the engine version; it is not an engine anyone installed. */
-const PLACEHOLDER_ENGINE = /^strata-engine 0\.1\.0$/;
+﻿/** The host's design-mode placeholder for the engine version; it is not an engine anyone installed. */
+const PLACEHOLDER_ENGINE = /^aoryu-engine 0\.1\.0$/;
 const SHAPE_COMPONENT_BY_ARCH: Record<string, string> = {
-  qwen4exp_q4_lite: 'strata-q4-lite',
-  nemochonk: 'strata-nemochonk',
-  glimmer: 'strata-glimmer',
-  'muse-glimmer': 'strata-glimmer',
-  deepseek41: 'strata-dsv41',
-  dsv41: 'strata-dsv41',
-  ling32: 'strata-ling32',
-  inkling2_loop: 'strata-inkling',
-  hy4flash: 'strata-hy4',
+  qwen4exp_q4_lite: 'aoryu-q4-lite',
+  nemochonk: 'aoryu-nemochonk',
+  glimmer: 'aoryu-glimmer',
+  'muse-glimmer': 'aoryu-glimmer',
+  deepseek41: 'aoryu-dsv41',
+  dsv41: 'aoryu-dsv41',
+  ling32: 'aoryu-ling32',
+  inkling2_loop: 'aoryu-inkling',
+  hy4flash: 'aoryu-hy4',
 };
 export interface ShownEngineNative {
   available?: boolean;
@@ -18,7 +18,7 @@ export interface ShownEngineNative {
   engine?: { version?: string | null; shapes?: { component: string; version?: string | null }[] } | null;
   installed?: { engine?: { version?: string | null } | null } | null;
 }
-/** Resolve the active default ready instance's engine version (including shape engines like strata-q4-lite, #10762). */
+/** Resolve the active default ready instance's engine version (including shape engines like aoryu-q4-lite, #10762). */
 export function activeInstanceEngineVersion(native: ShownEngineNative | null | undefined): string | undefined {
   if (!native?.available || !native.defaultId || !Array.isArray(native.instances)) return undefined;
   const active = native.instances.find(i => i.id === native.defaultId && i.status === 'ready');

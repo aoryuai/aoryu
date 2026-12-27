@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""Build and package the NemoChonk-Nano-95B-A7B engine (`strata-nemochonk`, shape `nemochonk`) for the release feeds.  Local only: nothing is uploaded, nothing is signed here (the coordinator's
+﻿#!/usr/bin/env python3
+"""Build and package the NemoChonk-Nano-95B-A7B engine (`aoryu-nemochonk`, shape `nemochonk`) for the release feeds.  Local only: nothing is uploaded, nothing is signed here (the coordinator's
 real release signs the manifest with the feed key; this script makes the unsigned package the test feed and `package_engine.py --verify` read).
 
 One script for every platform, like the Ling and Inkling shape engines have one per platform (tools/packaging/ling32/build_linux.sh, build_windows.py, build_mac.sh), so the plan (the exact
@@ -7,34 +7,34 @@ cmake line, the manifest's archs, the driver floor, the files) is computed in ON
 
     python tools/packaging/nemochonk/build.py --backend cuda --variant cuda13 --dry-run            # print the plan (JSON) and stop: no compiler is started
     python tools/packaging/nemochonk/build.py --backend cuda --variant cuda13                      # Linux x86_64 / Windows x86_64 / DGX Spark (linux-aarch64, by the host)
-    python tools/packaging/nemochonk/build.py --backend cuda --variant cuda12                      # the Pascal / Volta package (CUDA 12.x, STRATA_EXPERIMENTAL_SM60=ON)
+    python tools/packaging/nemochonk/build.py --backend cuda --variant cuda12                      # the Pascal / Volta package (CUDA 12.x, AORYU_EXPERIMENTAL_SM60=ON)
     python tools/packaging/nemochonk/build.py --backend hip --hip-archs "gfx1030;gfx1031;gfx1032;gfx1100;gfx1101;gfx1102;gfx1150;gfx1151;gfx1200;gfx1201"
     python tools/packaging/nemochonk/build.py --backend hip --variant rx9070 --rocm <ROCm root>    # Linux: one package per card family (HIP_VARIANTS), from engine/src/nemochonk/hip
     python tools/packaging/nemochonk/build.py --backend sycl                                       # Intel Arc (oneAPI icx / icpx)
     python tools/packaging/nemochonk/build.py --backend metal                                      # on an Apple Silicon Mac (calls engine/src/nemochonk/metal/build_mac.sh)
 
 TWO ENGINE TREES (cmake_dialect): the integration pack's (options NEMOCHONK_CUDA / NEMOCHONK_CUDA_ARCH ...) and the community engine of PR #10138 that nc-cuda merged (CUDA is the
-project language: -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90;120a", no GPU option, no zstd option, ws2_32 linked by its own CMake, `--version` prints `strata-nemochonk <ver>`).  The dialect
+project language: -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90;120a", no GPU option, no zstd option, ws2_32 linked by its own CMake, `--version` prints `aoryu-nemochonk <ver>`).  The dialect
 is read from the tree, so one script packages whichever engine is checked out; a backend the tree has no CMake option for (HIP / SYCL in the PR tree today) is refused with that sentence.
 
 THE COMMAND LINES OF THE PACK TREE (from the integration pack's 02_NEMOCHONK_REMAINING_10PCT_CHECKLIST.md, step 2):
   CUDA 13 : cmake -S engine/src/nemochonk -B <build> -G Ninja -DNEMOCHONK_CUDA=ON -DNEMOCHONK_CUDA_ARCH="75;86;89;90a;120a" -DNEMOCHONK_VENDORED_ZSTD=ON
-  CUDA 12 : ... -DSTRATA_EXPERIMENTAL_SM60=ON -DNEMOCHONK_CUDA_ARCH="60;61;70;75"          (the Pascal / Volta / Turing package)
+  CUDA 12 : ... -DAORYU_EXPERIMENTAL_SM60=ON -DNEMOCHONK_CUDA_ARCH="60;61;70;75"          (the Pascal / Volta / Turing package)
   Spark   : ... -DNEMOCHONK_CUDA_ARCH="121a"                                                 (linux-aarch64, GB10 sm_121; engine/spark/build_engine.sh SHAPE=nemochonk makes the same program)
   HIP     : ... -DNEMOCHONK_HIP=ON -DNEMOCHONK_HIP_ARCH="gfx1030;gfx1100;gfx1151;gfx1201" -DNEMOCHONK_VENDORED_ZSTD=ON
   SYCL    : ... -DNEMOCHONK_SYCL=ON -DNEMOCHONK_SYCL_TARGETS="spir64,intel_gpu_bmg_g31"       (icx / icpx)
-  Metal   : engine/src/nemochonk/metal/build_mac.sh (clang++, -std=c++20 -fobjc-arc; makes strata-nemochonk-metal + the .metal sources; this script renames and packages them)
+  Metal   : engine/src/nemochonk/metal/build_mac.sh (clang++, -std=c++20 -fobjc-arc; makes aoryu-nemochonk-metal + the .metal sources; this script renames and packages them)
   Every Linux build: -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' (the libraries beside the program, never a folder of the build machine; verify_pkg.py checks it).
   NEMOCHONK_ENABLE_PTX_MXF4 (the Blackwell block-scaled MXFP4 PTX path) is a compile definition: off here until the CUDA lane has proved it on a real sm_120 / sm_121 card; --ptx-mxf4 turns it on
   (CMAKE_CUDA_FLAGS=-DNEMOCHONK_ENABLE_PTX_MXF4=1).
 
-WHAT A PACKAGE HOLDS (and not): strata-nemochonk[.exe], the GPU runtime libraries it imports (collect_libs.py on Linux, package_engine.py --search on Windows), the Visual C++ runtime on Windows,
-BUILD.json, licenses/ (Strata's LICENSE, NOTICE-nemochonk.txt and one notice per bundled library), and on a Mac the `*.metal` kernel sources beside the program.  NO model file, NO tokenizer.
+WHAT A PACKAGE HOLDS (and not): aoryu-nemochonk[.exe], the GPU runtime libraries it imports (collect_libs.py on Linux, package_engine.py --search on Windows), the Visual C++ runtime on Windows,
+BUILD.json, licenses/ (Aoryu's LICENSE, NOTICE-nemochonk.txt and one notice per bundled library), and on a Mac the `*.metal` kernel sources beside the program.  NO model file, NO tokenizer.
 
 BUILD.json fields: version, source, backend, variant, shape ("nemochonk"), platform, archs (the cmake list), manifest_archs, build_id, model_family, toolkit; the manifest (engine-component.json, written by
-package_engine.py --shape nemochonk) says id/name `strata-nemochonk`, shape `nemochonk`, entrypoint `strata-nemochonk[.exe]`, platform, backend, archs, min_driver, build_id, variant.
+package_engine.py --shape nemochonk) says id/name `aoryu-nemochonk`, shape `nemochonk`, entrypoint `aoryu-nemochonk[.exe]`, platform, backend, archs, min_driver, build_id, variant.
 
-The package version is the shared engine version (engine/CMakeLists.txt, engine_version.py) and the program must say it: `strata-nemochonk <version> ...` on the first line of `--version`.
+The package version is the shared engine version (engine/CMakeLists.txt, engine_version.py) and the program must say it: `aoryu-nemochonk <version> ...` on the first line of `--version`.
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ sys.path.insert(0, str(REPO / "terminal"))
 import engine_version  # noqa: E402
 
 SHAPE = "nemochonk"
-PROGRAM = "strata-nemochonk"
+PROGRAM = "aoryu-nemochonk"
 MODEL_FAMILY = "nemochonk-nano-95b-a7b"
 #: "cpu" is the CPU-SIMULATED build (NEMOCHONK_SIM_GPU): for the tests of this packaging on a PC with no GPU toolkit, never a release package (verify_pkg.py needs --allow-sim for it)
 BACKENDS = ("cuda", "hip", "sycl", "metal", "cpu")
@@ -73,7 +73,7 @@ HIP_VARIANTS = {"rx9070": "gfx1200;gfx1201", "rx7900": "gfx1100;gfx1101;gfx1102"
 #: the HIP build of the ncx runtime is its own CMake project (as NCSY_DIR is for SYCL): the root CMake's ncx target does not compile as HIP
 HIP_DIR = "hip"
 SYCL_TARGETS = "spir64,intel_gpu_bmg_g31"
-#: the SYCL engine that is shipped: nc-sycl's own CMake project (engine/src/nemochonk/sycl/ncsy, target ncsy, OUTPUT_NAME strata-nemochonk, --version / --info / --serve), built ahead of time
+#: the SYCL engine that is shipped: nc-sycl's own CMake project (engine/src/nemochonk/sycl/ncsy, target ncsy, OUTPUT_NAME aoryu-nemochonk, --version / --info / --serve), built ahead of time
 #: for Battlemage only (no SPIR-V image: its XMX joint_matrix and sub-group-16 kernels are proved on the Arc Pro B70 alone), so the manifest says bmg-g31, Control's word for an AOT-only build
 NCSY_DIR = ("sycl", "ncsy")
 NCSY_TARGETS = "intel_gpu_bmg_g31"
@@ -151,7 +151,7 @@ def archs_without_kernels(rocm: Path, archs) -> list[str]:
 
 def engine_source(backend: str, src: Path, dialect: str | None, platform: str = "") -> tuple[Path, str | None]:
     """The CMake source folder and dialect of each backend's shipped engine:
-      cuda / hip / cpu - engine/src/nemochonk (the ncx runtime or the pack's strata-nemochonk, by cmake_dialect / cmake_target);
+      cuda / hip / cpu - engine/src/nemochonk (the ncx runtime or the pack's aoryu-nemochonk, by cmake_dialect / cmake_target);
       hip on Linux     - engine/src/nemochonk/hip (dialect "hip", target ncx) when the tree has it;
       sycl             - engine/src/nemochonk/sycl/ncsy (dialect "ncsy", target ncsy) when the tree has it; the pack's NEMOCHONK_SYCL build otherwise (never shipped: its SYCL files are not
                          the forward pass nc-sycl checked);
@@ -197,8 +197,8 @@ def ncsy_arch_words(targets: str) -> list[str]:
 
 
 def cmake_target(src: Path) -> str:
-    """The CMake target that is shipped as strata-nemochonk: `ncx` (the .strata v3.1 pack runtime of nc-cuda: it prints `strata-nemochonk <ver> (ncx runtime ...)` and takes --serve) when the tree
-    builds it, else the target named strata-nemochonk.  The package's program is always named strata-nemochonk[.exe]; the binary is copied under that name."""
+    """The CMake target that is shipped as aoryu-nemochonk: `ncx` (the .aoryu v3.1 pack runtime of nc-cuda: it prints `aoryu-nemochonk <ver> (ncx runtime ...)` and takes --serve) when the tree
+    builds it, else the target named aoryu-nemochonk.  The package's program is always named aoryu-nemochonk[.exe]; the binary is copied under that name."""
     return "ncx" if has_option(src, "add_executable(ncx ") else PROGRAM
 
 
@@ -233,9 +233,9 @@ ARCH_WORDS = {"linux-x86_64": "x86_64", "linux-aarch64": "aarch64", "windows-x86
 
 
 def archive_commit(repo: Path) -> str:
-    """A source archive (the git archive of the release commit, no .git): the 12 hex of STRATA_COMMIT (the release build scripts set it after GATE-SRC) or of the tree's BUILD_ID file;
+    """A source archive (the git archive of the release commit, no .git): the 12 hex of AORYU_COMMIT (the release build scripts set it after GATE-SRC) or of the tree's BUILD_ID file;
     12 zeros when neither says."""
-    vals = [os.environ.get("STRATA_COMMIT", "")]
+    vals = [os.environ.get("AORYU_COMMIT", "")]
     if (Path(repo) / "BUILD_ID").is_file():
         vals.append((Path(repo) / "BUILD_ID").read_text(encoding="utf-8", errors="replace"))
     for v in vals:
@@ -246,12 +246,12 @@ def archive_commit(repo: Path) -> str:
 
 
 def source_commit(repo: Path) -> str:
-    """The 12-hex commit of the engine source tree (`-dirty` when engine/, tools/packaging or terminal/strata_control have uncommitted changes); 12 zeros when git cannot say (a source archive)."""
+    """The 12-hex commit of the engine source tree (`-dirty` when engine/, tools/packaging or terminal/aoryu_control have uncommitted changes); 12 zeros when git cannot say (a source archive)."""
     try:
         sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True, timeout=30).stdout.strip()
         if not re.fullmatch(r"[0-9a-f]{12}", sha):
             return archive_commit(repo)
-        dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--", "engine", "tools/packaging", "terminal/strata_control"], capture_output=True, text=True, timeout=60).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--", "engine", "tools/packaging", "terminal/aoryu_control"], capture_output=True, text=True, timeout=60).stdout.strip()
         return sha + ("-dirty" if dirty else "")
     except (OSError, subprocess.SubprocessError):
         return archive_commit(repo)
@@ -292,7 +292,7 @@ def make_plan(*, backend: str, platform: str | None = None, variant: str | None 
         raise SystemExit(f"unknown platform {platform!r} (one of {', '.join(PLATFORMS)})")
     if backend not in BACKENDS:
         raise SystemExit(f"unknown backend {backend!r} (one of {', '.join(BACKENDS)})")
-    from strata_control import targets
+    from aoryu_control import targets
     ok, why = targets.backend_supported(backend, platform)
     if not ok:
         raise SystemExit(why)
@@ -337,7 +337,7 @@ def make_plan(*, backend: str, platform: str | None = None, variant: str | None 
             cmake_archs = cuda_archs or (CUDA_ARCHS["spark"] if spark else CUDA_ARCHS[variant])
             cfg += ["-DNEMOCHONK_CUDA=ON", f"-DNEMOCHONK_CUDA_ARCH={cmake_archs}"]
             if variant == "cuda12":
-                cfg += ["-DSTRATA_EXPERIMENTAL_SM60=ON"]
+                cfg += ["-DAORYU_EXPERIMENTAL_SM60=ON"]
             if ptx_mxf4:
                 cfg += ["-DCMAKE_CUDA_FLAGS=-DNEMOCHONK_ENABLE_PTX_MXF4=1"]
         manifest_archs = manifest_cuda_archs(cmake_archs)
@@ -374,7 +374,7 @@ def make_plan(*, backend: str, platform: str | None = None, variant: str | None 
     cfg += list(extra_cmake or [])
     target = target or cmake_target(src)
     build_cmd = ["cmake", "--build", str(build), "--target", target, "-j", str(jobs or os.cpu_count() or 4)] if backend != "metal" else []
-    # the file the build makes: ncsy/hip set OUTPUT_NAME strata-nemochonk (an older tree without it makes ncsy/ncx[.exe]: execute() looks for both)
+    # the file the build makes: ncsy/hip set OUTPUT_NAME aoryu-nemochonk (an older tree without it makes ncsy/ncx[.exe]: execute() looks for both)
     built = [PROGRAM, target] if dialect in ("ncsy", "hip") else [target]
     commit = commit or source_commit(repo)
     build_id = make_build_id(commit, platform, backend, variant, toolkit_version)
@@ -447,7 +447,7 @@ def stage_files(plan: Plan, stage: Path, exe: Path) -> None:
     shutil.copy2(exe, stage / plan["program"])
     (stage / "BUILD.json").write_text(json.dumps(plan["build_json"]) + "\n", encoding="utf-8")
     (stage / "licenses").mkdir(exist_ok=True)
-    for src, name in ((REPO / "LICENSE", "LICENSE-strata.txt"), (HERE / "NOTICE-nemochonk.txt", "NOTICE-nemochonk.txt")):
+    for src, name in ((REPO / "LICENSE", "LICENSE-aoryu.txt"), (HERE / "NOTICE-nemochonk.txt", "NOTICE-nemochonk.txt")):
         if src.is_file():
             shutil.copy2(src, stage / "licenses" / name)
 
@@ -509,7 +509,7 @@ def execute(plan: Plan, args) -> int:
     if backend == "metal":
         env = dict(os.environ, OUT_DIR=str(build / "bin"), OBJ_DIR=str(build / "obj"))
         sh(plan["configure"], env=env)
-        exe = build / "bin" / "strata-nemochonk-metal"
+        exe = build / "bin" / "aoryu-nemochonk-metal"
     else:
         sh(plan["configure"], vcvars=vcvars)
         sh(plan["build"], vcvars=vcvars)
@@ -521,7 +521,7 @@ def execute(plan: Plan, args) -> int:
     if exe is None or not exe.is_file():
         print(f"build.py: {plan['program']} was not built in {build}", file=sys.stderr)
         return 1
-    stage = Path(tempfile.mkdtemp(prefix="strata-nemochonk-stage-"))
+    stage = Path(tempfile.mkdtemp(prefix="aoryu-nemochonk-stage-"))
     try:
         stage_files(plan, stage, exe)
         if backend == "metal":
@@ -608,7 +608,7 @@ def main(argv=None) -> int:
     ap.add_argument("--jobs", type=int, default=None, help="parallel compile jobs (default: the CPU count; a SYCL AOT compile takes GiBs of RAM per job)")
     ap.add_argument("--commit", default=None, help="the 12-hex source commit for the build id (default: git HEAD of the source tree, with -dirty when engine/ or the packaging changed)")
     ap.add_argument("--toolkit-version", default="", help="the toolchain version for the build id of a dry run (a real build reads it: nvcc 13.0, ROCm, icpx)")
-    ap.add_argument("--cmake-target", default=None, help="the CMake target whose program is shipped as strata-nemochonk (default: ncx when the tree has the ncx .strata runtime, else strata-nemochonk)")
+    ap.add_argument("--cmake-target", default=None, help="the CMake target whose program is shipped as aoryu-nemochonk (default: ncx when the tree has the ncx .aoryu runtime, else aoryu-nemochonk)")
     ap.add_argument("--repo", type=Path, default=None, help="a source tree other than this checkout (tests: a patched copy of engine/)")
     ap.add_argument("--dry-run", action="store_true", help="print the plan as JSON and stop: no toolchain is looked for, nothing is built")
     a = ap.parse_args(argv)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import { tr } from '../lib/i18n';
 import { Icon } from './ui';
 import { FloatingMenu } from './FloatingMenu';
@@ -25,7 +25,7 @@ export function versionName(v: CatalogVersion): string {
 
 /** Who made a version (Details only): the family name of the quantization, a proper name in every language. */
 const MAKERS: Record<string, string> = { qwen: 'GSQ-RCO', coder: 'GSQ-RCO', swift: 'Swift', unsloth: 'Unsloth', gyro: 'Gyro', nvfp4: 'NVFP4', qwen36: 'Unsloth', ornith: 'Ornith AI' };
-const makerOf = (v: CatalogVersion): string | undefined => v.custom ? 'Local files' : (v.sourceFamily === 'inkling-2-mini' ? (/^UD-/i.test(v.model) ? 'Unsloth GGUF' : /^GSQ-RCO-/i.test(v.model) ? 'GSQ-RCO GGUF' : 'Strata') : v.sourceFamily === 'nemochonk' ? (isNemochonkGsqrcoModel(v.model) || /^GSQ-RCO-/i.test(v.model) ? 'ISTA-DASLab GSQ-RCO' : /^CHiPS-/i.test(v.model) ? 'Kujirachan CHiPS' : 'Strata') : v.sourceFamily === 'hy4-flash' ? (v.format === 'gguf' ? 'AngelSlim GGUF' : 'Strata (legacy)') : MAKERS[v.sourceFamily]);
+const makerOf = (v: CatalogVersion): string | undefined => v.custom ? 'Local files' : (v.sourceFamily === 'inkling-2-mini' ? (/^UD-/i.test(v.model) ? 'Unsloth GGUF' : /^GSQ-RCO-/i.test(v.model) ? 'GSQ-RCO GGUF' : 'Aoryu') : v.sourceFamily === 'nemochonk' ? (isNemochonkGsqrcoModel(v.model) || /^GSQ-RCO-/i.test(v.model) ? 'ISTA-DASLab GSQ-RCO' : /^CHiPS-/i.test(v.model) ? 'Kujirachan CHiPS' : 'Aoryu') : v.sourceFamily === 'hy4-flash' ? (v.format === 'gguf' ? 'AngelSlim GGUF' : 'Aoryu (legacy)') : MAKERS[v.sourceFamily]);
 
 const gb = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)} GB`;
 const whole = (n: number) => `${Math.round(n)} GB`;
@@ -41,7 +41,7 @@ function plainVersionHint(v: CatalogVersion): string {
   }
   if (v.sourceFamily === 'inkling-2-mini' && /^UD-/i.test(m)) return 'Unsloth GGUF · High accuracy';
   if (v.sourceFamily === 'inkling-2-mini' && /^GSQ-RCO-/i.test(m)) return 'GSQ-RCO GGUF · Balanced speed & quality';
-  if (v.sourceFamily === 'nemochonk') return nemochonkVersionHint(v.model) ?? (/^ULTRA\b/.test(m) ? 'Highest quality Strata pack' : 'Smaller memory footprint');
+  if (v.sourceFamily === 'nemochonk') return nemochonkVersionHint(v.model) ?? (/^ULTRA\b/.test(m) ? 'Highest quality Aoryu pack' : 'Smaller memory footprint');
   if (/^SQ-128\b/.test(m)) return 'Closest to full model';
   if (/^SQ-96\b/.test(m)) return 'Balanced quality & memory';
   if (/^SQ-64\b/.test(m)) return 'Smaller memory footprint';
@@ -167,7 +167,7 @@ export function VersionPicker({ versions, selectedId, hardware, onSelect, onOwnG
           {tr(foldedOpen ? <div className="version-more__rows">{tr(more.map(row))}</div> : null)}
         </div> : null)}
         <div className="version-foot">
-          <button role="menuitem" className="version-foot__btn" onClick={() => { setOpen(false); onOwnGguf(); }}><Icon name="folder" size={14}/>{tr("Use local model files (.strata or .gguf)…")}</button>
+          <button role="menuitem" className="version-foot__btn" onClick={() => { setOpen(false); onOwnGguf(); }}><Icon name="folder" size={14}/>{tr("Use local model files (.aoryu or .gguf)…")}</button>
           <button role="menuitem" className="version-foot__btn" aria-pressed={details} onClick={() => setDetails(d => !d)}>{tr(details ? "Hide details" : "Show details")}</button>
         </div>
       </div>

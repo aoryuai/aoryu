@@ -9,6 +9,7 @@ pub mod memory_md;
 pub mod plugins;
 pub mod skills;
 pub mod session;
+pub mod workflows;
 pub mod agent_runs;
 pub mod lsp;
 pub mod sysinfo;

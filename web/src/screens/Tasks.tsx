@@ -1,4 +1,4 @@
-import '../styles/board.css';
+﻿import '../styles/board.css';
 import {localeTag} from '../lib/i18n';
 import { tr } from '../lib/i18n';
 import { useLocation, navigate } from '../lib/router';
@@ -83,9 +83,9 @@ export function TasksScreen() {
         };
         load();
         const timer = setInterval(load, 3000);
-        window.addEventListener('strata:tasks', load);
+        window.addEventListener('aoryu:tasks', load);
         document.addEventListener('visibilitychange', onVisible);
-        return () => { alive = false; clearInterval(timer); window.removeEventListener('strata:tasks', load); document.removeEventListener('visibilitychange', onVisible); };
+        return () => { alive = false; clearInterval(timer); window.removeEventListener('aoryu:tasks', load); document.removeEventListener('visibilitychange', onVisible); };
     }, []);
     async function action(fn: () => Promise<unknown>) {
         setPending(true);
@@ -93,7 +93,7 @@ export function TasksScreen() {
         try {
             await fn();
             await refresh();
-            window.dispatchEvent(new Event('strata:tasks'));
+            window.dispatchEvent(new Event('aoryu:tasks'));
         }
         catch (e) {
             setError(e instanceof Error ? e.message : String(e));
@@ -126,7 +126,7 @@ export function TasksScreen() {
       {tr(currentTask.lastRunAt || currentTask.output || currentTask.error ? <Btn icon="chat" disabled={pending || currentTask.status === 'running'} onClick={() => continueTaskInNewChat(currentTask)}>{tr("Continue in a new chat")}</Btn> : null)}
       <Btn variant="primary" icon={currentTask.status === 'running' ? 'stop' : 'bolt'} disabled={pending || !canRun && currentTask.status !== 'running'} onClick={() => void action(() => api.post(`/api/tasks/${currentTask.id}/${currentTask.status === 'running' ? 'stop' : 'run'}`))}>{tr(currentTask.status === 'running' ? 'Stop' : 'Run now')}</Btn>
     </div> : null;
-    const scheduleInfoText = `${library?.mode === 'simulated' && !nativeReady ? tr('Example model · sample answers. ') : ''}${tr("Runs while Strata’s host is open. Runs saved instructions using the loaded model.")}`;
+    const scheduleInfoText = `${library?.mode === 'simulated' && !nativeReady ? tr('Example model · sample answers. ') : ''}${tr("Runs while Aoryu’s host is open. Runs saved instructions using the loaded model.")}`;
     return <Screen width={view === 'board' && !currentTask ? 'full' : 'normal'} title={currentTask ? <span className="sr-only">{currentTask.title}</span> : "Tasks"} titleDetail={currentTask ? undefined : view === 'board' ? <TasksInfoPopover label={tr("How the board works")} text={tr('Cards move on their own as things happen. A card in Needs attention stays there until you deal with it or dismiss it.')}/> : <TasksInfoPopover label={tr("How scheduled tasks work")} text={scheduleInfoText}/>} actions={currentTask ? taskHeader : <div className="tasks-actions"><Seg ariaLabel="View" value={view} onChange={setView} options={[{ value: 'board', label: 'Board', icon: 'panel' }, { value: 'schedule', label: 'Schedule', icon: 'clock' }]}/><input className="st-input tasks-search" type="search" aria-label={tr("Search tasks")} placeholder={tr("Search tasks…")} value={query} onChange={e => setQuery(e.target.value)}/>{tr(view === 'board' ? null : <Select ariaLabel={tr("Sort tasks")} value={sort} options={[{ value: 'next', label: 'Next run' }, { value: 'name', label: 'Name' }]} onChange={setSort}/>)}<Btn size="sm" variant="primary" icon="plus" onClick={() => open(blank())}>{tr("New task")}</Btn></div>}>
     <div className="tasks-page">
     

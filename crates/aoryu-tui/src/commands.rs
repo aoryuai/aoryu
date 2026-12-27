@@ -49,6 +49,8 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/steer", args: "<texto>", description: "Direciona a task ativa" },
     SlashCommand { name: "/cancel", args: "", description: "Cancela task ativa" },
     SlashCommand { name: "/queue", args: "[clear]", description: "Mostra/limpa fila" },
+    SlashCommand { name: "/tasks", args: "", description: "Mostra task ativa + fila com detalhes" },
+    SlashCommand { name: "/workflow", args: "<list|undo>", description: "Workflows salvos (sequencias de passos)" },
     SlashCommand { name: "/remember", args: "<texto>", description: "Grava fato na mem?ria (MEMORY.md)" },
     SlashCommand { name: "/attach", args: "[caminho|clear]", description: "Anexa arquivo de texto ao pr?ximo prompt (tamb?m @caminho ou arrastar/colar o caminho)" },
     SlashCommand { name: "/file", args: "<caminho> [pergunta]", description: "Anexa um arquivo de texto e, se houver pergunta, envia junto" },

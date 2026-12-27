@@ -1,4 +1,4 @@
-{
+﻿{
   "branch.back": "חזרה אליו",
   "branch.from": "ענף של “{title}”",
   "branch.open": "פתיחת המקור",
@@ -303,7 +303,7 @@
   "toast.httpAnswer": "השרת החזיר HTTP {code}.",
   "toast.keyAbout": "השרת הזה דורש מפתח: אפשר להוסיף אותו באודות > הגדרות.",
   "toast.keyAbout2": "נדרש מפתח API: אפשר להוסיף אותו באודות > הגדרות.",
-  "toast.keyFrom": "זה המפתח שבו השרת הופעל: ‎--api-key‎, ‎STRATA_API_KEY‎, ‎api_key‎ בתצורת ההרצה, או המפתח ‎sk-aoryu-‎ ש-aoryu launch יצר בעת שיתוף מעבר למחשב הזה.",
+  "toast.keyFrom": "זה המפתח שבו השרת הופעל: ‎--api-key‎, ‎AORYU_API_KEY‎, ‎api_key‎ בתצורת ההרצה, או המפתח ‎sk-aoryu-‎ ש-aoryu launch יצר בעת שיתוף מעבר למחשב הזה.",
   "toast.keyNeeded": "השרת הזה דורש מפתח API: אפשר להוסיף אותו באודות > הגדרות.",
   "toast.requestFailed": "הבקשה נכשלה",
   "toast.pictureDraft": "הסירו את התמונה הלא קריאה מתיבת ההודעה ושלחו שוב.",

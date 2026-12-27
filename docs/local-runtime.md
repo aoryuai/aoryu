@@ -1,4 +1,4 @@
-# Runtime Manager — modelos locais (§14)
+﻿# Runtime Manager — modelos locais (§14)
 
 ## Detecção e descoberta
 
@@ -14,7 +14,7 @@ em localhost nas portas padrão. Diretórios varridos: `[models]
 local_model_dirs` do config, `~/.ollama/models`, `~/.lmstudio/models`,
 `~/models` e `$AORYU_MODEL_DIRS` — nunca o disco inteiro.
 
-O **Strata** fica como adaptador honesto sem endpoints inventados: sua
+O **Aoryu** fica como adaptador honesto sem endpoints inventados: sua
 `list_models` retorna erro explicando que aguarda API/CLI documentada da
 versão instalada (ver `crates/aoryu-runtime/src/backends.rs`).
 

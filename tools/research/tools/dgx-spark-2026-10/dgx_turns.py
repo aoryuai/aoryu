@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Multi-turn (agent-style) comparison: one conversation, five turns of ~1,200 new tokens each, cache reuse measured.
 
     python research/tools/dgx-spark-2026-10/dgx_turns.py CONFIG TAG OUTDIR [--turns 5] [--tokens 1200] [--port 8091]
@@ -54,7 +54,7 @@ def main():
     cpath = out / f"{a.tag}.config.json"
     cpath.write_text(json.dumps(cfg, indent=1))
     log = open(out / f"{a.tag}.jsonl", "a", encoding="utf-8")
-    proc = subprocess.Popen([sys.executable, str(ROOT / "serve" / "server.py"), "--engine", "strata", "--config",
+    proc = subprocess.Popen([sys.executable, str(ROOT / "serve" / "server.py"), "--engine", "aoryu", "--config",
                              str(cpath), "--port", str(a.port)], cwd=str(ROOT),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

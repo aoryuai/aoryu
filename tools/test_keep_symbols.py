@@ -1,4 +1,4 @@
-"""tools/packaging/keep_symbols.py: the file parsers (ELF sections and build-id, PE sections and CodeView record) and the check command, on files the
+﻿"""tools/packaging/keep_symbols.py: the file parsers (ELF sections and build-id, PE sections and CodeView record) and the check command, on files the
 machine already has; the objcopy / dsymutil steps are exercised by the release builds."""
 import json
 import os
@@ -57,11 +57,11 @@ class ParserTests(unittest.TestCase):
     def test_record_replaces_the_entry_of_a_file(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            ks.record(out, {"file": "strata", "id": "a"})
-            ks.record(out, {"file": "strata-vision", "id": "b"})
-            ks.record(out, {"file": "strata", "id": "c"})
+            ks.record(out, {"file": "aoryu", "id": "a"})
+            ks.record(out, {"file": "aoryu-vision", "id": "b"})
+            ks.record(out, {"file": "aoryu", "id": "c"})
             items = json.loads((out / "symbols.json").read_text(encoding="utf-8"))
-            self.assertEqual(sorted((e["file"], e["id"]) for e in items), [("strata", "c"), ("strata-vision", "b")])
+            self.assertEqual(sorted((e["file"], e["id"]) for e in items), [("aoryu", "c"), ("aoryu-vision", "b")])
 
 
 if __name__ == "__main__":

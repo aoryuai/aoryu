@@ -1,4 +1,4 @@
-"""tools/check msvc_env(): invoke vcvars64.bat when cl.exe is on PATH without the Windows SDK tools/variables (rc, mt, INCLUDE, LIB)."""
+﻿"""tools/check msvc_env(): invoke vcvars64.bat when cl.exe is on PATH without the Windows SDK tools/variables (rc, mt, INCLUDE, LIB)."""
 import importlib.machinery
 import importlib.util
 import subprocess
@@ -10,7 +10,7 @@ CHECK_PATH = Path(__file__).resolve().parent / "check"
 
 
 def _load_check():
-    loader = importlib.machinery.SourceFileLoader("strata_tools_check", str(CHECK_PATH))
+    loader = importlib.machinery.SourceFileLoader("aoryu_tools_check", str(CHECK_PATH))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)

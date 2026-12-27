@@ -1,4 +1,4 @@
-import { tr } from '../lib/i18n';
+﻿import { tr } from '../lib/i18n';
 import { useStore } from '../lib/store';
 import { CopyBtn } from './CopyBtn';
 /** Safe, dependency-free rendering of the Markdown structures used in answers. */
@@ -27,7 +27,7 @@ const FILE_BADGES: Record<string, string> = {
     sh: 'SH', bash: 'SH', zsh: 'SH', ps1: 'PS', bat: 'BAT', cmd: 'CMD',
     yaml: 'YML', yml: 'YML', toml: 'CFG', ini: 'CFG', xml: 'XML', sql: 'SQL',
     pdf: 'PDF', png: 'IMG', jpg: 'IMG', jpeg: 'IMG', webp: 'IMG', gif: 'IMG', svg: 'SVG',
-    strata: 'MDL', gguf: 'MDL', safetensors: 'MDL',
+    aoryu: 'MDL', gguf: 'MDL', safetensors: 'MDL',
 };
 const NON_FILE_WORDS = /^(node|next|nuxt|vue|react|solid|three|chart|d3|p5|nw|express|bun|deno)\.js$/i;
 export interface InlineFileRef {

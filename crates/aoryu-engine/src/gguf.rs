@@ -125,6 +125,8 @@ pub enum TensorType {
     I64,
     F64,
     BF16,
+    IQ2_XXS,
+    IQ4_NL,
     Other(u32),
 }
 
@@ -144,6 +146,8 @@ impl TensorType {
             13 => TensorType::Q5_K,
             14 => TensorType::Q6_K,
             15 => TensorType::Q8_K,
+            16 => TensorType::IQ2_XXS,
+            20 => TensorType::IQ4_NL,
             24 => TensorType::I8,
             25 => TensorType::I16,
             26 => TensorType::I32,
@@ -175,6 +179,8 @@ impl TensorType {
             TensorType::I64 => "I64".into(),
             TensorType::F64 => "F64".into(),
             TensorType::BF16 => "BF16".into(),
+            TensorType::IQ2_XXS => "IQ2_XXS".into(),
+            TensorType::IQ4_NL => "IQ4_NL".into(),
             TensorType::Other(v) => format!("tipo#{v}"),
         }
     }
@@ -185,6 +191,8 @@ impl TensorType {
             TensorType::F32 => Some((1, 4)),
             TensorType::F16 => Some((1, 2)),
             TensorType::BF16 => Some((1, 2)),
+            TensorType::IQ2_XXS => Some((256, 66)),
+            TensorType::IQ4_NL => Some((32, 18)),
             TensorType::I8 => Some((1, 1)),
             TensorType::I16 => Some((1, 2)),
             TensorType::I32 => Some((1, 4)),

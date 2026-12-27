@@ -1,4 +1,4 @@
-libz.so.1: the zlib compression library
+﻿libz.so.1: the zlib compression library
 
 This engine package carries an unmodified copy of libz.so.1 from the build machine. The oneAPI Unified Runtime loader
 libur_loader.so.0 in this package needs it, and some Linux systems (containers, minimal installs) do not have it.
@@ -31,4 +31,4 @@ Copyright: 1995-2013 Jean-loup Gailly and Mark Adler (zlib); the distribution's 
 Source code: https://zlib.net/. The exact source of this copy is the source package of the distribution package named below
 (for Debian and Ubuntu: `apt-get source` of the zlib package that built it).
 
-These libraries keep their own license; bundling them with the engine does not change the license of Strata, which is MIT.
+These libraries keep their own license; bundling them with the engine does not change the license of Aoryu, which is MIT.

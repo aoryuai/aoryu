@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Stage the release source once, for every builder.
 
     python -I stage_src.py --repo <release worktree> --commit <full sha> --root <new folder> [--expect-engine-version 0.1.74]
@@ -66,7 +66,7 @@ def main(argv=None) -> int:
     with tarfile.open(tgz, "r:gz") as t:
         t.extractall(dest / "src", filter="tar")
     cm = (dest / "src" / "engine" / "CMakeLists.txt").read_text(encoding="utf-8")
-    m = re.search(r"^project\(strata VERSION ([0-9.]+) ", cm, re.M)
+    m = re.search(r"^project\(aoryu VERSION ([0-9.]+) ", cm, re.M)
     ver = m.group(1) if m else "?"
     if ver != ever:
         sys.exit("engine/CMakeLists.txt says %s, expected %s (bump first)" % (ver, ever))

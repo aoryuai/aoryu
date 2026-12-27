@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Exercise the real gate decision with synthetic inputs, without a GPU.
 
 The method is extracted verbatim from expert_source.cpp and compiled with a
@@ -144,7 +144,7 @@ def main():
     args = parser.parse_args()
     code = method(args.source.read_text())
     print('decision SHA-256:', hashlib.sha256(code.encode()).hexdigest(), flush=True)
-    with tempfile.TemporaryDirectory(prefix='strata-prefetch-gate-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='aoryu-prefetch-gate-') as temporary:
         root = Path(temporary)
         cpp, binary = root / 'gate.cpp', root / 'gate'
         cpp.write_text(SCAFFOLD + '\n' + code + '\n' + CASES)

@@ -1,4 +1,4 @@
-export const LANGUAGES=[{value:'en',label:'English'},{value:'zh',label:'中文（简体）'},{value:'ja',label:'日本語'},{value:'de',label:'Deutsch'},{value:'fr',label:'Français'},{value:'es',label:'Español'},{value:'ru',label:'Русский'},{value:'pt',label:'Português'},{value:'ko',label:'한국어'},{value:'he',label:'עברית'}] as const;
+﻿export const LANGUAGES=[{value:'en',label:'English'},{value:'zh',label:'中文（简体）'},{value:'ja',label:'日本語'},{value:'de',label:'Deutsch'},{value:'fr',label:'Français'},{value:'es',label:'Español'},{value:'ru',label:'Русский'},{value:'pt',label:'Português'},{value:'ko',label:'한국어'},{value:'he',label:'עברית'}] as const;
 export type Language=typeof LANGUAGES[number]['value'];
 type Catalog=Record<string,string>;
 const entities:Record<string,string>={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:'\u00a0'};
@@ -71,8 +71,8 @@ const localizedTemplateSlots:Record<string,number[]>={s1242:[0],s2473:[1,2],s082
 /** Translate interface copy only. Non-string React children pass through unchanged. */
 export function tr<T>(value:T,values?:readonly unknown[]):T{
  if(typeof value!=='string')return value;
- // Marca propria: todo texto de interface que dizia "Strata" passa a dizer "AORYU".
- const brandText=(text:string)=>text.replace(/Strata/g,'AORYU');
+ // Marca propria: todo texto de interface que dizia "Aoryu" passa a dizer "AORYU".
+ const brandText=(text:string)=>text.replace(/Aoryu/g,'AORYU');
  if(language==='en'||!english||!ids||!catalogs[language]){
   if(!values)return brandText(decode(value)) as T;
   const leading=value.match(/^\s*/)?.[0]??'',trailing=value.match(/\s*$/)?.[0]??'';

@@ -1,9 +1,9 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """What an engine file needs from the machine it runs on: PE (Windows), ELF (Linux) and Mach-O (macOS) import lists, read
 with no tools and no third-party packages, and the rule "everything imported is bundled or belongs to the OS or the GPU driver".
 
 Why: on 2026-10-17 a tester's clean Windows 11 PC failed to start the engine with 0xC0000135 (a DLL was not found): the
-package held strata.exe and strata_kq.dll but not cublas64_13.dll / cublasLt64_13.dll, which strata.exe imports. Our own
+package held aoryu.exe and aoryu_kq.dll but not cublas64_13.dll / cublasLt64_13.dll, which aoryu.exe imports. Our own
 clean-profile test passed only because the build PC has the CUDA Toolkit on PATH. The packager now refuses a package whose imports
 are not covered, and `--check-deps` / the test suite run the same rule on any finished package.
 
@@ -344,7 +344,7 @@ def archive_uncovered(archive: Path, base: tuple[str, ...] | None = None) -> lis
 
 def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == "--mac-min-os":
-        # #4634: every Mach-O under a folder (a Mac engine package, or Strata.app before its dmg) must start on the app's minimum
+        # #4634: every Mach-O under a folder (a Mac engine package, or Aoryu.app before its dmg) must start on the app's minimum
         # macOS; the 0.2.14 / 0.2.15 Mac engines needed macOS 27.2 because no deployment target was set
         bad = too_new_for_mac(Path(argv[2]))
         for rel, minos in bad:

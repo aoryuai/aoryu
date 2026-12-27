@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """The RUNPATH / RPATH of an ELF file, read from its dynamic section by hand (no readelf needed, standard library only), and the rule for engine packages.
 
 An engine package must be runnable on a PC that has only the GPU driver: the program and the libraries it bundles must look for the libraries beside them (`$ORIGIN`), never in a
@@ -134,7 +134,7 @@ MACHO_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b
 
 def archive_problems(archive: Path, entrypoint: str = "") -> list[str]:
     """For a Linux / macOS engine package archive (.tar.gz / .tar.xz / .tar): the program must be executable in the tar header, or a PC that unpacks it gets "Permission denied" (a package
-    copied through a Windows folder loses the bits).  Checked: the entrypoint, and every top-level ELF / Mach-O file that is not a library (strata-vision, strata-split-*, ...)."""
+    copied through a Windows folder loses the bits).  Checked: the entrypoint, and every top-level ELF / Mach-O file that is not a library (aoryu-vision, aoryu-split-*, ...)."""
     import tarfile
     out: list[str] = []
     try:

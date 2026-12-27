@@ -1,17 +1,17 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 tools/nemochonk_pack_audit.py
 
-Zero-day Strata `.strata v1.2 / v3.1` pack auditor, R2 release-directory
+Zero-day Aoryu `.aoryu v1.2 / v3.1` pack auditor, R2 release-directory
 verifier, and live `/v1/chat/completions` quality-gate regression harness for
 `NemoChonk-Nano-95B-A7B` (`Ultra`, `Compact`, `DMTP5`, `Vision`).
 
-100% first-party Strata Python tool (standard library only; optional `zstandard`
+100% first-party Aoryu Python tool (standard library only; optional `zstandard`
 or Python 3.14 `compression.zstd` with pure-Python RFC 8878 stored/RLE fallback
-and `zstd` / `strata-nemochonk` CLI fallback).
+and `zstd` / `aoryu-nemochonk` CLI fallback).
 
 Usage:
-  python3 tools/nemochonk_pack_audit.py --file path/to/model.strata [--verify-sha256] [--json]
+  python3 tools/nemochonk_pack_audit.py --file path/to/model.aoryu [--verify-sha256] [--json]
   python3 tools/nemochonk_pack_audit.py --release-dir path/to/release [--strict] [--verify-sha256] [--json]
   python3 tools/nemochonk_pack_audit.py --quality-gate-endpoint http://127.0.0.1:8080 [--json]
 """
@@ -34,7 +34,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-MAGIC_V12 = b"STRATA\x00\x01"
+MAGIC_V12 = b"AORYU\x00\x01"
 MAGIC_SELFCHECK = b"STCHK31\x00"
 MAGIC_DMTP5 = b"DMTP5V31"
 PAGE_ALIGN = 16384
@@ -447,7 +447,7 @@ def _decompress_zstd_raw_or_rle(raw: bytes) -> Optional[bytes]:
     raise ValueError("Section 0 contains no ZSTD manifest payload")
 
 
-def decompress_section0(raw: bytes, path: Optional[Path] = None, strata_bin: Optional[str] = None) -> Tuple[bytes, str]:
+def decompress_section0(raw: bytes, path: Optional[Path] = None, aoryu_bin: Optional[str] = None) -> Tuple[bytes, str]:
     """Return (decompressed_bytes, decoder_used)."""
     if not raw:
         raise ValueError("Section 0 manifest is empty")
@@ -482,14 +482,14 @@ def decompress_section0(raw: bytes, path: Optional[Path] = None, strata_bin: Opt
             return proc.stdout, "cli-zstd"
 
     if path is not None:
-        exe = strata_bin or shutil.which("strata-nemochonk")
+        exe = aoryu_bin or shutil.which("aoryu-nemochonk")
         if exe and os.path.isfile(exe):
             proc = subprocess.run([exe, "--gpu-plan", "--json", "--model", str(path)],
                                   capture_output=True, text=True, timeout=30)
             if proc.returncode == 0 and proc.stdout.strip():
                 raise RuntimeError(
                     "Section 0 uses ZSTD compression and neither Python zstandard nor zstd CLI is installed "
-                    f"(strata-nemochonk header probe succeeded: {proc.stdout.strip()[:200]})"
+                    f"(aoryu-nemochonk header probe succeeded: {proc.stdout.strip()[:200]})"
                 )
     raise RuntimeError("Section 0 uses ZSTD compression and no ZSTD decoder (python zstandard / zstd CLI) is available")
 
@@ -497,7 +497,7 @@ def decompress_section0(raw: bytes, path: Optional[Path] = None, strata_bin: Opt
 # -----------------------------------------------------------------------------
 # Multipart & Header Helpers
 # -----------------------------------------------------------------------------
-_MP_RE = re.compile(r"^(?P<prefix>.+-)(?P<digits>\d{2,6})\.strata$")
+_MP_RE = re.compile(r"^(?P<prefix>.+-)(?P<digits>\d{2,6})\.aoryu$")
 
 
 def parse_multipart_suffix(path: Path) -> Optional[Tuple[str, int, int]]:
@@ -512,7 +512,7 @@ def parse_multipart_suffix(path: Path) -> Optional[Tuple[str, int, int]]:
 
 
 def format_part_path(prefix: str, part_num: int, width: int) -> Path:
-    return Path(f"{prefix}{part_num:0{width}d}.strata")
+    return Path(f"{prefix}{part_num:0{width}d}.aoryu")
 
 
 def stream_file_range_sha256(fp, offset: int, length: int) -> str:
@@ -541,13 +541,13 @@ def stream_whole_file_sha256(path: Path) -> str:
 
 def _validate_single_part_header(path: Path) -> Tuple[int, Dict[str, Any], List[Dict[str, Any]]]:
     if not path.exists():
-        raise ValueError(f"Missing .strata file: {path}")
+        raise ValueError(f"Missing .aoryu file: {path}")
     st = path.stat()
     if not stat.S_ISREG(st.st_mode):
         raise ValueError(f"Not a regular file: {path}")
     fsize = st.st_size
     if fsize < PAGE_ALIGN:
-        raise ValueError(f"Truncated .strata file '{path}' ({fsize} < {PAGE_ALIGN} B)")
+        raise ValueError(f"Truncated .aoryu file '{path}' ({fsize} < {PAGE_ALIGN} B)")
     if fsize % PAGE_ALIGN != 0:
         raise ValueError(f"File size {fsize} B is not 16 KiB ({PAGE_ALIGN} B) aligned in '{path}'")
 
@@ -556,7 +556,7 @@ def _validate_single_part_header(path: Path) -> Tuple[int, Dict[str, Any], List[
     if len(frame) != PAGE_ALIGN:
         raise ValueError(f"Short 16 KiB header read in '{path}'")
     if frame[:8] != MAGIC_V12:
-        raise ValueError(f"Invalid .strata magic in '{path}' (expected STRATA\\0\\x01)")
+        raise ValueError(f"Invalid .aoryu magic in '{path}' (expected AORYU\\0\\x01)")
 
     flags, profile, num_sec, tile_layout_id, part_index, part_count = struct.unpack_from("<IHHHHH", frame, 8)
     if num_sec != NUM_SECTIONS:
@@ -667,10 +667,10 @@ def _read_unified_range(parts: List[Dict[str, Any]], section_id: int, rel_offset
     return bytes(out)
 
 
-def audit_strata_file(
+def audit_aoryu_file(
     path: Path,
     verify_sha256: bool = False,
-    strata_bin: Optional[str] = None,
+    aoryu_bin: Optional[str] = None,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     report: Dict[str, Any] = {
@@ -715,11 +715,11 @@ def audit_strata_file(
     if hdr1["part_index"] > 1 or (hdr1["part_count"] > 1 and hdr1["part_index"] != 1):
         report["errors"].append(
             f"Non-Part-1 shard entrypoint refused: '{path}' has part_index={hdr1['part_index']} "
-            f"(part_count={hdr1['part_count']}); open -01.strata instead"
+            f"(part_count={hdr1['part_count']}); open -01.aoryu instead"
         )
         return finish()
     if hdr1["part_count"] <= 1 and mp_info is not None and mp_info[1] != 1:
-        report["errors"].append(f"Non-Part-1 shard entrypoint refused: '{path}' carries suffix -{mp_info[1]}.strata")
+        report["errors"].append(f"Non-Part-1 shard entrypoint refused: '{path}' carries suffix -{mp_info[1]}.aoryu")
         return finish()
 
     parts: List[Dict[str, Any]] = [{"path": path, "size": fsize1, "hdr": hdr1, "sections": secs1, "part_index": 1}]
@@ -727,7 +727,7 @@ def audit_strata_file(
         n_parts = hdr1["part_count"]
         if mp_info is None or mp_info[1] != 1:
             report["errors"].append(
-                f"Multi-part file '{path}' has part_count={n_parts} without -01.strata suffix"
+                f"Multi-part file '{path}' has part_count={n_parts} without -01.aoryu suffix"
             )
             return finish()
         if (hdr1["flags"] & 0x100) == 0:
@@ -781,7 +781,7 @@ def audit_strata_file(
             fp.seek(s0["file_offset"])
             raw0 = fp.read(s0["byte_length"])
         try:
-            jbytes, _ = decompress_section0(raw0, pt["path"], strata_bin=strata_bin)
+            jbytes, _ = decompress_section0(raw0, pt["path"], aoryu_bin=aoryu_bin)
             m = json.loads(jbytes.decode("utf-8"))
         except Exception as exc:
             report["errors"].append(f"Part {idx + 1} Section 0 ZSTD/JSON error: {exc}")
@@ -817,8 +817,8 @@ def audit_strata_file(
         fv = manifest.get("format_version")
         if not isinstance(fv, str):
             report["errors"].append("Real pack manifest missing 'format_version'")
-        elif fv != "strata_v3.1_c1.2":
-            report["warnings"].append(f"Manifest format_version {fv!r} (this audit knows strata_v3.1_c1.2)")
+        elif fv != "aoryu_v3.1_c1.2":
+            report["warnings"].append(f"Manifest format_version {fv!r} (this audit knows aoryu_v3.1_c1.2)")
         mp = manifest.get("profile")
         if isinstance(mp, int) and not isinstance(mp, bool) and mp != profile:
             report["errors"].append(f"Manifest profile {mp} does not match header profile {profile}")
@@ -1381,7 +1381,7 @@ def audit_release_dir(
     release_dir: Path,
     strict: bool = False,
     verify_sha256: bool = False,
-    strata_bin: Optional[str] = None,
+    aoryu_bin: Optional[str] = None,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     report: Dict[str, Any] = {
@@ -1417,13 +1417,13 @@ def audit_release_dir(
 
     discovered_files: List[Path] = []
     for label, stem, valid_profiles, exp_arch in expected_shards:
-        single = release_dir / f"{stem}.strata"
-        part1 = release_dir / f"{stem}-01.strata"
+        single = release_dir / f"{stem}.aoryu"
+        part1 = release_dir / f"{stem}-01.aoryu"
         target = single if single.is_file() else (part1 if part1.is_file() else None)
         if target is None:
-            report["errors"].append(f"Missing required release shard '{stem}.strata' (or '{stem}-01.strata')")
+            report["errors"].append(f"Missing required release shard '{stem}.aoryu' (or '{stem}-01.aoryu')")
             continue
-        res = audit_strata_file(target, verify_sha256=verify_sha256, strata_bin=strata_bin)
+        res = audit_aoryu_file(target, verify_sha256=verify_sha256, aoryu_bin=aoryu_bin)
         if res["profile"] not in valid_profiles:
             res["errors"].append(
                 f"{label} shard profile={res['profile']} not in expected {valid_profiles}"
@@ -1464,7 +1464,7 @@ def audit_release_dir(
                     )
         report["sha256sums_checked"] = True
 
-    rep_path = release_dir / "MASTER_NEMOCHONK_95B_STRATA_V31_REPORT.json"
+    rep_path = release_dir / "MASTER_NEMOCHONK_95B_AORYU_V31_REPORT.json"
     if not rep_path.is_file():
         # The published release carries no master report; each core pack's manifest records
         # its own Golden-36 top-1 (stage3_qat_summary). Gate on those.
@@ -1477,7 +1477,7 @@ def audit_release_dir(
             "compact_top1_pct": compact_top1,
             "compact_gate_pct": 94.0,
         }
-        report["notes"].append("No MASTER_NEMOCHONK_95B_STRATA_V31_REPORT.json; Golden-36 read from the pack manifests")
+        report["notes"].append("No MASTER_NEMOCHONK_95B_AORYU_V31_REPORT.json; Golden-36 read from the pack manifests")
         for lbl, val, gate in (("Ultra", ultra_top1, 98.0), ("Compact", compact_top1, 94.0)):
             if lbl not in report["shards"]:
                 continue
@@ -1489,7 +1489,7 @@ def audit_release_dir(
         try:
             rep_json = json.loads(rep_path.read_text(encoding="utf-8"))
         except Exception as exc:
-            report["errors"].append(f"Failed to parse MASTER_NEMOCHONK_95B_STRATA_V31_REPORT.json: {exc}")
+            report["errors"].append(f"Failed to parse MASTER_NEMOCHONK_95B_AORYU_V31_REPORT.json: {exc}")
             rep_json = {}
         if isinstance(rep_json, dict):
             ultra_top1 = _extract_golden36_top1(rep_json, "Ultra")
@@ -1501,11 +1501,11 @@ def audit_release_dir(
                 "compact_gate_pct": 94.0,
             }
             if ultra_top1 is None:
-                report["errors"].append("MASTER_NEMOCHONK_95B_STRATA_V31_REPORT.json missing Ultra Golden-36 Top-1 metric")
+                report["errors"].append("MASTER_NEMOCHONK_95B_AORYU_V31_REPORT.json missing Ultra Golden-36 Top-1 metric")
             elif ultra_top1 < 98.0:
                 report["errors"].append(f"Ultra Golden-36 Top-1 {ultra_top1:.2f}% < 98.0% gate")
             if compact_top1 is None:
-                report["errors"].append("MASTER_NEMOCHONK_95B_STRATA_V31_REPORT.json missing Compact Golden-36 Top-1 metric")
+                report["errors"].append("MASTER_NEMOCHONK_95B_AORYU_V31_REPORT.json missing Compact Golden-36 Top-1 metric")
             elif compact_top1 < 94.0:
                 report["errors"].append(f"Compact Golden-36 Top-1 {compact_top1:.2f}% < 94.0% gate")
 
@@ -1827,7 +1827,7 @@ def run_quality_gate_endpoint(
 # -----------------------------------------------------------------------------
 def _format_file_human(r: Dict[str, Any]) -> str:
     lines = [
-        f"Strata NemoChonk Pack Audit: {'PASS' if r['ok'] else 'FAIL'}",
+        f"Aoryu NemoChonk Pack Audit: {'PASS' if r['ok'] else 'FAIL'}",
         f"  Path            : {r['path']}",
         f"  Profile         : {r['profile']} ({r['profile_name']})",
         f"  Architecture    : {r['arch']}",
@@ -1859,7 +1859,7 @@ def _format_file_human(r: Dict[str, Any]) -> str:
 
 def _format_release_human(r: Dict[str, Any]) -> str:
     lines = [
-        f"Strata NemoChonk Release Audit: {'PASS' if r['ok'] else 'FAIL'}",
+        f"Aoryu NemoChonk Release Audit: {'PASS' if r['ok'] else 'FAIL'}",
         f"  Release Dir     : {r['release_dir']}",
         f"  Strict / SHA256 : strict={r['strict']}, verify_sha256={r['verify_sha256']}",
     ]
@@ -1886,7 +1886,7 @@ def _format_release_human(r: Dict[str, Any]) -> str:
 
 def _format_endpoint_human(r: Dict[str, Any]) -> str:
     lines = [
-        f"Strata NemoChonk Quality Gate: {'PASS' if r['ok'] else 'FAIL'}",
+        f"Aoryu NemoChonk Quality Gate: {'PASS' if r['ok'] else 'FAIL'}",
         f"  Endpoint        : {r['endpoint']} (model={r['model']})",
     ]
     for c in r["checks"]:
@@ -1900,21 +1900,21 @@ def _format_endpoint_human(r: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="Strata NemoChonk-Nano-95B-A7B Zero-Day Pack Auditor & Quality Gate")
+    ap = argparse.ArgumentParser(description="Aoryu NemoChonk-Nano-95B-A7B Zero-Day Pack Auditor & Quality Gate")
     mode = ap.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--file", help="Audit a single .strata (or -01.strata multipart) file")
+    mode.add_argument("--file", help="Audit a single .aoryu (or -01.aoryu multipart) file")
     mode.add_argument("--release-dir", help="Audit a full R2/local release folder (Ultra, Compact, DMTP5, Vision)")
     mode.add_argument("--quality-gate-endpoint", help="Run live HTTP /v1/chat/completions quality gates")
     ap.add_argument("--verify-sha256", action="store_true", help="Stream-verify every section (and SHA256SUMS.txt) digest")
     ap.add_argument("--strict", action="store_true", help="Treat warnings as errors and enforce strict release invariants")
     ap.add_argument("--json", action="store_true", help="Emit JSON output")
-    ap.add_argument("--strata-bin", default=None, help="Optional path to strata-nemochonk binary")
+    ap.add_argument("--aoryu-bin", default=None, help="Optional path to aoryu-nemochonk binary")
     ap.add_argument("--model", default="nemochonk-nano-95b-a7b", help="Model ID for --quality-gate-endpoint")
     ap.add_argument("--timeout", type=float, default=60.0, help="HTTP timeout in seconds")
     args = ap.parse_args(argv)
 
     if args.file:
-        res = audit_strata_file(Path(args.file), verify_sha256=args.verify_sha256, strata_bin=args.strata_bin)
+        res = audit_aoryu_file(Path(args.file), verify_sha256=args.verify_sha256, aoryu_bin=args.aoryu_bin)
         if args.strict and res["warnings"]:
             res["errors"].extend([f"[strict] {w}" for w in res["warnings"]])
             res["ok"] = False
@@ -1926,7 +1926,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             Path(args.release_dir),
             strict=args.strict,
             verify_sha256=args.verify_sha256,
-            strata_bin=args.strata_bin,
+            aoryu_bin=args.aoryu_bin,
         )
         print(json.dumps(res, indent=2) if args.json else _format_release_human(res))
         return 0 if res["ok"] else 1

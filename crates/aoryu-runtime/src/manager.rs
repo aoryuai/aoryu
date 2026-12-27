@@ -1,4 +1,4 @@
-//! Runtime Manager: detecção, listagem, load/unload e monitoramento.
+﻿//! Runtime Manager: detecção, listagem, load/unload e monitoramento.
 
 use crate::backends::{backend_for, detect_all, LocalBackend, RuntimeKind};
 use crate::process::ProcessManager;
@@ -128,21 +128,21 @@ impl RuntimeManager {
             .await
     }
 
-    /// Carrega via RustingStrata (`serve`, API OpenAI-compatible em /v1):
+    /// Carrega via Aoryu (`serve`, API OpenAI-compatible em /v1):
     /// mesmo contrato de processo gerenciado do llama-server.
-    /// O Strata roda `--gpu` e joga para CPU/RAM os experts que não cabem na
+    /// O Aoryu roda `--gpu` e joga para CPU/RAM os experts que não cabem na
     /// VRAM; `--max-ram`/`--ram-margin`/`--vram-margin` aplicam os tetos de
     /// produção, e `--threads`/`--ctx`/`--kv`/`--parallel` controlam CPU e KV.
-    pub async fn load_strata(
+    pub async fn load_aoryu(
         &self,
         model_path: &str,
         port: u16,
-        opts: &StrataOptions,
+        opts: &AoryuOptions,
         background: bool,
     ) -> Result<crate::process::ManagedProcess> {
-        let program = find_strata_executable().ok_or_else(|| {
+        let program = find_aoryu_executable().ok_or_else(|| {
             AoryuError::RuntimeUnavailable(
-                "rustingstrata não encontrado (instale: https://github.com/RustingStudio/RustingStrata/releases ou defina o binário no PATH)".to_string(),
+                "aoryu não encontrado (instale: https://github.com/RustingStudio/Aoryu/releases ou defina o binário no PATH)".to_string(),
             )
         })?;
         let mut args = vec![
@@ -154,7 +154,7 @@ impl RuntimeManager {
         ];
         let backend = opts.backend.to_ascii_lowercase();
         if backend == "cpu" {
-            // Sem GPU: caminho CPU mais rápido do Strata.
+            // Sem GPU: caminho CPU mais rápido do Aoryu.
             args.push("--fast-cpu".to_string());
         } else {
             args.push("--gpu".to_string());
@@ -179,7 +179,7 @@ impl RuntimeManager {
         }
         if let Some(kv) = opts.kv.as_deref() {
             args.push("--kv".to_string());
-            args.push(strata_kv_type(kv).to_string());
+            args.push(aoryu_kv_type(kv).to_string());
         }
         if let Some(m) = opts.vram_margin_mb {
             args.push("--vram-margin".to_string());
@@ -200,9 +200,9 @@ impl RuntimeManager {
             args.push("--auto-unload".to_string());
             args.push(s.to_string());
         }
-        let id = format!("strata-{}", port);
+        let id = format!("aoryu-{}", port);
         self.processes
-            .start(&id, "strata", Some(model_path), &program.to_string_lossy(), &args, Some(port), &format!("http://127.0.0.1:{port}"), background)
+            .start(&id, "aoryu", Some(model_path), &program.to_string_lossy(), &args, Some(port), &format!("http://127.0.0.1:{port}"), background)
             .await
     }
 
@@ -224,14 +224,14 @@ impl RuntimeManager {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct StrataOptions {
+pub struct AoryuOptions {
     /// cuda | vulkan | hip | cpu (padrão: escolhido por `preferred_backend`).
     pub backend: String,
     pub device: Option<String>,
     pub parallel: Option<u32>,
     pub threads: Option<usize>,
     pub ctx: Option<u32>,
-    /// Tipo do KV cache do AORYU (q8_0 → q8 no Strata, etc.).
+    /// Tipo do KV cache do AORYU (q8_0 → q8 no Aoryu, etc.).
     pub kv: Option<String>,
     pub vram_margin_mb: Option<u64>,
     pub ram_margin_mb: Option<u64>,
@@ -240,8 +240,8 @@ pub struct StrataOptions {
     pub auto_unload_secs: Option<u64>,
 }
 
-/// Mapeia o tipo de KV cache do AORYU para os nomes aceitos pelo Strata.
-pub fn strata_kv_type(kv: &str) -> &'static str {
+/// Mapeia o tipo de KV cache do AORYU para os nomes aceitos pelo Aoryu.
+pub fn aoryu_kv_type(kv: &str) -> &'static str {
     match kv.trim().to_ascii_lowercase().as_str() {
         "f16" | "fp16" => "f16",
         "q8_0" | "q8" => "q8",
@@ -442,15 +442,15 @@ pub fn llama_server_supports(flag_hint: &str) -> bool {
     !help.is_empty() && help.contains(flag_hint)
 }
 
-/// Localiza o binário RustingStrata: PATH ou o local padrão do instalador
-/// Windows (%LOCALAPPDATA%\Programs\RustingStrata\rustingstrata.exe).
-pub fn find_strata_executable() -> Option<PathBuf> {
-    if let Some(p) = find_executable("rustingstrata") {
+/// Localiza o binário Aoryu: PATH ou o local padrão do instalador
+/// Windows (%LOCALAPPDATA%\Programs\Aoryu\aoryu.exe).
+pub fn find_aoryu_executable() -> Option<PathBuf> {
+    if let Some(p) = find_executable("aoryu") {
         return Some(p);
     }
     if cfg!(windows) {
         if let Some(local) = dirs::data_local_dir() {
-            let candidate = local.join("Programs").join("RustingStrata").join("rustingstrata.exe");
+            let candidate = local.join("Programs").join("Aoryu").join("aoryu.exe");
             if candidate.exists() {
                 return Some(candidate);
             }
@@ -957,10 +957,10 @@ mod tests {
     }
 
     #[test]
-    fn strata_kv_mapping() {
-        assert_eq!(strata_kv_type("q8_0"), "q8");
-        assert_eq!(strata_kv_type("f16"), "f16");
-        assert_eq!(strata_kv_type("q4_0"), "q4");
-        assert_eq!(strata_kv_type("desconhecido"), "q8");
+    fn aoryu_kv_mapping() {
+        assert_eq!(aoryu_kv_type("q8_0"), "q8");
+        assert_eq!(aoryu_kv_type("f16"), "f16");
+        assert_eq!(aoryu_kv_type("q4_0"), "q4");
+        assert_eq!(aoryu_kv_type("desconhecido"), "q8");
     }
 }

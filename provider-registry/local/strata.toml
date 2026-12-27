@@ -1,12 +1,12 @@
-# RustingStrata (`rustingstrata serve`) — motor GGUF externo com API
+﻿# Aoryu (`aoryu serve`) — motor GGUF externo com API
 # OpenAI-compatible; experts que não cabem na VRAM rodam no CPU/RAM.
-id = "strata"
-name = "Strata (RustingStrata)"
+id = "aoryu"
+name = "Aoryu (Aoryu)"
 description = "Motor GGUF externo (CUDA/Vulkan/HIP) com servidor OpenAI-compatible em /v1; experts excedentes ficam em RAM e rodam no CPU. Gerenciado como processo pelo AORYU."
 category = "local_runtime"
-website = "https://github.com/RustingStudio/RustingStrata"
-docs_url = "https://rustingstudio.com/strata/docs"
-api_docs_url = "https://github.com/RustingStudio/RustingStrata/blob/main/docs/USAGE.md"
+website = "https://github.com/RustingStudio/Aoryu"
+docs_url = "https://rustingstudio.com/aoryu/docs"
+api_docs_url = "https://github.com/RustingStudio/Aoryu/blob/main/docs/USAGE.md"
 default_base_url = "http://127.0.0.1:8080/v1"
 protocols = ["local_runtime", "open_ai_compatible"]
 auth_methods = ["none"]

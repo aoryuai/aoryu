@@ -1,4 +1,4 @@
-{
+﻿{
   "branch.back": "Y retourner",
   "branch.from": "Créée à partir de « {title} »",
   "branch.open": "Ouvrir l’originale",
@@ -287,7 +287,7 @@
   "toast.httpAnswer": "Le serveur a répondu HTTP {code}.",
   "toast.keyAbout": "Ce serveur a besoin d’une clé : ajoutez-la dans À propos > Paramètres.",
   "toast.keyAbout2": "Clé API requise : ajoutez-la dans À propos > Paramètres.",
-  "toast.keyFrom": "C’est la clé avec laquelle le serveur a été démarré : --api-key, STRATA_API_KEY, api_key de la configuration d’exécution, ou la clé sk-aoryu- créée par aoryu launch lors d’un partage au-delà de cet ordinateur.",
+  "toast.keyFrom": "C’est la clé avec laquelle le serveur a été démarré : --api-key, AORYU_API_KEY, api_key de la configuration d’exécution, ou la clé sk-aoryu- créée par aoryu launch lors d’un partage au-delà de cet ordinateur.",
   "toast.keyNeeded": "Ce serveur a besoin d’une clé API : ajoutez-la dans À propos > Paramètres.",
   "toast.requestFailed": "La requête a échoué",
   "toast.pictureDraft": "Retirez l'image illisible du champ de message, puis envoyez à nouveau.",

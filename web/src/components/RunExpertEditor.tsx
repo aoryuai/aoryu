@@ -1,4 +1,4 @@
-import { tr } from '../lib/i18n';
+﻿import { tr } from '../lib/i18n';
 import { useRef, useState } from 'react';
 import { Btn, Icon, Select } from './ui';
 import { draftParams, readConfig, type ConfigDocument } from '../lib/config';
@@ -38,7 +38,7 @@ export function RunExpertEditor({ engine, config, text, onChange, onText, onRest
         const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'strata-run-config.json';
+        link.download = 'aoryu-run-config.json';
         link.click();
         URL.revokeObjectURL(url);
     }

@@ -1,4 +1,4 @@
-import { tr } from '../lib/i18n';
+﻿import { tr } from '../lib/i18n';
 import { FloatingMenu } from '../components/FloatingMenu';
 import { LifecycleNotice } from '../components/LifecycleNotice';
 /** One configuration draft shared by simple choices, parameters and JSON. */
@@ -137,7 +137,7 @@ export function TuningScreen() {
         const url = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' }));
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'strata-engine.json';
+        a.download = 'aoryu-engine.json';
         a.click();
         URL.revokeObjectURL(url);
     }

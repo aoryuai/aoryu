@@ -1,21 +1,21 @@
-#!/usr/bin/env python3
-"""Check a finished strata-nemochonk package folder (the output of build.py), before anything is signed or uploaded.
+﻿#!/usr/bin/env python3
+"""Check a finished aoryu-nemochonk package folder (the output of build.py), before anything is signed or uploaded.
 
-    python tools/packaging/nemochonk/verify_pkg.py <package folder> [--no-run] [--fixture MODEL.strata] [--allow-sim]
-    python tools/packaging/nemochonk/verify_pkg.py --archive <strata-nemochonk-....tar.gz>      # the archive as it would be uploaded: the program must be executable (0755) in the tar header
+    python tools/packaging/nemochonk/verify_pkg.py <package folder> [--no-run] [--fixture MODEL.aoryu] [--allow-sim]
+    python tools/packaging/nemochonk/verify_pkg.py --archive <aoryu-nemochonk-....tar.gz>      # the archive as it would be uploaded: the program must be executable (0755) in the tar header
 
 What it checks (exit 0 when all pass, 1 with the reasons):
   1. the manifest and every file's size and sha256 (package_engine.py --verify) and that no import is missing (binary_deps);
-  2. the manifest is the NemoChonk engine: id and name `strata-nemochonk`, shape `nemochonk`, entrypoint `strata-nemochonk[.exe]`, a backend, at least one arch (a non-cpu backend), and
-     none of the model files in the package (a `.strata`, `.gguf` or `tekken.json` inside is a failure: the package is the program, the model is downloaded separately);
-  3. the program holds no ggml symbol or string (the engine is Strata's own code);
+  2. the manifest is the NemoChonk engine: id and name `aoryu-nemochonk`, shape `nemochonk`, entrypoint `aoryu-nemochonk[.exe]`, a backend, at least one arch (a non-cpu backend), and
+     none of the model files in the package (a `.aoryu`, `.gguf` or `tekken.json` inside is a failure: the package is the program, the model is downloaded separately);
+  3. the program holds no ggml symbol or string (the engine is Aoryu's own code);
   4. the licence notice is in the package (licenses/NOTICE-nemochonk.txt names the Mistral licence); every bundled shared library has its own notice in licenses/ (tools/packaging/lib_notices.py);
      a SYCL package carries the Intel oneAPI licence texts;
   5. one version everywhere: manifest, folder name, BUILD.json, the engine version of the source tree (engine/CMakeLists.txt) and the program's own line;
   6. unless --no-run, on a machine of the package's platform:
-       `strata-nemochonk --version`      first line `strata-nemochonk <version> ...`
-       `strata-nemochonk --help`         exit 0, names the program and the `serve` command
-       `strata-nemochonk --doctor --json` exit 0, JSON with engine == strata-nemochonk and the manifest's version, and a backend_mode that is not the CPU simulator (`sim_gpu`) for a GPU
+       `aoryu-nemochonk --version`      first line `aoryu-nemochonk <version> ...`
+       `aoryu-nemochonk --help`         exit 0, names the program and the `serve` command
+       `aoryu-nemochonk --doctor --json` exit 0, JSON with engine == aoryu-nemochonk and the manifest's version, and a backend_mode that is not the CPU simulator (`sim_gpu`) for a GPU
                                           package (--allow-sim lets the CPU-simulated build through: the packaging test on a PC without the GPU runtime)
        with --fixture MODEL: `--verify-pack --model MODEL --json` says ok.
        the ncx runtime (`--version` says "(ncx runtime ..."): no --help; `--info` without a file must answer as the info command, and with --fixture MODEL `--info MODEL` exits 0.
@@ -41,14 +41,14 @@ import binary_deps  # noqa: E402
 import lib_notices  # noqa: E402
 import elf_check  # noqa: E402
 import engine_version  # noqa: E402
-from strata_control import engine_component as ec, shape_engine  # noqa: E402
+from aoryu_control import engine_component as ec, shape_engine  # noqa: E402
 
-PROGRAM = "strata-nemochonk"
+PROGRAM = "aoryu-nemochonk"
 #: the same two words as build.py (a test holds them equal): the build id is <12hex commit>[-dirty]+<toolchain>-<platform word>
 BUILD_ID_RE = re.compile(r"^[0-9a-f]{12}(-dirty)?\+[a-z0-9.]+-[a-z0-9_-]+$")
 ARCH_WORDS = {"linux-x86_64": "x86_64", "linux-aarch64": "aarch64", "windows-x86_64": "win-x86_64", "macos-arm64": "macos-arm64"}
 GGML_MARKERS = (b"ggml_", b"GGML_ASSERT", b"ggml-cpu", b"llama_model_load")
-MODEL_SUFFIXES = (".strata", ".gguf", ".safetensors")
+MODEL_SUFFIXES = (".aoryu", ".gguf", ".safetensors")
 MODEL_NAMES = ("tekken.json", "tokenizer.json")
 #: what the engine's `--doctor --json` says for each manifest backend (nemochonk_main.cpp cmd_doctor `backend_mode`); SYCL and Metal are not checked (the engine lanes have not fixed their word yet)
 DOCTOR_MODES = {"cuda": ("cuda",), "hip": ("hip",)}
@@ -231,7 +231,7 @@ def check(folder: Path, *, run: bool = True, fixture: Path | None = None, notes:
                     notes.append(f"WARN: --version said {first!r} (exit {out.returncode}); the program answers --help / no arguments, so it runs: the version is not checked")
                 else:
                     problems.append(f"--version said {first!r} (exit {out.returncode}), not '{PROGRAM} <version> ...', and --help / no arguments did not run it cleanly either")
-            # the .strata v3.1 pack runtimes: ncx (nc-cuda) and ncsy (nc-sycl, the same command line: --version, --info FILE [--kv], --serve --model PACK); no --help / --doctor
+            # the .aoryu v3.1 pack runtimes: ncx (nc-cuda) and ncsy (nc-sycl, the same command line: --version, --info FILE [--kv], --serve --model PACK); no --help / --doctor
             ncx = "(ncx runtime" in first or "(ncsy runtime" in first
             if ncx:
                 # the ncx runtime is judged by its --version line (above) and by --info: without a file it must answer that the pack is missing (the command exists), and with
@@ -295,7 +295,7 @@ def main(argv=None) -> int:
     ap.add_argument("folder", type=Path, nargs="?")
     ap.add_argument("--archive", type=Path, default=None, help="check the tar headers of an archive (a Linux / macOS program must be executable) instead of a folder")
     ap.add_argument("--no-run", action="store_true", help="do not start the program (a package of another platform or backend)")
-    ap.add_argument("--fixture", type=Path, default=None, help="a small .strata file: `--verify-pack --model FILE --json` must be ok")
+    ap.add_argument("--fixture", type=Path, default=None, help="a small .aoryu file: `--verify-pack --model FILE --json` must be ok")
     ap.add_argument("--allow-sim", action="store_true", help="accept the CPU-simulated build (backend_mode sim_gpu): the test of this script on a PC without the GPU runtime")
     a = ap.parse_args(argv)
     if a.archive is not None:

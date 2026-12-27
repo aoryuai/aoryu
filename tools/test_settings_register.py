@@ -1,4 +1,4 @@
-"""The settings register must list exactly the STRATA_* settings the engine reads (tools/settings_register.py, terminal/data/settings-register.json).
+﻿"""The settings register must list exactly the AORYU_* settings the engine reads (tools/settings_register.py, terminal/data/settings-register.json).
 
 Fails when
   * the engine reads a setting that is not in the register (add it: python tools/settings_register.py, then set its status);
@@ -69,33 +69,33 @@ class SettingsRegister(unittest.TestCase):
         # 0.2.34 X4: a draining-batch drafter-graph crash (stale MtpDrafter prefill graph-exec handle) can stop the engine when many parallel chats finish together; X5 packages
         # marked kqp_fix carry the fix, so the NVIDIA names say where it is fixed and stay experimental on older packages
         fixed = "fixed in engine packages marked kqp_fix (0.2.34 X5); experimental on older packages: can stop the engine when many parallel chats finish together"
-        names = ("STRATA_KQP_PARALLEL", "STRATA_KQP_PARALLEL_EXACT", "STRATA_KQP_R9700", "STRATA_KQP_R9700_EXACT")
+        names = ("AORYU_KQP_PARALLEL", "AORYU_KQP_PARALLEL_EXACT", "AORYU_KQP_R9700", "AORYU_KQP_R9700_EXACT")
         found = {e["name"]: e for e in _register() if e["name"] in names}
         self.assertEqual(sorted(found), sorted(names))
         for name, entry in found.items():
-            self.assertTrue(str(entry.get("note", "")).startswith(fixed if name.startswith("STRATA_KQP_PARALLEL") else "experimental: off by default in 0.2.34"), name)
-        strata = "turning it on yourself for a Compact / Balanced / Ultra tier can stop the engine when parallel chats start"     # the Q4S drafter exit (FIX-GRAPH, 2026-12-17)
-        nvidia = {e["name"]: e for e in _register() if e["name"] in ("STRATA_KQP_PARALLEL", "STRATA_KQP_CUDA")}
+            self.assertTrue(str(entry.get("note", "")).startswith(fixed if name.startswith("AORYU_KQP_PARALLEL") else "experimental: off by default in 0.2.34"), name)
+        aoryu = "turning it on yourself for a Compact / Balanced / Ultra tier can stop the engine when parallel chats start"     # the Q4S drafter exit (FIX-GRAPH, 2026-12-17)
+        nvidia = {e["name"]: e for e in _register() if e["name"] in ("AORYU_KQP_PARALLEL", "AORYU_KQP_CUDA")}
         for name, entry in nvidia.items():
-            self.assertIn(strata, str(entry.get("note", "")), name)
+            self.assertIn(aoryu, str(entry.get("note", "")), name)
             self.assertIn("K-quant GGUF tiers", str(entry.get("note", "")), name)
-        self.assertEqual(found["STRATA_KQP_R9700"]["status"], "opt-in")                     # 0.2.34 X5 fallback: the default is off
-        self.assertEqual(found["STRATA_KQP_R9700_EXACT"]["status"], "opt-in")
+        self.assertEqual(found["AORYU_KQP_R9700"]["status"], "opt-in")                     # 0.2.34 X5 fallback: the default is off
+        self.assertEqual(found["AORYU_KQP_R9700_EXACT"]["status"], "opt-in")
 
     def test_the_b70_kqp_switches_say_where_they_are_fixed(self):
         # X4: on devcloud2 KQP on with the Control's default draft layer made the engine exit at the first request (fused_gr_read_multi: invalid arguments); X5 kqp_fix packages carry the fix
         fixed = "fixed in engine packages marked kqp_fix (0.2.34 X5); experimental on older packages: with the draft layer on, the engine stops at the first request"
-        names = ("STRATA_KQP_B70", "STRATA_KQP_B70_EXACT")
+        names = ("AORYU_KQP_B70", "AORYU_KQP_B70_EXACT")
         found = {e["name"]: e for e in _register() if e["name"] in names}
         self.assertEqual(sorted(found), sorted(names))
         for name, entry in found.items():
             self.assertTrue(str(entry.get("note", "")).startswith(fixed), name)
-        self.assertEqual(found["STRATA_KQP_B70"]["status"], "rollback")                     # X5: the Control's default is on (Windows, kqp_fix packages); =0 turns it off
-        self.assertEqual(found["STRATA_KQP_B70_EXACT"]["status"], "opt-in")
+        self.assertEqual(found["AORYU_KQP_B70"]["status"], "rollback")                     # X5: the Control's default is on (Windows, kqp_fix packages); =0 turns it off
+        self.assertEqual(found["AORYU_KQP_B70_EXACT"]["status"], "opt-in")
 
     def test_green_context_numbers(self):
         reads, _ = sr.scan_engine()
-        for name, default in (("STRATA_GREEN_PREFILL_SMS", "0"), ("STRATA_GREEN_PREFILL_MIN_TOKENS", "512")):
+        for name, default in (("AORYU_GREEN_PREFILL_SMS", "0"), ("AORYU_GREEN_PREFILL_MIN_TOKENS", "512")):
             entry = next(e for e in self.entries if e["name"] == name)
             self.assertEqual(sr._merge_parse(reads[name]), ("int", None, default))
             self.assertEqual({site["backend"] for site in reads[name]}, {"cuda"})
@@ -103,8 +103,8 @@ class SettingsRegister(unittest.TestCase):
 
     def test_scan_sees_the_known_shapes(self):
         # guards the scanner itself: a plain getenv, a helper, and an off-switch
-        self.assertIn("STRATA_HIPBLASLT_TUNING", self.engine)
-        self.assertIn("STRATA_KVA", self.engine)
+        self.assertIn("AORYU_HIPBLASLT_TUNING", self.engine)
+        self.assertIn("AORYU_KVA", self.engine)
         self.assertGreater(len(self.engine), 900)
 
 
@@ -117,13 +117,13 @@ class LaunchSettings(unittest.TestCase):
     def test_ling_options_are_all_there(self):
         names = {e["name"] for e in sr.launch_settings() if e.get("family") == "ling-3.2-air"}
         for want in ("--thinking on|off", "--tier auto|A|B|C", "--vram-budget-gib N", "--ram-budget-gib N", "--turbo-ssd", "--cpu-coexec N", "--mtp auto/on/off", "--map-experts",
-                     "STRATA_LING32_SOURCE", "STRATA_LING32_SHOW"):
+                     "AORYU_LING32_SOURCE", "AORYU_LING32_SHOW"):
             self.assertIn(want, names)
         self.assertFalse([n for n in names if "dfly" in n.lower()])                       # no DFly for Ling
 
     def test_every_ling_flag_of_the_launcher_is_registered(self):
         import re
-        cmd = (sr.ROOT / "terminal" / "strata_cli" / "launch" / "cmd.py").read_text(encoding="utf-8")
+        cmd = (sr.ROOT / "terminal" / "aoryu_cli" / "launch" / "cmd.py").read_text(encoding="utf-8")
         flags = set(re.findall(r'add_argument\("(--[a-z0-9-]+)"', cmd))
         text = " ".join(e["name"] for e in sr.launch_settings())
         for flag in ("--thinking", "--tier", "--vram-budget-gib", "--ram-budget-gib", "--turbo-ssd", "--cpu-coexec"):
@@ -142,13 +142,13 @@ class LaunchSettings(unittest.TestCase):
 
     def test_qwen4_options_are_all_there(self):
         names = {e["name"] for e in sr.launch_settings() if e.get("family") == "qwen4-35b-a3b"}
-        for want in ("--effort off|low|high|xhigh", "--thinking on|off", "--loop on|off", "--ple q4|q8", "--model Compact|Balanced|Ultra|UD-Q4_K_XL", "--mtp auto/on/off", "--vision on/off/gpu/cpu", "STRATA_QWEN4_SOURCE",
-                     "STRATA_QWEN4_SHOW", "qwen4_mtp (run config key)", "qwen4_loop (run config key)", "effort (run config key)"):
+        for want in ("--effort off|low|high|xhigh", "--thinking on|off", "--loop on|off", "--ple q4|q8", "--model Compact|Balanced|Ultra|UD-Q4_K_XL", "--mtp auto/on/off", "--vision on/off/gpu/cpu", "AORYU_QWEN4_SOURCE",
+                     "AORYU_QWEN4_SHOW", "qwen4_mtp (run config key)", "qwen4_loop (run config key)", "effort (run config key)"):
             self.assertIn(want, names)
 
     def test_every_qwen4_flag_of_the_launcher_is_registered(self):
         import re
-        cmd = (sr.ROOT / "terminal" / "strata_cli" / "launch" / "cmd.py").read_text(encoding="utf-8")
+        cmd = (sr.ROOT / "terminal" / "aoryu_cli" / "launch" / "cmd.py").read_text(encoding="utf-8")
         flags = set(re.findall(r'add_argument\("(--[a-z0-9-]+)"', cmd))
         text = " ".join(e["name"] for e in sr.launch_settings() if e.get("family") == "qwen4-35b-a3b")
         for flag in ("--effort", "--loop", "--ple"):

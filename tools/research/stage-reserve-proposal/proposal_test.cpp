@@ -1,4 +1,4 @@
-// research/stage-reserve-proposal/proposal_test.cpp - the checks of the unused window-term proposal (moved out of
+﻿// research/stage-reserve-proposal/proposal_test.cpp - the checks of the unused window-term proposal (moved out of
 // tests/program/stage_reserve_test.cpp in cleanup step 4.2; the assertions are unchanged). Not built by CMake.
 // Build and run by hand, see README.md in this folder.
 #include "proposal.hpp"
@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <string>
 
-using namespace strata::program::stage_reserve;
+using namespace aoryu::program::stage_reserve;
 
 namespace {
 int g_fail = 0;

@@ -1,4 +1,4 @@
-//! AORYU Desktop â€” shell Tauri completo (inspirado no OpenClaw, MIT).
+﻿//! AORYU Desktop â€” shell Tauri completo (inspirado no OpenClaw, MIT).
 //! Funcionalidades:
 //! - System tray com menu (mostrar, fechar, sair)
 //! - MÃºltiplas janelas (chat, monitor, config)
@@ -417,7 +417,7 @@ fn main() {
                             let _ = w.show();
                             let _ = w.set_focus();
                         } else {
-                            let runs_url = format!("{}/strata/web/agent-runs.html", daemon_base());
+                            let runs_url = format!("{}/aoryu/web/agent-runs.html", daemon_base());
                             if let Ok(parsed) = runs_url.parse::<tauri::Url>() {
                                 let _ = WebviewWindowBuilder::new(app, "agent-runs", WebviewUrl::External(parsed))
                                     .title("AORYU Agent Runs")
@@ -451,7 +451,7 @@ fn main() {
             // Create main window with dashboard
             let parsed: tauri::Url = url
                 .parse()
-                .unwrap_or_else(|_| "http://127.0.0.1:8089/strata/".parse().unwrap());
+                .unwrap_or_else(|_| "http://127.0.0.1:8089/aoryu/".parse().unwrap());
 
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
                 .title("AORYU")

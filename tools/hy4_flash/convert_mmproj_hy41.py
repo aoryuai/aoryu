@@ -1,11 +1,11 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Cleanroom converter: tencent/Hy4.1-flash SigLIP2 Vision -> mmproj-Hy4.1-flash-bf16.gguf.
 
 Fetches ONLY the 441 `vit.*` tensors from `tencent/Hy4.1-flash` using HTTP Range requests
 guided by `model.safetensors.index.json` (downloading ~933 MB total instead of the full 300+ GB
 checkpoint!), or reads directly from a local Hugging Face checkout via `--local-dir`.
 
-Matches Strata's exact `hy4flash_gguf` CUDA (`vision_gguf.cu`) and Metal (`vision.cpp`,
+Matches Aoryu's exact `hy4flash_gguf` CUDA (`vision_gguf.cu`) and Metal (`vision.cpp`,
 `vis_tower.cpp`) contract:
   - general.architecture = "clip", general.type = "mmproj", clip.projector_type = "hy_v4_flash"
   - 441 tensors (`v.patch_embd.*`, `v.position_embd.weight` with unused CLS row 0 dropped to
@@ -56,7 +56,7 @@ def http_get_range(url: str, start: int, end_inclusive: int, retries: int = 6) -
         try:
             req = urllib.request.Request(
                 url,
-                headers={"Range": f"bytes={start}-{end_inclusive}", "User-Agent": "strata-mmproj-converter/1.0"},
+                headers={"Range": f"bytes={start}-{end_inclusive}", "User-Agent": "aoryu-mmproj-converter/1.0"},
             )
             with urllib.request.urlopen(req, timeout=120) as resp:
                 data = resp.read()
@@ -74,7 +74,7 @@ def http_get_full(url: str, retries: int = 5) -> bytes:
     last_err: Exception | None = None
     for attempt in range(retries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "strata-mmproj-converter/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": "aoryu-mmproj-converter/1.0"})
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return resp.read()
         except Exception as exc:  # noqa: BLE001

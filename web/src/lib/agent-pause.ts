@@ -1,9 +1,9 @@
-import { api } from './client';
+﻿import { api } from './client';
 import { pushToast } from './store';
 
 /** Broadcast whether the host currently holds the agent update pause. */
 export function announcePaused(paused: boolean) {
-  window.dispatchEvent(new CustomEvent('strata:agents-paused', { detail: paused }));
+  window.dispatchEvent(new CustomEvent('aoryu:agents-paused', { detail: paused }));
 }
 
 /** Whether the host still holds the pause; true when unreachable so Resume stays available. */

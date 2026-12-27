@@ -1,4 +1,4 @@
-# AORYU Model Spec (v0.1 - rascunho)
+﻿# AORYU Model Spec (v0.1 - rascunho)
 
 Especificação inicial para modelos próprios do Aoryu (treino + inferência no motor Aoryu).
 
@@ -113,4 +113,4 @@ Tipos de amostras:
 
 - Pesos: safetensors (treino) -> GGUF (inferência local) quando possível.
 - Metadados: nome, versão, capacidades, template, licença/dados.
-- Compatibilidade alvo: Aoryu Engine, llama.cpp, Strata (quando formato suportar).
+- Compatibilidade alvo: Aoryu Engine, llama.cpp, Aoryu (quando formato suportar).

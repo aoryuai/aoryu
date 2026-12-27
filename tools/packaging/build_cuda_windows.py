@@ -1,25 +1,25 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Build the Windows NVIDIA engine package (the cuda13 and cuda12 engine zips of the release feed).
 
     py -3 packaging\\build_cuda_windows.py cuda13     CUDA 13.0: sm_75 / 86 / 89 / 120 machine code + compute_120 PTX
-    py -3 packaging\\build_cuda_windows.py cuda12     CUDA 12.9: sm_60 / 61 / 70 / 75 / 80 / 86 / 89 + compute_89 PTX, -DSTRATA_EXPERIMENTAL_SM60=ON
+    py -3 packaging\\build_cuda_windows.py cuda12     CUDA 12.9: sm_60 / 61 / 70 / 75 / 80 / 86 / 89 + compute_89 PTX, -DAORYU_EXPERIMENTAL_SM60=ON
 
 Run it on a Windows PC with Visual Studio 2022 Build Tools (C++ workload), CMake + Ninja, Python 3.10+ and the CUDA toolkit of the variant
 (CUDA_PATH_V13_0 / CUDA_PATH_V12_9 as its installer sets them, or CUDA_PATH pointing at it). ggml and the picture reader's sources are the
 vendored third_party trees: nothing is downloaded. The package lands in OUT (default <repo>\\out-engine-win-<variant>). Nothing is uploaded.
 
-The steps are the release's: the engine configure line below, `strata` (+ `strata_kq` when the build tree has it), the picture reader for the
-same architectures (tools\\packaging\\build_vision_windows.bat), BUILD.json, then tools/packaging/package_engine.py (which copies the CUDA DLLs strata.exe
+The steps are the release's: the engine configure line below, `aoryu` (+ `aoryu_kq` when the build tree has it), the picture reader for the
+same architectures (tools\\packaging\\build_vision_windows.bat), BUILD.json, then tools/packaging/package_engine.py (which copies the CUDA DLLs aoryu.exe
 imports from the toolkit), --verify and binary_deps.py.
 
 Settings (environment, all optional):
-  STRATA_CMAKE_EXTRA  more engine configure arguments (they come last on the configure line)
+  AORYU_CMAKE_EXTRA  more engine configure arguments (they come last on the configure line)
   BUILD / BUILD_VISION_DIR / OUT   the engine build folder, the reader's build folder, the package folder
   ARCHS               the architecture list instead of the variant's (semicolons, e.g. 120; the last one also gets PTX), as in build_cuda_linux.sh
   BUILD_JOBS          compile jobs (default 6: the CUDA compiler takes several GB of RAM per job)
   COMMIT              the source commit for the build id (default: git rev-parse HEAD; required in a tree without .git)
-  SHAPE               the engine of a model shape (SHAPE=q4_lite): configures -DSTRATA_GEOMETRY=<SHAPE>, checks `strata.exe --geometry`, packages it with
-                      package_engine.py --shape (its own component strata-q4-lite, next to the Strata engine), as tools/packaging/shape_build.sh does on Linux
+  SHAPE               the engine of a model shape (SHAPE=q4_lite): configures -DAORYU_GEOMETRY=<SHAPE>, checks `aoryu.exe --geometry`, packages it with
+                      package_engine.py --shape (its own component aoryu-q4-lite, next to the Aoryu engine), as tools/packaging/shape_build.sh does on Linux
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ VARIANTS = {
     # variant: (CUDA version, archs, min driver, extra configure arguments)
     "cuda13": ("13.0", (75, 86, 89, 120), "580.65", []),
     # cuda12: 120 before 89, so the PTX (for the last arch) stays compute_89 while a Blackwell card gets machine code (#5784)
-    "cuda12": ("12.9", (60, 61, 70, 75, 80, 86, 120, 89), "576.02", ["-DSTRATA_EXPERIMENTAL_SM60=ON"]),
+    "cuda12": ("12.9", (60, 61, 70, 75, 80, 86, 120, 89), "576.02", ["-DAORYU_EXPERIMENTAL_SM60=ON"]),
 }
 VCVARS = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / r"Microsoft Visual Studio\2022\BuildTools",
           Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / r"Microsoft Visual Studio\2022\Community",
@@ -69,14 +69,14 @@ def parse_archs(text: str) -> tuple[int, ...]:
 
 
 def window_rows(extra: list[str]) -> int | None:
-    """The verify / batch window rows a configure line names (-DSTRATA_WINDOW_MAX_T=128 -> 128); None for the default
+    """The verify / batch window rows a configure line names (-DAORYU_WINDOW_MAX_T=128 -> 128); None for the default
     (unset or auto).  BUILD.json records it as "verify_max_t": the Control turns batched KQP on only for a package that says so."""
     rows = None
     for x in extra:
-        m = re.fullmatch(r"-DSTRATA_WINDOW_MAX_T(?::STRING)?=(\d+)", x)
+        m = re.fullmatch(r"-DAORYU_WINDOW_MAX_T(?::STRING)?=(\d+)", x)
         if m:
             rows = int(m.group(1))
-        elif re.fullmatch(r"-DSTRATA_WINDOW_MAX_T(?::STRING)?=\S*", x):
+        elif re.fullmatch(r"-DAORYU_WINDOW_MAX_T(?::STRING)?=\S*", x):
             rows = None
     return rows
 
@@ -85,32 +85,32 @@ def configure_args(src: Path, build: Path, variant: str, cuda: Path, extra: list
                    archs: tuple[int, ...] | None = None) -> list[str]:
     """The release's engine configure line (CMake defaults for everything it does not name)."""
     cu = cuda.as_posix()
-    args = ["-G", "Ninja", "-S", str(src), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release", "-DSTRATA_ENABLE_CUDA=ON",
-            "-DSTRATA_BUILD_TESTS=OFF", "-DSTRATA_NATIVE_EXPERTS=ON", "-DSTRATA_PORTABLE=ON", "-DSTRATA_BUILD_HY4_FLASH=ON", *VARIANTS[variant][3],
+    args = ["-G", "Ninja", "-S", str(src), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release", "-DAORYU_ENABLE_CUDA=ON",
+            "-DAORYU_BUILD_TESTS=OFF", "-DAORYU_NATIVE_EXPERTS=ON", "-DAORYU_PORTABLE=ON", "-DAORYU_BUILD_HY4_FLASH=ON", *VARIANTS[variant][3],
             "-DCMAKE_CUDA_ARCHITECTURES=" + cuda_arch_list(archs or VARIANTS[variant][1]), "-DCMAKE_CUDA_COMPILER=%s/bin/nvcc.exe" % cu,
             "-DCUDAToolkit_ROOT=" + cu]
     if keep_symbols():
-        args.append("-DSTRATA_KEEP_SYMBOLS=ON")        # /Z7 + /DEBUG (+ /OPT:REF /OPT:ICF): the machine code is the one without it; the PDBs are kept below
+        args.append("-DAORYU_KEEP_SYMBOLS=ON")        # /Z7 + /DEBUG (+ /OPT:REF /OPT:ICF): the machine code is the one without it; the PDBs are kept below
     return args + extra
 
 
 def keep_symbols() -> bool:
-    """The release keeps a PDB per exe (owner decision 2026-11-25); STRATA_KEEP_SYMBOLS=0 builds without (a test build)."""
-    return os.environ.get("STRATA_KEEP_SYMBOLS", "1") != "0"
+    """The release keeps a PDB per exe (owner decision 2026-11-25); AORYU_KEEP_SYMBOLS=0 builds without (a test build)."""
+    return os.environ.get("AORYU_KEEP_SYMBOLS", "1") != "0"
 
 
 def engine_targets(cmake: str, build: Path, env=None) -> list[str]:
-    """['strata', 'strata_kq'] when the build tree has the strata_kq target (a build with llama.cpp's MMQ), ['strata'] when ninja names it
-    unknown (STRATA_MMQ=OFF, the default). The tree is asked with a dry run, as packaging/engine_targets.sh does; any other failure stops the build."""
-    r = subprocess.run([cmake, "--build", str(build), "--target", "strata_kq", "--", "-n"], capture_output=True, text=True, env=env,
+    """['aoryu', 'aoryu_kq'] when the build tree has the aoryu_kq target (a build with llama.cpp's MMQ), ['aoryu'] when ninja names it
+    unknown (AORYU_MMQ=OFF, the default). The tree is asked with a dry run, as packaging/engine_targets.sh does; any other failure stops the build."""
+    r = subprocess.run([cmake, "--build", str(build), "--target", "aoryu_kq", "--", "-n"], capture_output=True, text=True, env=env,
                        errors="replace")
     if r.returncode == 0:
-        return ["strata", "strata_kq"]
+        return ["aoryu", "aoryu_kq"]
     text = (r.stdout or "") + (r.stderr or "")
-    if "unknown target 'strata_kq'" in text or re.search(r"No rule to make target.*strata_kq", text):
-        return ["strata"]
+    if "unknown target 'aoryu_kq'" in text or re.search(r"No rule to make target.*aoryu_kq", text):
+        return ["aoryu"]
     sys.stderr.write(text + "\n")
-    fail("cannot tell whether the build tree %s has the strata_kq target" % build)
+    fail("cannot tell whether the build tree %s has the aoryu_kq target" % build)
     return []
 
 
@@ -184,19 +184,19 @@ def main(argv: list[str]) -> int:
     vision_dir = Path(os.environ.get("BUILD_VISION_DIR") or src / ("build-vision-%s-win" % variant))
     out = Path(os.environ.get("OUT") or src / ("out-engine-win-" + variant))
     jobs = os.environ.get("BUILD_JOBS") or "6"
-    extra = (os.environ.get("STRATA_CMAKE_EXTRA") or "").split()
+    extra = (os.environ.get("AORYU_CMAKE_EXTRA") or "").split()
     shape = os.environ.get("SHAPE", "")        # the engine of a model shape (SHAPE=q4_lite): its own component, as tools/packaging/shape_build.sh does on Linux
     if shape:
         if not re.fullmatch(r"[a-z][a-z0-9_]*", shape):
             fail("SHAPE=%s is not a geometry name (lower case, digits and _, like q4_lite)" % shape)
-        if not any(x.startswith("-DSTRATA_GEOMETRY") for x in extra):     # a header named there (a file made from the model's GGUF) has its own kGeometryName, checked below
-            if not (ENGINE_SRC / "include" / "strata" / "core" / "geometries" / (shape + ".hpp")).is_file():
-                fail("no header engine/include/strata/core/geometries/%s.hpp; name the model's header with STRATA_CMAKE_EXTRA=-DSTRATA_GEOMETRY_FILE=<path>" % shape)
-            extra.append("-DSTRATA_GEOMETRY=" + shape)
+        if not any(x.startswith("-DAORYU_GEOMETRY") for x in extra):     # a header named there (a file made from the model's GGUF) has its own kGeometryName, checked below
+            if not (ENGINE_SRC / "include" / "aoryu" / "core" / "geometries" / (shape + ".hpp")).is_file():
+                fail("no header engine/include/aoryu/core/geometries/%s.hpp; name the model's header with AORYU_CMAKE_EXTRA=-DAORYU_GEOMETRY_FILE=<path>" % shape)
+            extra.append("-DAORYU_GEOMETRY=" + shape)
     version, commit = project_version(ENGINE_SRC), source_commit(src)
     cuda = find_cuda(variant)
     env = msvc_env()
-    env["CUDA_PATH"] = str(cuda)                         # package_engine.py copies the DLLs strata.exe imports from here
+    env["CUDA_PATH"] = str(cuda)                         # package_engine.py copies the DLLs aoryu.exe imports from here
     env["PATH"] = str(cuda / "bin") + os.pathsep + env.get("PATH", "")
     cmake = shutil.which("cmake", path=env["PATH"]) or fail("cmake not found")
 
@@ -205,25 +205,25 @@ def main(argv: list[str]) -> int:
     print("engine targets: " + " ".join(targets), flush=True)
     run([cmake, "--build", str(build), "-j", jobs, "--target", *targets], env)
     if shape:
-        named = subprocess.run([str(build / "strata.exe"), "--geometry"], capture_output=True, text=True, env=env, errors="replace").stdout.splitlines()
+        named = subprocess.run([str(build / "aoryu.exe"), "--geometry"], capture_output=True, text=True, env=env, errors="replace").stdout.splitlines()
         if (named[0].strip() if named else "") != shape:
             fail("the engine built here says --geometry %r, not %r (the header's kGeometryName must be the shape's name)" % (named[0] if named else "", shape))
-        print("the engine is built for %s (strata.exe --geometry)" % shape, flush=True)
-    # One engine (owner decision 2026-12-14, release 0.2.32; AMD 2026-12-16, release 0.2.34): a CUDA package carries `strata` ALONE; no script builds strata-q4-lite any more
+        print("the engine is built for %s (aoryu.exe --geometry)" % shape, flush=True)
+    # One engine (owner decision 2026-12-14, release 0.2.32; AMD 2026-12-16, release 0.2.34): a CUDA package carries `aoryu` ALONE; no script builds aoryu-q4-lite any more
     # and package_engine.py refuses it in every package (Q4LITE_PACKAGE_BACKENDS is empty).
-    sym_base = ("strata-" + shape.replace("_", "-")) if shape else "strata-engine"     # the same names as build_cuda_linux.sh
+    sym_base = ("aoryu-" + shape.replace("_", "-")) if shape else "aoryu-engine"     # the same names as build_cuda_linux.sh
     symbols = Path(os.environ.get("SYMBOLS_DIR") or src / "symbols") / ("%s-%s-windows-x86_64-cuda-%s" % (sym_base, version, variant))
     if keep_symbols():
         # the PDBs of the exes this package ships, copied out of the build folder before anything cleans it (never into the package)
         run([sys.executable, str(PACKAGING / "keep_symbols.py"), "pe", "--out", str(symbols), "--pdb-dir", str(build), "--require",
-             *[str(build / n) for n in ("strata.exe", "strata_kq.dll") if (build / n).is_file()]], env)
+             *[str(build / n) for n in ("aoryu.exe", "aoryu_kq.dll") if (build / n).is_file()]], env)
 
-    stage = Path(tempfile.mkdtemp(prefix="strata-engine-stage-"))
+    stage = Path(tempfile.mkdtemp(prefix="aoryu-engine-stage-"))
     try:
-        for name in ("strata.exe", "strata_kq.dll"):
+        for name in ("aoryu.exe", "aoryu_kq.dll"):
             if (build / name).is_file():
                 shutil.copy2(build / name, stage / name)
-            elif name in targets or name == "strata.exe":
+            elif name in targets or name == "aoryu.exe":
                 fail("the build made no %s" % name)
         build_info = {"version": version, "source": "packaging/build_cuda_windows.py", "commit": commit[:12],
                       "archs": list(archs), "ptx": True, "cuda": cu, "vision": "gpu-cuda" + cu.split(".")[0], "portable": True}
@@ -234,17 +234,17 @@ def main(argv: list[str]) -> int:
         (stage / "BUILD.json").write_text(json.dumps(build_info, indent=1), encoding="utf-8")
         venv = dict(env, VISION_BUILD_DIR=str(vision_dir), BUILD_JOBS=jobs, VISION_ARCHS=";".join(str(a) for a in archs))
         if keep_symbols():
-            venv["STRATA_SYM_CMAKE"] = "-DSTRATA_KEEP_SYMBOLS=ON"
+            venv["AORYU_SYM_CMAKE"] = "-DAORYU_KEEP_SYMBOLS=ON"
         run(["cmd", "/d", "/c", str(PACKAGING / "build_vision_windows.bat"), variant, str(stage)], venv)   # writes vision_archs
         if keep_symbols():
             run([sys.executable, str(PACKAGING / "keep_symbols.py"), "pe", "--out", str(symbols), "--pdb-dir", str(vision_dir / "bin"), "--require",
-                 str(vision_dir / "bin" / "strata-vision.exe")], env)
+                 str(vision_dir / "bin" / "aoryu-vision.exe")], env)
         out.mkdir(parents=True, exist_ok=True)
         py = sys.executable
         cmd = [py, str(PACKAGING / "package_engine.py"), "--src", str(stage), "--backend", "cuda", "--version", version, "--out", str(out),
                *[x for a in archs for x in ("--arch", "sm_%d" % a)], "--arch", "compute_%d" % archs[-1], "--min-driver", "nvidia=" + mindriver,
                "--variant", variant, "--platform", "windows-x86_64", "--build-id", "%s+cuda%s" % (commit[:12], cu),
-               "--include", "strata-vision.exe", "--include", "strata_kq.dll"]
+               "--include", "aoryu-vision.exe", "--include", "aoryu_kq.dll"]
         if shape:
             cmd += ["--shape", shape]
             if os.environ.get("MIN_RUNTIME"):          # release 0.2.32 (one engine): the oldest Control that may install this shape package (shape_build.sh does the same on Linux)

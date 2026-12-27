@@ -1,9 +1,9 @@
-//! `aoryu connect [ferramenta]`: setup de apps externos (OpenCode, Codex CLI,
+﻿//! `aoryu connect [ferramenta]`: setup de apps externos (OpenCode, Codex CLI,
 //! Claude Code, Cline, omp, pi, Hermes, OpenClaw) apontando para o daemon
 //! AORYU como servidor OpenAI/Anthropic-compatível.
 //!
-//! Portado de `strata connect` (`terminal/strata_cli/launch/harness.py` do
-//! Strata, MIT): mesmos arquivos/ambientes testados, com provedor, chave e
+//! Portado de `aoryu connect` (`terminal/aoryu_cli/launch/harness.py` do
+//! Aoryu, MIT): mesmos arquivos/ambientes testados, com provedor, chave e
 //! nomes adaptados ao AORYU (`aoryu`, `AORYU_API_KEY`, placeholder
 //! `aoryu-local`). Saída human-readable por padrão; `--output json` para
 //! scripts; `--check` envia um prompt e uma tool call como o app faria.
@@ -202,7 +202,7 @@ fn openclaw_file(t: &Target) -> String {
     }))
 }
 
-/// Os oito harnesses (portado de `HARNESSES` do Strata, com marca AORYU).
+/// Os oito harnesses (portado de `HARNESSES` do Aoryu, com marca AORYU).
 pub fn harnesses(t: &Target) -> Vec<Harness> {
     vec![
         Harness {
@@ -317,7 +317,7 @@ pub fn find_harness(name: &str) -> Option<usize> {
     harnesses(&dummy).iter().position(|h| h.id == key || h.aliases.contains(&key.as_str()) || h.title.to_ascii_lowercase() == key)
 }
 
-/// Distância de Levenshtein para sugerir o nome mais próximo (como o Strata).
+/// Distância de Levenshtein para sugerir o nome mais próximo (como o Aoryu).
 pub fn closest_name(name: &str, candidates: &[&str]) -> Option<String> {
     fn dist(a: &[char], b: &[char]) -> usize {
         let mut prev: Vec<usize> = (0..=b.len()).collect();
@@ -520,7 +520,7 @@ pub async fn cmd_connect(opts: ConnectOpts) -> Result<()> {
         || client.get(format!("{url}/v1/models")).send().await.map(|r| r.status().is_success()).unwrap_or(false);
 
     let Some(tool_name) = opts.tool.clone().filter(|s| !s.trim().is_empty()) else {
-        // Sem ferramenta: lista os harnesses (como `strata connect`).
+        // Sem ferramenta: lista os harnesses (como `aoryu connect`).
         let hs = harnesses(&target);
         if opts.output_json {
             let arr: Vec<Value> = hs.iter().map(|h| json!({"id": h.id, "title": h.title, "speaks": h.speaks,

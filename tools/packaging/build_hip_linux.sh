@@ -1,16 +1,16 @@
-#!/bin/bash
-# Linux AMD (HIP) engine package: strata + the CPU picture reader (strata-vision) + the GPU picture reader (strata-vision-hip),
+﻿#!/bin/bash
+# Linux AMD (HIP) engine package: aoryu + the CPU picture reader (aoryu-vision) + the GPU picture reader (aoryu-vision-hip),
 # the ROCm libraries both load, and the rocBLAS / hipBLASLt kernel data for the listed archs, packaged as an engine component.
 # Run on a Linux box that has ROCm (TheRock Python wheels are enough); the tester packages were built in an Ubuntu 22.04 chroot
 # (glibc 2.35) so they run on every distribution since.  All settings are environment variables:
 #
 #   VARIANT=rx9070     rx9070 (gfx1200 gfx1201) | rx7900 (gfx1100 gfx1101 gfx1102) | rx6000 (gfx1030 gfx1031 gfx1032) | halo (gfx1151) | strixpoint (gfx1150 gfx1152) | igpu (gfx1103 gfx1150 gfx1152) | a name + ARCHS=
 #   ARCHS="gfx1200;gfx1201"          the code objects (default: the variant's)
-#   SRC=<this checkout>              the Strata source (default: the checkout this script is in)
+#   SRC=<this checkout>              the Aoryu source (default: the checkout this script is in)
 #   HP=<ROCm devel root>  CORE=<ROCm core root>  LIBW=<ROCm libraries root>   (TheRock: _rocm_sdk_devel, _rocm_sdk_core, _rocm_sdk_libraries_*)
 #   OUT=<work folder>  PKGVER=0.1.69  COMMIT=<source commit for the build id>  JOBS=16
 #   VISION_ONLY=1                    build only the two readers (no engine, no package)
-#   SPLIT_DIR=<folder>               ship the strata-split-N-amd binaries of that folder (made by tools/packaging/build_split_hip.sh) beside strata
+#   SPLIT_DIR=<folder>               ship the aoryu-split-N-amd binaries of that folder (made by tools/packaging/build_split_hip.sh) beside aoryu
 #   NO_PACKAGE=1                     stop after the stage folder
 #   SHAPE=q4_lite                    the engine of a model shape, its own component (tools/packaging/shape_build.sh)
 #   VISION_HIP_DEFS="-D..."          extra cmake definitions for the GPU reader only
@@ -57,37 +57,37 @@ cd "$SRC" || exit 1
 . "$SRC/tools/packaging/shape_build.sh"; shape_setup "$SRC"
 . "$SRC/tools/packaging/symbols_build.sh"
 if [ -z "${VISION_ONLY:-}" ]; then
-  # STRATA_CMAKE_EXTRA: more configure arguments for the engine build, e.g. -DSTRATA_GEOMETRY_FILE=/abs/path/geometry.hpp (a new model shape)
+  # AORYU_CMAKE_EXTRA: more configure arguments for the engine build, e.g. -DAORYU_GEOMETRY_FILE=/abs/path/geometry.hpp (a new model shape)
   # shellcheck disable=SC2086
-  cmake -G Ninja -S engine -B "$OUT/b" -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_HIP=ON -DSTRATA_ENABLE_CUDA=OFF -DSTRATA_BUILD_TESTS=OFF \
-    "-DCMAKE_HIP_ARCHITECTURES=$ARCHS" "${HIPDEFS[@]}" -DSTRATA_PORTABLE=ON \
-    "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,'\$ORIGIN' -Wl,--enable-new-dtags -Wl,--build-id=sha1" ${STRATA_CMAKE_EXTRA:-} $shape_cmake $sym_cmake > "$OUT/cfg.log" 2>&1
+  cmake -G Ninja -S engine -B "$OUT/b" -DCMAKE_BUILD_TYPE=Release -DAORYU_ENABLE_HIP=ON -DAORYU_ENABLE_CUDA=OFF -DAORYU_BUILD_TESTS=OFF \
+    "-DCMAKE_HIP_ARCHITECTURES=$ARCHS" "${HIPDEFS[@]}" -DAORYU_PORTABLE=ON \
+    "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,'\$ORIGIN' -Wl,--enable-new-dtags -Wl,--build-id=sha1" ${AORYU_CMAKE_EXTRA:-} $shape_cmake $sym_cmake > "$OUT/cfg.log" 2>&1
   chk $? "engine configured"
-  nice -n 10 cmake --build "$OUT/b" --target strata -j "$JOBS" > "$OUT/build.log" 2>&1
+  nice -n 10 cmake --build "$OUT/b" --target aoryu -j "$JOBS" > "$OUT/build.log" 2>&1
   chk $? "engine built"
-  [ -x "$OUT/b/strata" ] || { st "ABORT no strata"; exit 1; }
+  [ -x "$OUT/b/aoryu" ] || { st "ABORT no aoryu"; exit 1; }
 fi
-# SHAPE=q4_lite: the package carries `strata` ALONE (built above at -DSTRATA_GEOMETRY=q4_lite): one engine on AMD too (owner 2026-12-16, release 0.2.34), every Qwen4 .strata tier runs on it and
-# package_engine.py refuses strata-q4-lite in any package (Q4LITE_PACKAGE_BACKENDS is empty).  Until 0.2.33 this script also built the standalone host (its own CMake project, Q4LITE_HIP=ON) as `strata-q4-lite`.
-# MIN_RUNTIME is required for it: a Control older than the one that routes every AMD tier to `strata` (0.1.84) still starts some tiers on strata-q4-lite and must keep its older package
+# SHAPE=q4_lite: the package carries `aoryu` ALONE (built above at -DAORYU_GEOMETRY=q4_lite): one engine on AMD too (owner 2026-12-16, release 0.2.34), every Qwen4 .aoryu tier runs on it and
+# package_engine.py refuses aoryu-q4-lite in any package (Q4LITE_PACKAGE_BACKENDS is empty).  Until 0.2.33 this script also built the standalone host (its own CMake project, Q4LITE_HIP=ON) as `aoryu-q4-lite`.
+# MIN_RUNTIME is required for it: a Control older than the one that routes every AMD tier to `aoryu` (0.1.84) still starts some tiers on aoryu-q4-lite and must keep its older package
 # until it has updated itself (as the cuda / sycl q4_lite packages of 0.1.81 did, tools/packaging/shape_build.sh).
 if [ "${SHAPE:-}" = q4_lite ] && [ -z "${MIN_RUNTIME:-}" ] && [ -z "${NO_PACKAGE:-}" ]; then
-  st "ABORT SHAPE=q4_lite needs MIN_RUNTIME (0.1.84 or newer: the hip q4_lite package holds no strata-q4-lite)"; exit 1
+  st "ABORT SHAPE=q4_lite needs MIN_RUNTIME (0.1.84 or newer: the hip q4_lite package holds no aoryu-q4-lite)"; exit 1
 fi
-# strata-vision is Strata's own reader (terminal/tools/vision/own): no llama.cpp source
+# aoryu-vision is Aoryu's own reader (terminal/tools/vision/own): no llama.cpp source
 # the CPU reader: portable (AVX2), the fallback that runs on any PC
-cmake -G Ninja -S terminal/tools/vision -B "$OUT/bv" -DCMAKE_BUILD_TYPE=Release -DSTRATA_VISION_CUDA=OFF \
-  -DSTRATA_PORTABLE=ON $sym_cmake > "$OUT/cfg-vision.log" 2>&1
-nice -n 10 cmake --build "$OUT/bv" --target strata-vision -j "$JOBS" > "$OUT/build-vision.log" 2>&1
+cmake -G Ninja -S terminal/tools/vision -B "$OUT/bv" -DCMAKE_BUILD_TYPE=Release -DAORYU_VISION_CUDA=OFF \
+  -DAORYU_PORTABLE=ON $sym_cmake > "$OUT/cfg-vision.log" 2>&1
+nice -n 10 cmake --build "$OUT/bv" --target aoryu-vision -j "$JOBS" > "$OUT/build-vision.log" 2>&1
 chk $? "cpu reader built"
-[ -x "$OUT/bv/bin/strata-vision" ] || { st "ABORT no strata-vision"; exit 1; }
+[ -x "$OUT/bv/bin/aoryu-vision" ] || { st "ABORT no aoryu-vision"; exit 1; }
 # the GPU reader: our HIP tower for the same archs; the CPU kernels in it are portable too
-cmake -G Ninja -S terminal/tools/vision -B "$OUT/bh" -DCMAKE_BUILD_TYPE=Release -DSTRATA_VISION_HIP=ON \
-  "-DSTRATA_VISION_HIP_ARCHS=$ARCHS" -DSTRATA_PORTABLE=ON "${HIPDEFS[@]}" ${VISION_HIP_DEFS:-} $sym_cmake > "$OUT/cfg-vision-hip.log" 2>&1
+cmake -G Ninja -S terminal/tools/vision -B "$OUT/bh" -DCMAKE_BUILD_TYPE=Release -DAORYU_VISION_HIP=ON \
+  "-DAORYU_VISION_HIP_ARCHS=$ARCHS" -DAORYU_PORTABLE=ON "${HIPDEFS[@]}" ${VISION_HIP_DEFS:-} $sym_cmake > "$OUT/cfg-vision-hip.log" 2>&1
 chk $? "gpu reader configured"
-nice -n 10 cmake --build "$OUT/bh" --target strata-vision -j "$JOBS" > "$OUT/build-vision-hip.log" 2>&1
+nice -n 10 cmake --build "$OUT/bh" --target aoryu-vision -j "$JOBS" > "$OUT/build-vision-hip.log" 2>&1
 chk $? "gpu reader built"
-[ -x "$OUT/bh/bin/strata-vision-hip" ] || { st "ABORT no strata-vision-hip"; tail -20 "$OUT/build-vision-hip.log" >> "$S"; exit 1; }
+[ -x "$OUT/bh/bin/aoryu-vision-hip" ] || { st "ABORT no aoryu-vision-hip"; tail -20 "$OUT/build-vision-hip.log" >> "$S"; exit 1; }
 [ -n "${VISION_ONLY:-}" ] && { st "VISION-DONE"; exit 0; }
 STAGE=$OUT/stage; rm -rf "$STAGE"; mkdir -p "$STAGE"
 ARCHJSON=$(for a in $ARCHLIST; do printf '"%s", ' "$a"; done | sed 's/, $//')
@@ -95,11 +95,11 @@ ARCHJSON=$(for a in $ARCHLIST; do printf '"%s", ' "$a"; done | sed 's/, $//')
 KQPFIX=$(python3 tools/packaging/kqp_fix.py hip --repo "$SRC"); chk $? "kqp_fix read"
 FIXJSON=""; [ -z "$KQPFIX" ] || FIXJSON=", \"kqp_fix\": $KQPFIX"
 cat > "$STAGE/BUILD.json" <<EOJ
-{"version": "$PKGVER", "source": "f-amd-vision $COMMIT", "variant": "$V", "archs": [$ARCHJSON], "portable": true, "vision": "gpu", "vision_cpu": "strata-vision", "vision_gpu": "strata-vision-hip", "vision_archs": [$ARCHJSON]$FIXJSON}
+{"version": "$PKGVER", "source": "f-amd-vision $COMMIT", "variant": "$V", "archs": [$ARCHJSON], "portable": true, "vision": "gpu", "vision_cpu": "aoryu-vision", "vision_gpu": "aoryu-vision-hip", "vision_archs": [$ARCHJSON]$FIXJSON}
 EOJ
 # the libraries the engine and the GPU reader load (the CPU reader needs only the system's), collected from the build outputs
 DATA=(--data "$LIBW/lib/rocblas/library=rocblas/library" --data "$LIBW/lib/hipblaslt/library=hipblaslt/library" --data-arch "$DATAARCH")
-BINS=("$OUT/b/strata" "$OUT/bh/bin/strata-vision-hip")
+BINS=("$OUT/b/aoryu" "$OUT/bh/bin/aoryu-vision-hip")
 LLVMTARGET="$CORE/lib/llvm/lib/$(uname -m)-unknown-linux-gnu"
 LLVMSEARCH=(--search "$CORE/lib/llvm/lib")
 [ -d "$LLVMTARGET" ] && LLVMSEARCH+=(--search "$LLVMTARGET")   # ROCm 10.2+ LLVM 24 per-target runtime directory
@@ -112,7 +112,7 @@ for b in "${BINS[@]}"; do
 done
 # #5060: a ROCm whose rocBLAS / hipBLASLt keep their device code in kpack archives (ROCm 10.x: <rocm>/.kpack, found by the libraries at ../.kpack
 # from their own folder, which is outside the package): the blas_lib archives of these archs go to kpack/ in the package, and the engine and the GPU
-# reader name them in ROCM_KPACK_PATH (engine/include/strata/core/kpack_path.hpp).  rocSOLVER's solver_lib is left out (Strata launches none of its kernels;
+# reader name them in ROCM_KPACK_PATH (engine/include/aoryu/core/kpack_path.hpp).  rocSOLVER's solver_lib is left out (Aoryu launches none of its kernels;
 # terminal/tools/hip/package_windows.py does the same).  TheRock's wheels (the release builds) embed the device code: no .kpack, nothing copied.
 KPDIRS=()
 for r in "$(dirname "$(readlink -f "$LIBW/lib/librocblas.so.5" 2>/dev/null || echo "$LIBW/lib/x")")/.." "$HP" "$CORE" "$LIBW"; do
@@ -126,15 +126,15 @@ if [ ${#KPDIRS[@]} -gt 0 ]; then
   done
   st "kpack: $nkp blas_lib archives copied to kpack/ from ${KPDIRS[0]}"
 fi
-cp "$OUT/b/strata" "$OUT/bv/bin/strata-vision" "$OUT/bh/bin/strata-vision-hip" "$STAGE/"
-# the all-cards split engines (tools/packaging/build_split_hip.sh: strata-split-2/3/4-amd, RUNPATH $ORIGIN) ride in the package when SPLIT_DIR names the folder holding them (--tree takes them)
-[ -n "${SPLIT_DIR:-}" ] && cp "$SPLIT_DIR"/strata-split-*-amd "$STAGE/"
+cp "$OUT/b/aoryu" "$OUT/bv/bin/aoryu-vision" "$OUT/bh/bin/aoryu-vision-hip" "$STAGE/"
+# the all-cards split engines (tools/packaging/build_split_hip.sh: aoryu-split-2/3/4-amd, RUNPATH $ORIGIN) ride in the package when SPLIT_DIR names the folder holding them (--tree takes them)
+[ -n "${SPLIT_DIR:-}" ] && cp "$SPLIT_DIR"/aoryu-split-*-amd "$STAGE/"
 for f in "$STAGE"/*.so "$STAGE"/*.so.*; do [ -f "$f" ] && [ ! -L "$f" ] && patchelf --set-rpath '$ORIGIN' "$f"; done
-for f in "$STAGE/strata" "$STAGE/strata-vision" "$STAGE/strata-vision-hip"; do
+for f in "$STAGE/aoryu" "$STAGE/aoryu-vision" "$STAGE/aoryu-vision-hip"; do
   st "RUNPATH $(basename "$f"): $(readelf -d "$f" | grep -E 'RPATH|RUNPATH' | cut -d'[' -f2 | tr -d ']' | paste -sd' ')"
 done
-symbols_keep elf "$SRC" "$(if [ -n "${SHAPE:-}" ]; then echo "strata-$(echo "$SHAPE" | tr _ -)"; else echo strata-engine; fi)-$PKGVER-linux-x86_64-hip-$V" "$STAGE/strata" "$STAGE/strata-vision" "$STAGE/strata-vision-hip" >> "$S" 2>&1; chk $? "symbols kept"   # (owner decision 2026-11-25: outside the package)
-if [ -n "${SHAPE:-}" ]; then shape_check "$STAGE/strata" >> "$S" 2>&1; chk $? "shape $SHAPE"; fi
+symbols_keep elf "$SRC" "$(if [ -n "${SHAPE:-}" ]; then echo "aoryu-$(echo "$SHAPE" | tr _ -)"; else echo aoryu-engine; fi)-$PKGVER-linux-x86_64-hip-$V" "$STAGE/aoryu" "$STAGE/aoryu-vision" "$STAGE/aoryu-vision-hip" >> "$S" 2>&1; chk $? "symbols kept"   # (owner decision 2026-11-25: outside the package)
+if [ -n "${SHAPE:-}" ]; then shape_check "$STAGE/aoryu" >> "$S" 2>&1; chk $? "shape $SHAPE"; fi
 # the hipBLASLt version of this ROCm into BUILD.json, and the tuning tables of terminal/tools/hip that match it (architecture and version) into tuning/
 python3 tools/packaging/stage_tuning.py --stage "$STAGE" --archs "$ARCHLIST" --rocm "$HP" >> "$OUT/stage_tuning.log" 2>&1
 trc=$?; st "tuning tables rc=$trc: $(tail -n 1 "$OUT/stage_tuning.log")"; [ "$trc" = 0 ] || { st "ABORT tuning tables"; exit 1; }

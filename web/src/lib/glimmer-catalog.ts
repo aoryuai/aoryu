@@ -1,8 +1,8 @@
-/**
- * Meta Muse-Glimmer 1.5 30B (`strata-glimmer`) catalog, ordering, effort, and Vision helpers for WebUI.
+﻿/**
+ * Meta Muse-Glimmer 1.5 30B (`aoryu-glimmer`) catalog, ordering, effort, and Vision helpers for WebUI.
  *
  * Ordering policy: ISTA-DASLab (GSQ-RCO IQ2_XS..IQ3_S) -> Unsloth (NVFP4, UD-Q4_K_XL, UD-IQ4_XS, UD-Q5_K_XL, UD-Q6_K_XL, Q8_0, BF16) -> Meta official (INT4-Q4_K).
- * `GLIMMER_ROW_KEYS` is pinned against `terminal/strata_control/glimmer_fit.py` by `app/host/tests/glimmer-catalog.test.mjs`.
+ * `GLIMMER_ROW_KEYS` is pinned against `terminal/aoryu_control/glimmer_fit.py` by `app/host/tests/glimmer-catalog.test.mjs`.
  */
 export const GLIMMER_FAMILY_ID = 'glimmer';
 

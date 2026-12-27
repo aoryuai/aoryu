@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+﻿import React, { useEffect, useRef, useState } from 'react'
 
 type View = 'dashboard'|'chat'|'monitor'|'runs'|'sessions'|'models'|'providers'|'agents'|'team'|'memory'|'mcp'|'settings'
 type ToolBlock = { name: string; detail?: string; status?: 'running'|'ok'|'err'; output?: string; summary?: string; expanded?: boolean }
@@ -350,7 +350,7 @@ export default function App() {
       <div className="status-pill">
         <div><span className={`dot ${health?.status==='ok'?'ok':''}`}></span>Daemon {health?.status==='ok'?'conectado':'offline'}</div>
         <div style={{marginTop:8}} className="kbd">{status?.default_model || 'modelo não definido'}</div>
-        <div style={{marginTop:10, fontSize:12}}><a href="/strata/" style={{color:'var(--accent, #6ab0ff)'}}>Web clássica (estilo Strata) →</a></div>
+        <div style={{marginTop:10, fontSize:12}}><a href="/aoryu/" style={{color:'var(--accent, #6ab0ff)'}}>Web clássica (estilo Aoryu) →</a></div>
       </div>
     </aside>
     <main className="main">
@@ -432,8 +432,8 @@ export default function App() {
           <div className="card panel"><h3>Totais (desde que o daemon subiu)</h3><pre>{JSON.stringify(metrics?.totals || {}, null, 2)}</pre>
             <div className="row" style={{marginTop:10}}>
               <button className="btn secondary" onClick={()=>loadView('monitor')}>Atualizar</button>
-              <a className="btn secondary" href="/strata/web/monitor.html">Monitor detalhado (Strata) →</a>
-              <a className="btn secondary" href="/strata/">Web clássica →</a>
+              <a className="btn secondary" href="/aoryu/web/monitor.html">Monitor detalhado (Aoryu) →</a>
+              <a className="btn secondary" href="/aoryu/">Web clássica →</a>
             </div>
           </div>
         </div>

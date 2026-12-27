@@ -1,6 +1,6 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Q1-13: Generate a mixed-code (gu=S2_K, dn=S3_K plus all 8 S_K codes) square [1536, 1536]
-.strata v1.0 test fixture with Section 3 sq.rank_map, Section 4 expert bodies, and Section 5 sq.selfcheck.
+.aoryu v1.0 test fixture with Section 3 sq.rank_map, Section 4 expert bodies, and Section 5 sq.selfcheck.
 """
 from __future__ import annotations
 
@@ -22,12 +22,12 @@ from squant.codecs import (
     expert_body_bytes,
     fwht64_np,
 )
-from squant.strata_format import (
+from squant.aoryu_format import (
     PROFILE_TIERED,
-    StrataExpertEntry,
-    StrataWriter,
+    AoryuExpertEntry,
+    AoryuWriter,
     pack_selfcheck_section,
-    verify_strata_file,
+    verify_aoryu_file,
 )
 
 
@@ -75,7 +75,7 @@ def build_fixture(out_path: Path) -> None:
         dn_dots = [dot_sk_q8_1(enc_dn[r * dn_row_b : (r + 1) * dn_row_b], dn_code, x_latent) for r in range(4)]
 
         dir_entries.append(
-            StrataExpertEntry(
+            AoryuExpertEntry(
                 expert_id=idx,
                 gu_code_id=CODE_IDS[gu_code],
                 dn_code_id=CODE_IDS[dn_code],
@@ -105,7 +105,7 @@ def build_fixture(out_path: Path) -> None:
         "x_latent_f32_hex": x_latent.tobytes().hex(),
         "expected": expected_outputs,
     }
-    writer = StrataWriter(str(out_path), profile=PROFILE_TIERED, engram_shard_sha256=hashlib.sha256(b"fixture").digest())
+    writer = AoryuWriter(str(out_path), profile=PROFILE_TIERED, engram_shard_sha256=hashlib.sha256(b"fixture").digest())
     writer.write_manifest(manifest)
     writer.write_section_bytes(1, b"\x00" * 4096)
     writer.write_section_bytes(2, b"\x00" * 4096)
@@ -113,12 +113,12 @@ def build_fixture(out_path: Path) -> None:
     writer.write_section_bytes(4, bytes(bodies))
     writer.write_section_bytes(5, sec5)
     writer.finalize()
-    info = verify_strata_file(str(out_path), verify_hashes=True)
-    print(f"Wrote & verified Q1-13 .strata v1.0 fixture -> {out_path} ({out_path.stat().st_size/1e6:.2f} MB), {len(pairs)} mixed-code experts")
+    info = verify_aoryu_file(str(out_path), verify_hashes=True)
+    print(f"Wrote & verified Q1-13 .aoryu v1.0 fixture -> {out_path} ({out_path.stat().st_size/1e6:.2f} MB), {len(pairs)} mixed-code experts")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="/tmp/hy4_v1_fixture.strata")
+    ap.add_argument("--out", default="/tmp/hy4_v1_fixture.aoryu")
     args = ap.parse_args()
     build_fixture(Path(args.out))

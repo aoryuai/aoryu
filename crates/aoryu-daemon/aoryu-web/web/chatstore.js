@@ -1,4 +1,4 @@
-// Chats are private to this browser origin. Keep the existing "strata"/"chats" format. Revision markers are optional on
+﻿// Chats are private to this browser origin. Keep the existing "aoryu"/"chats" format. Revision markers are optional on
 // old records. A shared tab may append, rename or delete while this tab is open, so check the marker inside each write.
 "use strict";
 (function (root) {
@@ -9,7 +9,7 @@
       return new Promise((resolve) => {
         let r, blocked = false;
         // Even accessing the property can throw in a storage-restricted browser.
-        try { r = (idb === undefined ? root.indexedDB : idb).open("strata", 1); }
+        try { r = (idb === undefined ? root.indexedDB : idb).open("aoryu", 1); }
         catch { resolve(null); return; }
         r.onupgradeneeded = () => {
           const d = r.result;

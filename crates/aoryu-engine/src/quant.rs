@@ -118,7 +118,16 @@ fn dequant_q6_k_block(b: &[u8], out: &mut [f32]) {
 pub fn is_supported(ty: TensorType) -> bool {
     matches!(
         ty,
-        TensorType::F32 | TensorType::F16 | TensorType::Q4_K | TensorType::Q6_K | TensorType::Q8_0 | TensorType::Q4_0
+        TensorType::F32
+            | TensorType::F16
+            | TensorType::BF16
+            | TensorType::Q4_K
+            | TensorType::Q6_K
+            | TensorType::Q8_0
+            | TensorType::Q4_0
+            | TensorType::Q2_K
+            | TensorType::IQ2_XXS
+            | TensorType::IQ4_NL
     )
 }
 
@@ -170,6 +179,91 @@ pub fn dequant_row(ty: TensorType, row: &[u8], n: usize, out: &mut [f32]) -> Res
             let blocks = n / 256;
             for b in 0..blocks {
                 dequant_q6_k_block(&row[b * 210..(b + 1) * 210], &mut out[b * 256..(b + 1) * 256]);
+            }
+        }
+        TensorType::BF16 => {
+            for i in 0..n {
+                let h = u16::from_le_bytes([row[i * 2], row[i * 2 + 1]]);
+                out[i] = f32::from_bits((h as u32) << 16);
+            }
+        }
+        TensorType::IQ4_NL => {
+            let blocks = n / 32;
+            for b in 0..blocks {
+                let blk = &row[b * 18..(b + 1) * 18];
+                let d = rd_f16(&blk[0..2]);
+                let qs = &blk[2..18];
+                for j in 0..16 {
+                    out[b * 32 + j] = d * crate::quant_tables::KVALUES_IQ4NL[qs[j] as usize & 0x0f] as f32;
+                    out[b * 32 + 16 + j] = d * crate::quant_tables::KVALUES_IQ4NL[(qs[j] >> 4) as usize] as f32;
+                }
+            }
+        }
+        TensorType::IQ2_XXS => {
+            use crate::quant_tables::{IQ2XXS_GRID, KSIGNS_IQ2XS, KMASK_IQ2XS};
+            let nb = n / 256;
+            let mut y = 0usize;
+            for i in 0..nb {
+                let d = rd_f16(&row[i * 66..i * 66 + 2]);
+                let qs = &row[i * 66 + 2..(i + 1) * 66];
+                let mut off = 0usize;
+                for ib32 in 0..8 {
+                    let aux32_0 = u32::from_le_bytes([qs[off], qs[off + 1], qs[off + 2], qs[off + 3]]);
+                    let aux32_1 = u32::from_le_bytes([qs[off + 4], qs[off + 5], qs[off + 6], qs[off + 7]]);
+                    let db = d * (0.5 + ((aux32_1 >> 28) as f32)) * 0.25;
+                    let _aux8 = aux32_0.to_le_bytes(); // not exactly; use bytes
+                    // Re-read aux bytes from qs
+                    let aux_bytes = &qs[off..off + 8];
+                    for l in 0..4 {
+                        let grid_idx = aux_bytes[l] as usize;
+                        let grid = IQ2XXS_GRID[grid_idx];
+                        let signs = KSIGNS_IQ2XS[((aux32_1 >> (7 * l)) & 127) as usize];
+                        let grid_bytes = grid.to_le_bytes();
+                        for j in 0..8 {
+                            let g = grid_bytes[j] as f32;
+                            let sign = if signs & KMASK_IQ2XS[j] != 0 { -1.0f32 } else { 1.0f32 };
+                            out[y] = db * g * sign;
+                            y += 1;
+                        }
+                    }
+                    off += 8;
+                }
+            }
+        }
+        TensorType::Q2_K => {
+            let nb = n / 256;
+            for i in 0..nb {
+                let base = i * 84;
+                let scales = &row[base..base + 16];
+                let qs = &row[base + 16..base + 16 + 64];
+                let d = rd_f16(&row[base + 80..base + 82]);
+                let dmin = rd_f16(&row[base + 82..base + 84]);
+                let mut yoff = i * 256;
+                let mut is = 0usize;
+                let mut qoff = 0usize;
+                for _n in 0..2 {
+                    let mut shift = 0u32;
+                    for _j in 0..4 {
+                        let sc = scales[is]; is += 1;
+                        let dl = d * (sc & 0x0F) as f32;
+                        let ml = dmin * (sc >> 4) as f32;
+                        for l in 0..16 {
+                            let v = ((qs[qoff + l] >> shift) & 3) as i8;
+                            out[yoff] = dl * v as f32 - ml;
+                            yoff += 1;
+                        }
+                        let sc2 = scales[is]; is += 1;
+                        let dl2 = d * (sc2 & 0x0F) as f32;
+                        let ml2 = dmin * (sc2 >> 4) as f32;
+                        for l in 0..16 {
+                            let v = ((qs[qoff + 16 + l] >> shift) & 3) as i8;
+                            out[yoff] = dl2 * v as f32 - ml2;
+                            yoff += 1;
+                        }
+                        shift += 2;
+                    }
+                    qoff += 32;
+                }
             }
         }
         other => {

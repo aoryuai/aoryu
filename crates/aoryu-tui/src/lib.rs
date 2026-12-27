@@ -329,6 +329,11 @@ pub struct TuiState {
     palette_open: bool,
     palette_query: String,
     palette_selected: usize,
+    history_search: bool,
+    history_search_query: String,
+    history_search_selected: usize,
+    last_cancelled_prompt: Option<String>,
+    last_changed_file: Option<String>,
 }
 
 impl TuiState {
@@ -394,6 +399,11 @@ impl TuiState {
             palette_open: false,
             palette_query: String::new(),
             palette_selected: 0,
+            history_search: false,
+            history_search_query: String::new(),
+            history_search_selected: 0,
+            last_cancelled_prompt: None,
+            last_changed_file: None,
         }
     }
 
@@ -804,6 +814,7 @@ impl TuiState {
 
     fn cancel_active(&mut self) {
         if let Some(active) = &self.active {
+            self.last_cancelled_prompt = Some(active.prompt.clone());
             if let Some(tx) = &self.commands_tx {
                 let _ = tx.send(UiCommand::Cancel { task_id: active.task_id });
                 self.log(format!("cancelamento solicitado (task #{})", active.task_id));
@@ -811,6 +822,49 @@ impl TuiState {
         } else {
             self.push_message(Author::System, "Nenhuma task ativa para cancelar.");
         }
+    }
+
+    fn reopen_cancelled_task(&mut self) {
+        if let Some(prompt) = self.last_cancelled_prompt.take() {
+            self.push_message(Author::System, format!("Reabrindo task cancelada: {}", preview(&prompt, 80)));
+            self.submit_prompt(prompt);
+        } else {
+            self.push_message(Author::System, "Nenhuma task cancelada para reabrir.");
+        }
+    }
+
+    fn undo_last_file_change(&mut self) {
+        if let Some(path) = self.last_changed_file.clone() {
+            let out = std::process::Command::new("git")
+                .args(["checkout", "--", &path])
+                .output();
+            match out {
+                Ok(o) if o.status.success() => {
+                    self.changed_files.remove(&path);
+                    self.last_changed_file = None;
+                    self.push_message(Author::System, format!("Desfeito: {path}"));
+                    self.log(format!("undo: {path}"));
+                }
+                Ok(o) => {
+                    let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    self.push_message(Author::Alert, format!("Falha ao desfazer {path}: {err}"));
+                }
+                Err(e) => self.push_message(Author::Alert, format!("git indisponível: {e}")),
+            }
+        } else {
+            self.push_message(Author::System, "Nenhum arquivo alterado para desfazer.");
+        }
+    }
+
+    fn history_search_matches(&self) -> Vec<String> {
+        let q = self.history_search_query.to_lowercase();
+        let mut out: Vec<String> = self.history.iter()
+            .rev()
+            .filter(|h| q.is_empty() || h.to_lowercase().contains(&q))
+            .cloned()
+            .collect();
+        out.dedup();
+        out
     }
 
     fn steer(&mut self, text: String) {
@@ -876,6 +930,51 @@ impl TuiState {
                         .map(|(i, q)| format!("  {}. {}", i + 1, preview(q, 100)))
                         .collect();
                     self.push_message(Author::System, format!("Fila ({}):\n{}", self.queue.len(), items.join("\n")));
+                }
+            }
+            "/tasks" => {
+                let active = match &self.active {
+                    Some(a) => format!(
+                        "#{} · {} · {:.1}s · {} ferramenta(s)",
+                        a.task_id,
+                        preview(&a.prompt, 50),
+                        a.started.elapsed().as_secs_f32(),
+                        a.tools.len()
+                    ),
+                    None => "ocioso".to_string(),
+                };
+                let items: Vec<String> = self
+                    .queue
+                    .iter()
+                    .enumerate()
+                    .map(|(i, q)| format!("{}. {}", i + 1, preview(q, 80)))
+                    .collect();
+                self.push_message(Author::System, format!(
+                    "Task ativa:\n{}\nFila ({}):\n{}",
+                    active,
+                    self.queue.len(),
+                    items.join("\n")
+                ));
+            }
+            "/workflow" => {
+                let mut p = args.splitn(2, char::is_whitespace);
+                let sub = p.next().unwrap_or("");
+                let rest = p.next().unwrap_or("").trim();
+                match sub {
+                    "undo" => match aoryu_core::workflows::undo_delete() {
+                        Ok(n) => self.push_message(Author::System, format!("Workflow desfeito ({n} workflow(s) restaurado(s)).")),
+                        Err(e) => self.push_message(Author::Alert, format!("Erro: {e}")),
+                    },
+                    "list" | "" => match aoryu_core::workflows::list() {
+                        Ok(items) if items.is_empty() => self.push_message(Author::System, "Nenhum workflow salvo.".to_string()),
+                        Ok(items) => {
+                            let mut out = String::from("Workflows:\n");
+                            for w in items { out.push_str(&format!("  {} ({} passos)\n", w.name, w.steps.len())); }
+                            self.push_message(Author::System, out.trim_end().to_string());
+                        }
+                        Err(e) => self.push_message(Author::Alert, format!("Erro: {e}")),
+                    },
+                    _ => self.push_message(Author::System, "Uso: /workflow list|undo".to_string()),
                 }
             }
             "/status" => {
@@ -1342,7 +1441,7 @@ Enter/Esc para fechar.".to_string() } else { msg }, lvl);
                 self.push_message(Author::System, "Tema: AORYU Blue Dragon (azul/ciano/branco). Personaliza??o de tema: em roadmap (edite crates/aoryu-tui/src/theme.rs).".to_string());
             }
             "/keys" => {
-                let msg = "Atalhos TUI:\n- Enter: enviar\n- Ctrl+J: nova linha\n- Tab: completar comando / navegar popup\n- ?/?: hist?rico ou popup\n- Ctrl+O: mostrar/ocultar thinking\n- Ctrl+L: limpar tela\n- Ctrl+C: cancelar/quit\n- Esc: fechar popup/modal\n- PgUp/PgDn: rolar\n- /help: comandos";
+                let msg = "Atalhos TUI:\n- Enter: enviar\n- Ctrl+J: nova linha\n- Tab: completar comando / navegar popup\n- ?/?: hist?rico ou popup\n- Ctrl+O: mostrar/ocultar thinking\n- Ctrl+L: limpar input e focar chat\n- Ctrl+R: busca reversa no histórico\n- Ctrl+Shift+T: reabrir task cancelada\n- Ctrl+Shift+Z: desfazer última alteração de arquivo\n- Ctrl+C: cancelar/quit\n- Esc: fechar popup/modal ou cancelar task ativa\n- PgUp/PgDn: rolar\n- /help: comandos";
                 self.push_message(Author::System, msg.to_string());
             }
             "/pwd" => {
@@ -1665,6 +1764,7 @@ Enter/Esc para fechar.".to_string() } else { msg }, lvl);
             }
             TuiEvent::FileChanged { task_id: _, path, kind } => {
                 self.changed_files.insert(path.clone(), kind);
+                self.last_changed_file = Some(path.clone());
                 self.log(format!("arquivo {}: {path}", kind.label()));
             }
             TuiEvent::Changes { task_id: _, git_status, diff_stat, diff } => {
@@ -2251,15 +2351,68 @@ fn handle_key(state: &mut TuiState, code: KeyCode, modifiers: KeyModifiers) {
             _ => {}
         }
     }
+    // History reverse search (Ctrl+R)
+    if state.history_search {
+        match code {
+            KeyCode::Esc => { state.history_search = false; state.history_search_query.clear(); state.history_search_selected = 0; return; }
+            KeyCode::Enter => {
+                let matches = state.history_search_matches();
+                if let Some(entry) = matches.get(state.history_search_selected) {
+                    state.set_input(entry.clone());
+                }
+                state.history_search = false;
+                state.history_search_query.clear();
+                state.history_search_selected = 0;
+                return;
+            }
+            KeyCode::Up => {
+                let n = state.history_search_matches().len();
+                if n > 0 { state.history_search_selected = (state.history_search_selected + 1).min(n - 1); }
+                return;
+            }
+            KeyCode::Down => {
+                state.history_search_selected = state.history_search_selected.saturating_sub(1);
+                return;
+            }
+            KeyCode::Backspace => { state.history_search_query.pop(); state.history_search_selected = 0; return; }
+            KeyCode::Char(c) => {
+                if modifiers.contains(KeyModifiers::CONTROL) {
+                    // allow ctrl combos
+                } else {
+                    state.history_search_query.push(c); state.history_search_selected = 0; return;
+                }
+            }
+            _ => {}
+        }
+    }
 
     // Global shortcuts
     if modifiers.contains(KeyModifiers::CONTROL) {
         match code {
             KeyCode::Char('k') | KeyCode::Char('K') | KeyCode::Char('p') | KeyCode::Char('P') => { state.palette_open = !state.palette_open; state.palette_query.clear(); state.palette_selected = 0; return; }
             KeyCode::Char('b') => { state.show_sidebar = !state.show_sidebar; return; }
-            KeyCode::Char('l') => { state.panel = Panel::Chat; return; }
+            KeyCode::Char('l') => {
+                state.panel = Panel::Chat;
+                state.set_input(String::new());
+                return;
+            }
             KeyCode::Char('n') => { state.execute_slash("/new"); return; }
             KeyCode::Char('y') => { state.execute_slash("/copy"); return; }
+            KeyCode::Char('z') => { state.undo_last_file_change(); return; }
+            KeyCode::Char('r') => {
+                state.history_search = !state.history_search;
+                if state.history_search { state.history_search_query.clear(); state.history_search_selected = 0; state.push_message(Author::System, "Busca no histórico: digite para filtrar, Enter seleciona, Esc cancela."); }
+                else { state.history_search_selected = 0; }
+                return;
+            }
+            _ => {}
+        }
+    }
+    // Ctrl+Shift shortcuts
+    if modifiers.contains(KeyModifiers::CONTROL) && modifiers.contains(KeyModifiers::SHIFT) {
+        match code {
+            KeyCode::Char('t') => { state.reopen_cancelled_task(); return; }
+            KeyCode::Char('z') => { state.undo_last_file_change(); return; }
             _ => {}
         }
     }
@@ -2281,6 +2434,10 @@ fn handle_key(state: &mut TuiState, code: KeyCode, modifiers: KeyModifiers) {
                 if state.input.trim() == "/steer" {
                     state.set_input(String::new());
                 }
+            } else if state.active.is_some() {
+                state.cancel_active();
+            } else if !state.input.is_empty() {
+                state.set_input(String::new());
             }
         }
         KeyCode::F(1) => state.panel = Panel::Chat,
@@ -2589,8 +2746,16 @@ fn draw(f: &mut Frame, state: &mut TuiState) {
     // Status bar inferior (Fase 1).
     let cwd = std::env::current_dir().ok().and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string())).unwrap_or_else(|| ".".into());
     let sess = state.current_session_id.as_deref().map(|id| &id[..8.min(id.len())]).unwrap_or("nova");
-    let status = format!(" {} | {} | sess:{} | {} | ctx:{} | {} | Ctrl+K palette  Ctrl+B sidebar  F1 help ",
-        state.mode, state.model_label, sess, cwd, state.context_label(), if state.show_sidebar {"sidebar:on"} else {"sidebar:off"});
+    let tools_info = if let Some(a) = &state.active {
+        if a.tools.is_empty() { String::new() } else {
+            let names: Vec<&str> = a.tools.iter().map(|t| t.tool.as_str()).collect();
+            format!(" | tools:{}", names.join(","))
+        }
+    } else {
+        String::new()
+    };
+    let status = format!(" {} | {} | sess:{} | {} | ctx:{} | {}{} | Ctrl+K palette  Ctrl+B sidebar  F1 help ",
+        state.mode, state.model_label, sess, cwd, state.context_label(), if state.show_sidebar {"sidebar:on"} else {"sidebar:off"}, tools_info);
     let status_widget = Paragraph::new(Line::from(Span::styled(status, Style::default().fg(theme::ICE).bg(theme::INK))))
         .style(Style::default().bg(theme::INK));
     f.render_widget(status_widget, rows[3]);

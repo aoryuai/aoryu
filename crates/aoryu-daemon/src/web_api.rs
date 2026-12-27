@@ -1,4 +1,4 @@
-use axum::{extract::{State, Path as AxumPath}, http::{HeaderMap, StatusCode}, response::IntoResponse, Json};
+﻿use axum::{extract::{State, Path as AxumPath}, http::{HeaderMap, StatusCode}, response::IntoResponse, Json};
 use serde_json::json;
 use std::sync::Arc;
 use crate::{check_auth, unauthorized, DaemonState};
@@ -147,12 +147,12 @@ pub async fn api_tasks(State(state): State<Arc<DaemonState>>, headers: HeaderMap
 
 pub async fn api_native(state: State<Arc<DaemonState>>, headers: HeaderMap) -> axum::response::Response {
     if !check_auth(&state, &headers) { return unauthorized(); }
-    // Formato completo de NativeState; motor nativo do Strata nao existe no AORYU.
+    // Formato completo de NativeState; motor nativo do Aoryu nao existe no AORYU.
     Json(serde_json::json!({
         "available": false,
         "checking": false,
         "repo": "",
-        "summary": "Motor nativo do Strata nao instalado. O AORYU usa os modelos locais e os provedores configurados.",
+        "summary": "Motor nativo do Aoryu nao instalado. O AORYU usa os modelos locais e os provedores configurados.",
         "error": null,
         "version": null,
         "downloadDirectory": "",
@@ -217,13 +217,13 @@ fn guess_quant(name: &str) -> String {
 }
 
 fn is_model_ext(path: &std::path::Path) -> bool {
-    matches!(path.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(), Some("gguf") | Some("strata"))
+    matches!(path.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(), Some("gguf") | Some("aoryu"))
 }
 
 fn local_variant(path: &std::path::Path, name: &str, loaded: bool) -> serde_json::Value {
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
     let info = if ext == "gguf" { aoryu_runtime::gguf::parse_gguf_header(path).ok() } else { None };
-    let architecture = info.as_ref().and_then(|g| g.architecture.clone()).unwrap_or_else(|| if ext == "strata" { "strata".into() } else { "gguf".into() });
+    let architecture = info.as_ref().and_then(|g| g.architecture.clone()).unwrap_or_else(|| if ext == "aoryu" { "aoryu".into() } else { "gguf".into() });
     let context = info.as_ref().and_then(|g| g.context_length).unwrap_or(8192).max(1024);
     let layers = info.as_ref().and_then(|g| g.block_count).unwrap_or(0);
     let meta = std::fs::metadata(path).ok();
@@ -371,9 +371,9 @@ pub async fn api_local_models_inspect(state: State<Arc<DaemonState>>, headers: H
     let p = std::path::PathBuf::from(&path);
     if !p.exists() { return err(404, &format!("Arquivo nao encontrado: {path}")); }
     if p.is_dir() { return err(400, "Escolha um arquivo de modelo, nao uma pasta."); }
-    if !is_model_ext(&p) { return err(400, "Escolha um arquivo de modelo de texto completo (.strata ou .gguf)."); }
+    if !is_model_ext(&p) { return err(400, "Escolha um arquivo de modelo de texto completo (.aoryu ou .gguf)."); }
     let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-    if fname.contains("mmproj") { return err(400, "mmproj e um projetor de imagem, nao um modelo de texto. Escolha um arquivo .gguf ou .strata do modelo."); }
+    if fname.contains("mmproj") { return err(400, "mmproj e um projetor de imagem, nao um modelo de texto. Escolha um arquivo .gguf ou .aoryu do modelo."); }
     let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("local-model");
     let variant = local_variant(&p, stem, false);
     ok(json!({"variant": variant, "files": [p.display().to_string()], "warnings": []}))
@@ -385,7 +385,7 @@ pub async fn api_local_models_add(State(state): State<Arc<DaemonState>>, headers
     if path.is_empty() { return err(400, "Informe o caminho do arquivo do modelo."); }
     let p = std::path::PathBuf::from(&path);
     if !p.is_file() { return err(400, &format!("Arquivo nao encontrado: {path}")); }
-    if !is_model_ext(&p) { return err(400, "Escolha um arquivo de modelo de texto completo (.strata ou .gguf)."); }
+    if !is_model_ext(&p) { return err(400, "Escolha um arquivo de modelo de texto completo (.aoryu ou .gguf)."); }
     let name_in = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let name = if name_in.is_empty() { p.file_stem().and_then(|s| s.to_str()).unwrap_or("local-model").to_string() } else { name_in };
     let id = path.clone();
@@ -401,7 +401,7 @@ pub async fn api_model_load(State(state): State<Arc<DaemonState>>, headers: Head
     let path = id.trim().to_string();
     let p = std::path::PathBuf::from(&path);
     if !p.is_file() { return err(404, &format!("Modelo nao encontrado: {path}")); }
-    if !is_model_ext(&p) { return err(400, "Escolha um arquivo de modelo de texto completo (.strata ou .gguf)."); }
+    if !is_model_ext(&p) { return err(400, "Escolha um arquivo de modelo de texto completo (.aoryu ou .gguf)."); }
     if let Ok(mut g) = state.active_model.lock() { *g = Some(path.clone()); }
     state.loaded.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Ok(mut cfg) = aoryu_core::AoryuConfig::load_or_default() {
@@ -561,7 +561,7 @@ pub async fn api_serving(State(state): State<Arc<DaemonState>>, headers: HeaderM
 pub async fn api_model_providers(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> axum::response::Response {
     if !check_auth(&state, &headers) { return unauthorized(); }
     let providers: Vec<_> = state.config.providers.instances.iter().map(|i| json!({"id": i.provider, "name": i.provider, "enabled": i.enabled})).collect();
-    // A UI Strata espera `connections` (e `catalog`), nao `providers`.
+    // A UI Aoryu espera `connections` (e `catalog`), nao `providers`.
     let connections: Vec<_> = state.config.providers.instances.iter().map(|i| json!({
         "id": i.provider,
         "kind": "provider",

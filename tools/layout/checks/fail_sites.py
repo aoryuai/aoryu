@@ -1,8 +1,8 @@
-"""Per failing pytest test: the first frame in a repository file and the first E line.  usage: python -I fail_sites.py <log>..."""
+﻿"""Per failing pytest test: the first frame in a repository file and the first E line.  usage: python -I fail_sites.py <log>..."""
 import io, re, sys
 
 HEAD = re.compile(r"^_{3,} (\S.*?) _{3,}$")
-FRAME = re.compile(r"^((?:tests|tools|serve|strata_\w+|setup\.py|engine|terminal|\.\.)\S*?\.py):(\d+): ")
+FRAME = re.compile(r"^((?:tests|tools|serve|aoryu_\w+|setup\.py|engine|terminal|\.\.)\S*?\.py):(\d+): ")
 for path in sys.argv[1:]:
     text = io.open(path, encoding="utf-8", errors="replace").read().splitlines()
     cur, frames, err = None, [], None

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Does the engine hold a context past the installed 64K? Copy the shipped config, raise the context to 128K, and send a
 100K-token prompt with a hidden code. Success = an answer that recalls it; failure is recorded as a limit.
 
@@ -41,7 +41,7 @@ def main():
     cfg["log"] = "/tmp/long-128k.log"
     tmp = Path("/tmp/long-128k.json")
     tmp.write_text(json.dumps(cfg, indent=1))
-    proc = subprocess.Popen([sys.executable, str(ROOT / "serve" / "server.py"), "--engine", "strata", "--config",
+    proc = subprocess.Popen([sys.executable, str(ROOT / "serve" / "server.py"), "--engine", "aoryu", "--config",
                              str(tmp), "--port", str(port)], cwd=str(ROOT),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

@@ -1,4 +1,4 @@
-import { tr } from './i18n';
+﻿import { tr } from './i18n';
 import type { ToolCall } from './types';
 
 export interface StageItem {
@@ -22,8 +22,8 @@ function normalizeTodoState(raw: unknown): 'done' | 'active' | 'pending' {
   return 'pending';
 }
 
-const MCP_MEM_PREFIX = ['mcp', 'strata-memory', ''].join('__');
-const MCP_VB_PREFIX = ['mcp', 'strata-visual-browser', ''].join('__');
+const MCP_MEM_PREFIX = ['mcp', 'aoryu-memory', ''].join('__');
+const MCP_VB_PREFIX = ['mcp', 'aoryu-visual-browser', ''].join('__');
 const MCP_BR_PREFIX = ['mcp', 'browser', ''].join('__');
 
 function autoStageBucket(name: string): { key: string; title: string } | null {

@@ -1,4 +1,4 @@
-import {localeTag} from '../lib/i18n';
+﻿import {localeTag} from '../lib/i18n';
 import { tr } from '../lib/i18n';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/client';
@@ -42,7 +42,7 @@ export function NativeBenchmark({ open, onClose }: {
         const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'strata-benchmark.json';
+        a.download = 'aoryu-benchmark.json';
         a.click();
         URL.revokeObjectURL(url);
     }

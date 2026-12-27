@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Deterministic parity & stress harness for Hy4.1-Flash across CUDA, HIP, Metal, and SYCL.
 
 Covers:
@@ -13,7 +13,7 @@ Covers:
 
 Modes:
   --mode tokenizer   Offline tokenizer/template/0-BOS/:6124c78e-vs-:opensource/511-512-513 checks
-  --mode engine      Run the full deterministic suite against a Strata `--serve` binary
+  --mode engine      Run the full deterministic suite against a Aoryu `--serve` binary
   --mode compare     Compare two saved JSON outputs (e.g. plain vs DFly2.1, or CUDA vs Metal/HIP/SYCL)
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ sys.path.insert(0, str(ROOT / "terminal"))
 sys.path.insert(0, str(ROOT / "terminal" / "tools"))
 
 from gguf_reader import GGUFFile  # noqa: E402
-from strata_tokenizer import Tokenizer  # noqa: E402
+from aoryu_tokenizer import Tokenizer  # noqa: E402
 from serve.frontend import ChatTemplate  # noqa: E402
 
 HY41_BOS_ID = 120000
@@ -110,8 +110,8 @@ BASE_CASES: list[dict[str, Any]] = [
     {
         "name": "multiturn_history",
         "messages": [
-            {"role": "user", "content": "Remember the secret code: STRATA-41."},
-            {"role": "assistant", "content": "Understood, I will remember STRATA-41."},
+            {"role": "user", "content": "Remember the secret code: AORYU-41."},
+            {"role": "assistant", "content": "Understood, I will remember AORYU-41."},
             {"role": "user", "content": "What was the secret code I asked you to remember?"},
         ],
         "reasoning_effort": "no_think",
@@ -354,7 +354,7 @@ def verify_tokenizer_suffix_parity(
 
 
 class ServeRunner:
-    """Drives a Strata `--serve` engine process using the standard line protocol."""
+    """Drives a Aoryu `--serve` engine process using the standard line protocol."""
 
     def __init__(self, cmd: list[str], env: dict[str, str], log_dir: Path, label: str, timeout: float = 600.0) -> None:
         self.cmd = cmd
@@ -468,7 +468,7 @@ def run_engine_suite(args: argparse.Namespace) -> dict[str, Any]:
         prompts.append((f"swa_wrap_{n}", build_exact_length_prompt(tok, tpl, n, f"swa{n}")))
 
     # Shared prefix >= 520 tokens for prefix cache reuse & chunked-vs-full tests
-    prefix_body = ("Strata Hy4.1-Flash SWA and prefix cache verification record. " * 60).strip()
+    prefix_body = ("Aoryu Hy4.1-Flash SWA and prefix cache verification record. " * 60).strip()
     p_a = render_case_ids(
         tok,
         tpl,
