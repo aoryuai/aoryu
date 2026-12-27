@@ -473,13 +473,33 @@ pub async fn run_agent_loop(
                     return Ok(AgentRunResult { final_text, steps: step, tool_calls_made: made, history });
                 }
             }
-            // A resposta final também entra no histórico (sessões/memória
-            // precisam da pergunta E da resposta, não só das tool calls).
             let final_text = if resp.text.trim().is_empty() && !made.is_empty() {
                 format!("Tarefa concluída. Ferramentas utilizadas: {}", made.join(", "))
             } else {
                 resp.text.clone()
             };
+
+            // Autonomous guard: avoid premature stop when model only describes/plans
+            // but mission likely still needs execution. Continue with explicit instruction.
+            let lower = final_text.to_lowercase();
+            let looks_plan_only = !matches!(mode, AgentMode::Plan | AgentMode::Review)
+                && made.is_empty()
+                && (lower.contains("vou ") || lower.contains("preciso ") || lower.contains("próximo passo") || lower.contains("proximo passo") || lower.contains("falta ") || lower.contains("ainda ") || lower.contains("vamos ") || lower.contains("i will") || lower.contains("next step"));
+            let empty_no_work = final_text.trim().is_empty() && made.is_empty();
+            if (looks_plan_only || empty_no_work) && step < max_steps {
+                let mut assistant = ChatMessage::assistant(final_text.clone());
+                assistant.tool_calls = resp.tool_calls.clone();
+                history.push(assistant);
+                history.push(ChatMessage::user(
+                    "CONTINUE: não pare em plano/descrição. Execute as próximas ações necessárias com ferramentas agora. Só responda final quando tiver concluído e validado."
+                        .to_string(),
+                ));
+                if let Some(f) = on_event { f("continue:auto_no_tool_call"); }
+                continue;
+            }
+
+            // A resposta final também entra no histórico (sessões/memória
+            // precisam da pergunta E da resposta, não só das tool calls).
             let mut assistant = ChatMessage::assistant(final_text.clone());
             assistant.tool_calls = resp.tool_calls.clone();
             history.push(assistant);

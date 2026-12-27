@@ -1,4 +1,5 @@
-## 2026-12-27 - Autonomous Execution Engine (fase inicial)
+## 2026-12-27 - Autonomous Execution Engine (fase inicial, + guard loop)
+- `crates/aoryu-agent/src/loop.rs`: guard anti-parada prematura (quando modelo responde sem tool calls mas só plano/descrição/vazio em modo build/debug, injeta continuação e segue).
 
 - `crates/aoryu-agent/src/autonomous/*`: novo subsistema (task state machine, task_store JSON atômico, completion gate, orchestrator com continuação/retry/resume básico).
 - `crates/aoryu-agent/src/loop.rs`: corrigido bloco corrompido (dynamic_context/req) que quebrava compilação; loop permanece base de execução.
