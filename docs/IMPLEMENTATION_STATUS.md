@@ -1,3 +1,10 @@
+## 2026-12-27 - WebSocket eventos em tempo real (agentes/tasks)
+
+- `crates/aoryu-daemon/src/lib.rs`: `events_tx` broadcast no `DaemonState`.
+- `crates/aoryu-daemon/src/web_ui.rs`: `GET /ws` e `GET /api/ws` (WebSocket) + `emit_agent_event()`; worker daemon de task autônoma emite `task.started`, `agent.event` (on_event do loop), `task.finished/failed` com `task_id/agent_id/model/session_id/message/state`.
+- `crates/aoryu-daemon/Cargo.toml`: axum feature `ws`.
+- Validação: `cargo check -p aoryu-daemon` OK.
+
 ## 2026-12-27 - Autonomous Execution Engine (fase inicial, + guard loop + self-healing + matriz 14 testes + E2E restart + TUI/daemon)
 - `crates/aoryu-agent/src/loop.rs`: guard anti-parada prematura (quando modelo responde sem tool calls mas só plano/descrição/vazio em modo build/debug, injeta continuação e segue).
 
@@ -238,3 +245,17 @@ ope_freqs) and computes KV sharing/SWA flags.
   - cd engine-rs; cargo check -p aoryu-runtime -p aoryu-serve -p aoryu-cli OK.
 - Limitações:
   - MoE ainda básico (layout merged GGUF assumido); sem Mixtral/Qwen-MoE/DeepSeek validados em modelo real; sem Qwen35 SSM/DeltaNet; sem paged KV real no forward; sem batching kernel real; sem CUDA real.
+
+## 2026-12-27 - engine-rs: correção compile + base MoE Mixtral-style
+
+- ngine-rs/crates/aoryu-runtime/src/lib.rs
+  - Inferência de 
+_experts via tensor lk.0.ffn_gate_inp.weight quando metadata GGUF não traz xpert_count.
+  - Default 
+_experts_used=2 quando MoE detectado e campo ausente.
+  - Loader GGUF tenta tensors MoE merged: fn_gate_inp/ffn_gate_exps/ffn_up_exps/ffn_down_exps.
+  - Forward: caminho MoE (router top-k + matvec por expert) quando presentes; denso intacto.
+- Validação:
+  - cd engine-rs; cargo check -p aoryu-runtime -p aoryu-serve -p aoryu-cli OK.
+- Limitações:
+  - Não validado em Mixtral/Qwen-MoE real; layouts alternativos de experts não cobertos; sem Qwen35/DeltaNet/SSM; sem paged KV no forward; sem CUDA real; sem batching kernel real.

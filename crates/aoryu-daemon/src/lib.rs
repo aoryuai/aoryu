@@ -47,6 +47,8 @@ pub struct DaemonState {
     pub run_registry: RunRegistry,
     /// Caminho do modelo ativo escolhido na UI (override da config em memória).
     pub active_model: Arc<std::sync::Mutex<Option<String>>>,
+    /// Eventos em tempo real (WebSocket/SSE) para agentes/tasks/sessões.
+    pub events_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
 }
 
 impl DaemonState {
@@ -63,6 +65,7 @@ impl DaemonState {
         } else {
             Some(config.models.default_model.clone())
         };
+        let (events_tx, _) = tokio::sync::broadcast::channel(1024);
         Self {
             config,
             registry,
@@ -79,6 +82,7 @@ impl DaemonState {
             shutdown: Arc::new(tokio::sync::Notify::new()),
             run_registry: RunRegistry::new(),
             active_model: Arc::new(std::sync::Mutex::new(initial_model)),
+            events_tx,
         }
     }
 

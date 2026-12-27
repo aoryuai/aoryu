@@ -38,6 +38,8 @@ pub fn api_router() -> Router<Arc<DaemonState>> {
         .route("/api/shell/prefs", post(web_api::api_shell_prefs))
         .route("/api/shell", get(web_api::api_shell))
         .route("/api/events", get(api_events))
+        .route("/ws", get(api_ws))
+        .route("/api/ws", get(api_ws))
         .route("/api/locale", get(web_api::api_locale))
         .route("/api/app/mode", get(web_api::api_app_mode))
         .route("/api/monitor", get(api_monitor))
@@ -503,6 +505,57 @@ pub async fn api_fonts(State(state): State<Arc<DaemonState>>, headers: HeaderMap
 pub async fn api_runtime_plan(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> Response {
     if !check_auth(&state, &headers) { return unauthorized(); }
     ok(json!({"available": false, "reason": "Plano de runtime nativo nao disponivel; use /api/runtime/load"}))
+}
+
+fn emit_daemon_event(state: &DaemonState, payload: serde_json::Value) {
+    let _ = state.events_tx.send(payload);
+}
+
+pub fn emit_agent_event(state: &DaemonState, event_type: &str, data: serde_json::Value) {
+    let mut obj = data;
+    if let Some(m) = obj.as_object_mut() {
+        m.entry("type".to_string()).or_insert(serde_json::json!(event_type));
+        m.entry("ts".to_string()).or_insert(serde_json::json!(now_rfc3339()));
+    }
+    emit_daemon_event(state, obj);
+}
+
+async fn api_ws(ws: axum::extract::ws::WebSocketUpgrade, State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    ws.on_upgrade(move |socket| handle_ws(socket, state))
+}
+
+async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<DaemonState>) {
+    use axum::extract::ws::Message;
+    let mut rx = state.events_tx.subscribe();
+    // hello
+    let hello = json!({"type":"hello","ts":now_rfc3339(),"service":"aoryu-daemon","version":env!("CARGO_PKG_VERSION")});
+    if socket.send(Message::Text(hello.to_string().into())).await.is_err() { return; }
+
+    loop {
+        tokio::select! {
+            msg = rx.recv() => {
+                match msg {
+                    Ok(ev) => {
+                        if socket.send(Message::Text(ev.to_string().into())).await.is_err() { break; }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            inbound = socket.recv() => {
+                match inbound {
+                    Some(Ok(Message::Text(txt))) => {
+                        // simple ping protocol
+                        if txt.trim() == "ping" { let _ = socket.send(Message::Text(json!({"type":"pong","ts":now_rfc3339()}).to_string().into())).await; }
+                    }
+                    Some(Ok(Message::Ping(v))) => { let _ = socket.send(Message::Pong(v)).await; }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1388,12 +1441,27 @@ pub async fn api_autonomous_task_resume(State(state): State<Arc<DaemonState>>, h
             .unwrap_or_else(|| aoryu_agent::agents::builtin_agents().into_iter().find(|a| a.id=="developer").unwrap());
         let ctx = aoryu_agent::tools::ToolContext::new(std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")));
         let mut task = t.clone();
-        task.model_id = model_for_provider;
+        task.model_id = model_for_provider.clone();
+        let st = state.clone();
+        let task_id_ev = task.id.clone();
+        let agent_id_ev = task.agent_id.clone();
+        let model_ev = model_for_provider.clone();
         tokio::spawn(async move {
-            let executor = executor;
-            let profile = profile;
-            let ctx = ctx;
-            let _ = aoryu_agent::autonomous::run_task(&executor, &profile, &ctx, task, aoryu_agent::autonomous::RunOptions::default(), None, None).await;
+            let on_event = |msg: &str| {
+                emit_agent_event(&st, "agent.event", serde_json::json!({
+                    "task_id": task_id_ev,
+                    "agent_id": agent_id_ev,
+                    "model": model_ev,
+                    "session_id": serde_json::Value::Null,
+                    "message": msg,
+                }));
+            };
+            emit_agent_event(&st, "task.started", serde_json::json!({"task_id": task.id, "agent_id": task.agent_id, "model": task.model_id, "state":"running"}));
+            let res = aoryu_agent::autonomous::run_task(&executor, &profile, &ctx, task.clone(), aoryu_agent::autonomous::RunOptions::default(), Some(&on_event), None).await;
+            match res {
+                Ok(done) => emit_agent_event(&st, "task.finished", serde_json::json!({"task_id": done.id, "agent_id": done.agent_id, "model": done.model_id, "state": done.state.as_str(), "verification_summary": done.verification_summary, "last_error": done.last_error})),
+                Err(e) => emit_agent_event(&st, "task.failed", serde_json::json!({"task_id": task.id, "agent_id": task.agent_id, "error": e.to_string()})),
+            }
         });
         Ok(())
     })();
