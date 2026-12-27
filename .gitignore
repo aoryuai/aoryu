@@ -56,3 +56,6 @@ aoryu-train/runs/
 
 # Web backup
 web/src_backup/
+
+# WIP (não publicar por enquanto)
+engine-rs/
