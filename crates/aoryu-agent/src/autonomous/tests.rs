@@ -83,4 +83,27 @@ mod tests {
         std::env::remove_var("AORYU_CONFIG_DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+
+    #[test]
+    fn cancel_and_pause_transitions() {
+        let mut t = MissionTask::new("m", "build", "developer", "m");
+        t.transition(TaskState::Planning, "p").unwrap();
+        t.transition(TaskState::Executing, "e").unwrap();
+        t.transition(TaskState::Paused, "pause").unwrap();
+        assert_eq!(t.state, TaskState::Paused);
+        t.transition(TaskState::Executing, "resume").unwrap();
+        t.transition(TaskState::Cancelled, "cancel").unwrap();
+        assert!(t.state.is_terminal());
+    }
+
+    #[test]
+    fn completion_gate_blocks_limit_marker() {
+        let mut t = MissionTask::new("m", "build", "developer", "m");
+        completion::mark_all_passed(&mut t, "ok");
+        t.last_output = "[limite de 25 etapas atingido; interrompendo o loop.]".into();
+        let (ok, issues) = completion::evaluate(&t);
+        assert!(!ok);
+        assert!(issues.iter().any(|i| i.contains("limite")));
+    }
 }

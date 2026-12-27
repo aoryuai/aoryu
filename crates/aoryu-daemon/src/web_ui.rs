@@ -170,6 +170,7 @@ pub fn api_router() -> Router<Arc<DaemonState>> {
         .route("/api/autonomous/tasks/{id}/cancel", post(api_autonomous_task_cancel))
         .route("/api/autonomous/tasks/{id}/verify", post(api_autonomous_task_verify))
         .route("/api/autonomous/tasks/{id}/resume", post(api_autonomous_task_resume))
+        .route("/api/autonomous/tasks/{id}/run", post(api_autonomous_task_resume))
         // --- skills ---
         .route("/api/skills", get(api_skills).post(api_skills_create))
         .route("/api/skills/{id}", axum::routing::patch(api_skills_patch).delete(api_skills_delete))
