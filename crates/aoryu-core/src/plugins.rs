@@ -246,6 +246,108 @@ pub fn list_manifests() -> Vec<(PathBuf, PluginManifest)> {
     out
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveredPlugin {
+    pub name: String,
+    pub kind: String,   // claude-plugin | opencode-plugin | opencode-config
+    pub path: PathBuf,
+    pub description: String,
+}
+
+fn read_json_name_desc(path: &Path) -> (String, String) {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+    let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let desc = v.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    (name, desc)
+}
+
+fn push_discovered(out: &mut Vec<DiscoveredPlugin>, name: String, kind: &str, path: PathBuf, description: String) {
+    if name.trim().is_empty() { return; }
+    let key = std::fs::canonicalize(&path).unwrap_or(path.clone());
+    if out.iter().any(|p| std::fs::canonicalize(&p.path).unwrap_or(p.path.clone()) == key) { return; }
+    out.push(DiscoveredPlugin { name, kind: kind.to_string(), path, description });
+}
+
+fn scan_claude_plugin_dir(dir: &Path, out: &mut Vec<DiscoveredPlugin>) {
+    if !dir.is_dir() { return; }
+    // direct plugin.json / .claude-plugin/plugin.json
+    let candidates = [dir.join(".claude-plugin").join("plugin.json"), dir.join("plugin.json")];
+    for c in candidates {
+        if c.is_file() {
+            let (name, desc) = read_json_name_desc(&c);
+            let name = if name.is_empty() { dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() } else { name };
+            push_discovered(out, name, "claude-plugin", dir.to_path_buf(), desc);
+            return;
+        }
+    }
+    // scan children (marketplaces/plugins/*)
+    let Ok(entries) = std::fs::read_dir(dir) else { return; };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() { scan_claude_plugin_dir(&p, out); }
+    }
+}
+
+fn scan_opencode_plugins_dir(dir: &Path, out: &mut Vec<DiscoveredPlugin>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return; };
+    for e in entries.flatten() {
+        let p = e.path();
+        let name = p.file_stem().or_else(|| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if name.is_empty() { continue; }
+        if p.is_dir() {
+            // package.json name
+            let pkg = p.join("package.json");
+            let (n, desc) = if pkg.is_file() { read_json_name_desc(&pkg) } else { (String::new(), String::new()) };
+            push_discovered(out, if n.is_empty() { name } else { n }, "opencode-plugin", p, desc);
+        } else if p.is_file() {
+            let ext = p.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            if matches!(ext.as_str(), "js" | "ts" | "mjs" | "cjs") {
+                push_discovered(out, name, "opencode-plugin", p, String::new());
+            }
+        }
+    }
+}
+
+/// Descobre plugins em formatos OpenCode/Claude (somente listagem/compat).
+pub fn discover_external_plugins() -> Vec<DiscoveredPlugin> {
+    let mut out: Vec<DiscoveredPlugin> = Vec::new();
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+
+    // Claude
+    if let Some(home) = &home {
+        scan_claude_plugin_dir(&home.join(".claude").join("plugins"), &mut out);
+    }
+    scan_claude_plugin_dir(&cwd.join(".claude").join("plugins"), &mut out);
+
+    // OpenCode
+    if let Some(home) = &home {
+        scan_opencode_plugins_dir(&home.join(".config").join("opencode").join("plugins"), &mut out);
+        scan_opencode_plugins_dir(&home.join(".config").join("opencode").join("node_modules"), &mut out);
+    }
+    scan_opencode_plugins_dir(&cwd.join(".opencode").join("plugins"), &mut out);
+
+    // opencode.json plugin entries (names only)
+    for cfg in [cwd.join("opencode.json"), cwd.join(".opencode").join("opencode.json"), home.clone().unwrap_or_default().join(".config").join("opencode").join("opencode.json")] {
+        if !cfg.is_file() { continue; }
+        let text = std::fs::read_to_string(&cfg).unwrap_or_default();
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(arr) = v.get("plugin").and_then(|x| x.as_array()) {
+                for item in arr {
+                    if let Some(name) = item.as_str() {
+                        push_discovered(&mut out, name.to_string(), "opencode-config", cfg.clone(), "declarado em opencode.json".into());
+                    }
+                }
+            }
+        }
+    }
+
+    out.sort_by(|a,b| a.kind.cmp(&b.kind).then(a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())));
+    out
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

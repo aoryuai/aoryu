@@ -24,6 +24,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/agents", args: "", description: "Lista agentes/personas dispon?veis" },
     SlashCommand { name: "/tools", args: "", description: "Lista ferramentas do agente" },
     SlashCommand { name: "/skills", args: "[nome|off]", description: "Lista/ativa skills (.md)" },
+    SlashCommand { name: "/plugins", args: "", description: "Lista plugins (AORYU/OpenCode/Claude)" },
     SlashCommand { name: "/sessions", args: "", description: "Lista sessões salvas" },
     SlashCommand { name: "/session", args: "[id|new]", description: "Mostra/carrega/cria sessão persistente" },
     SlashCommand { name: "/save", args: "[titulo]", description: "Salva a conversa atual em data_dir/sessions" },

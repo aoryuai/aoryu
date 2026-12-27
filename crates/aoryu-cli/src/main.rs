@@ -1889,57 +1889,48 @@ async fn cmd_repl(
                     }
                 }
                 "/skill" => {
-                    if arg.is_empty() { println!("Uso: /skill <nome> (procura SKILL.md em .opencode/skills, .claude/skills, skills/)"); continue; }
-                    let name = arg.trim();
-                    let mut roots = vec![workspace_root().join(".opencode").join("skills"), workspace_root().join(".claude").join("skills"), workspace_root().join("skills")];
-                    if let Some(home) = dirs::home_dir() { roots.push(home.join(".config").join("opencode").join("skills")); roots.push(home.join(".claude").join("skills")); }
-                    let mut found_path: Option<std::path::PathBuf> = None;
-                    for root in &roots {
-                        let p1 = root.join(name).join("SKILL.md");
-                        let p2 = root.join(format!("{name}.md"));
-                        if p1.exists() { found_path = Some(p1); break; }
-                        if p2.exists() { found_path = Some(p2); break; }
+                    let a = arg.trim();
+                    if a.is_empty() { println!("Uso: /skill <nome> | /skill install <caminho|dir>"); continue; }
+                    if let Some(path) = a.strip_prefix("install ").map(str::trim) {
+                        match aoryu_core::skills::install_from_path(std::path::Path::new(path), true) {
+                            Ok(dest) => println!("Skill instalada: {}", dest.display()),
+                            Err(e) => println!("Erro ao instalar skill: {e}"),
+                        }
+                        continue;
                     }
-                    match found_path {
-                        Some(p) => {
-                            let text = std::fs::read_to_string(&p).unwrap_or_default();
+                    match aoryu_core::skills::load_skill(a) {
+                        Ok((p, text)) => {
                             let max = 8000usize;
                             let shown: String = text.chars().take(max).collect();
-                            println!("Skill '{}' carregada de {} ({} chars).", name, p.display(), text.chars().count());
+                            println!("Skill '{}' carregada de {} ({} chars).", a, p.display(), text.chars().count());
                             println!("---\n{}\n---", shown);
-                            // guarda como nota na memÃ³ria da sessÃ£o via arquivo de sessÃ£o? nÃ£o: apenas mostra.
-                            // dica prÃ¡tica: o usuÃ¡rio pode colar/usar como contexto; o agente tambÃ©m pode ler o arquivo.
                             last_answer = shown;
                         }
-                        None => println!("Skill nÃ£o encontrada: {name}"),
+                        Err(e) => println!("{e}"),
                     }
                 }
                 "/skills" => {
-                    // Skills carregadas do projeto (AGENTS.md / .opencode/skills / builtin). Lista simples.
-                    let mut roots: Vec<std::path::PathBuf> = vec![workspace_root().join(".opencode").join("skills"), workspace_root().join(".claude").join("skills")];
-                    if let Ok(exe) = std::env::current_exe() {
-                        if let Some(p) = exe.parent() { roots.push(p.join("skills")); }
-                    }
-                    let mut found: Vec<String> = Vec::new();
-                    for root in roots {
-                        if let Ok(entries) = std::fs::read_dir(&root) {
-                            for e in entries.flatten() {
-                                let p = e.path();
-                                let name = if p.is_dir() { p.join("SKILL.md").exists().then(|| e.file_name().to_string_lossy().to_string()) } else if p.extension().and_then(|x| x.to_str()) == Some("md") { Some(e.file_name().to_string_lossy().to_string()) } else { None };
-                                if let Some(n) = name { if !found.contains(&n) { found.push(n); } }
-                            }
+                    let a = arg.trim();
+                    if let Some(path) = a.strip_prefix("install ").map(str::trim) {
+                        match aoryu_core::skills::install_from_path(std::path::Path::new(path), true) {
+                            Ok(dest) => println!("Skill instalada: {}", dest.display()),
+                            Err(e) => println!("Erro ao instalar skill: {e}"),
                         }
+                        continue;
                     }
-                    // skills declaradas no AGENTS.md do workspace
+                    let list = aoryu_core::skills::list_all();
                     let agents_md = workspace_root().join("AGENTS.md");
                     if agents_md.exists() { println!("AGENTS.md: {}", agents_md.display()); }
-                    if found.is_empty() {
-                        println!("Nenhuma skill de diretÃ³rio encontrada (procurei .opencode/skills e .claude/skills). Use o Agent Skill do OpenCode via /... quando disponÃ­vel.");
+                    if list.is_empty() {
+                        println!("{}", aoryu_core::skills::usage_hint());
                     } else {
-                        println!("Skills encontradas:");
-                        for n in &found { println!("  - {n}"); }
+                        println!("Skills/commands encontradas ({}):", list.len());
+                        for s in &list {
+                            println!("  - {:<28} [{}/{}] {}", s.name, s.kind, s.source, s.summary);
+                            println!("      {}", s.path.display());
+                        }
                     }
-                    println!("Dica: peÃ§a ao agente 'use a skill <nome>' ou mencione a tarefa; a memÃ³ria global fica em /memory.");
+                    println!("Dica: /skill <nome> carrega; /skills install <caminho|dir> instala. Compat: OpenCode/Claude (SKILL.md, .claude/.opencode/skills).");
                 }
                 "/image" => {
                     let a = arg.trim();

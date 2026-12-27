@@ -1,3 +1,47 @@
+## 2026-12-27 - Skills/plugins compat OpenCode + Claude Code (TUI/CLI/core)
+
+- `crates/aoryu-core/src/skills.rs`: loader compatível com formatos AORYU (`<nome>.md`), OpenCode/Claude (`<nome>/SKILL.md` com frontmatter name/description) e comandos `.md`; descoberta em `.aoryu/.opencode/.claude/skills|commands`, `skills/` do projeto e globais `~/.config/aoryu`, `~/.config/opencode`, `~/.claude`, `~/.agents/skills`; `install_from_path()` para instalar skill local (arquivo/dir).
+- `crates/aoryu-core/src/plugins.rs`: `discover_external_plugins()` lista plugins Claude (`.claude-plugin/plugin.json`) e OpenCode (`.opencode/plugins`, `opencode.json` plugin entries) além dos manifestos TOML AORYU.
+- `crates/aoryu-cli/src/main.rs`: `/skills` e `/skill` no REPL usam o core (lista origem/kind/path, carrega compat, `install <caminho|dir>`).
+- `crates/aoryu-tui/src/commands.rs` + `crates/aoryu-tui/src/lib.rs`: comando `/plugins` na TUI; lista manifestos + plugins descobertos.
+- `crates/aoryu-core/src/aoryo_context.rs`: contexto atualizado com formatos/locais de skills e plugins.
+- Validação: `cargo check -p aoryu-core -p aoryu-tui` OK.
+- Limitações: plugins OpenCode JS/TS e plugins Claude são descobertos/listados (compat de formato), não executados dentro do runtime Rust; instalação remota git/npm não automatizada (instalação local por caminho/dir suportada).
+
+## 2026-12-27 - engine-rs: parser tool_call XML/JSON -> OpenAI tool_calls
+- crates/aoryu-serve: parse de <tool_call>{...}</tool_call> no texto do modelo para message.tool_calls + inish_reason=tool_calls (resposta não-stream).
+- Validação: cargo check -p aoryu-serve OK.
+- Limitações: sem streaming de tool_calls; sem parser para formatos nativos Mistral/Qwen/Kimi variados.
+
+## 2026-12-27 - engine-rs: schema OpenAI tools/tool_calls (serve)
+- crates/aoryu-serve: request/response aceita 	ools, 	ool_choice, 	ool_calls, 	ool_call_id, 
+ame; content aceita string/array; mensagens tool/tool_calls são injetadas no prompt textual; stream mantém delta compatível.
+- Validação: cargo check -p aoryu-serve -p aoryu-cli OK.
+- Limitações: sem parser real de <tool_call> gerado pelo modelo para 	ool_calls estruturado na resposta; sem Jinja real; sem execução de tools.
+
+## 2026-12-27 - engine-rs: rope scaling + HF config rope
+- crates/aoryu-runtime: ModelConfig.rope_scale adicionado; RoPE aplica escala linear (pos/rope_scale); GGUF lê 
+ope.scaling.factor; HF config.json lê 
+ope_scaling.factor e 
+ope_theta.
+- Validação: cargo check -p aoryu-runtime -p aoryu-cli OK.
+- Limitações: rope scaling linear apenas (sem yarn/ntk completo), sem sliding window, sem mapeamento MoE/MLA/Kimi/GPT-OSS.
+
+## 2026-12-27 - engine-rs: loader HF/safetensors (mínimo) para inferência
+- crates/aoryu-runtime: LlamaModel::load detecta diretório/.safetensors e tenta load_hf(...).
+- load_hf: lê config.json (llama/mistral-like), 	okenizer.json (vocab/merges/added_tokens), .safetensors (single/sharded index), mapeia pesos HF (model.layers.*, q/k/v/o, gate/up/down, norm) para o runtime existente.
+- safetensors parser usado na carga real (F32/F16/BF16).
+- Validação: cargo check -p aoryu-runtime -p aoryu-cli OK.
+- Limitações: sem mapeamento para MoE/MLA/SSM/GPT-OSS/Kimi; sem safetensors quantizados; tokenizer.json parcial (sem SentencePiece/Unigram completo); chat template ainda heurístico.
+
+## 2026-12-27 - engine-rs: chat template heurístico + safetensors reader/check
+- crates/aoryu-runtime: ormat_chat(...) seleciona ChatML ou Mistral [INST] por heurística do 	okenizer.chat_template (GGUF); modelo expõe chat_template().
+- crates/aoryu-gguf: novo safetensors.rs (SafetensorsFile mmap + header JSON + tensor lookup/bytes) exportado na lib.
+- crates/aoryu-cli: comando safetensors-check <path> [--tensors].
+- Servidor usa ormat_chat com template do modelo.
+- Validação: cargo check -p aoryu-serve -p aoryu-cli OK.
+- Limitações: sem loader de pesos safetensors para inferência (só inspeção), sem Jinja real, sem mapeamento HF config/tokenizer para rodar modelos GPT/Ministral/Kimi de ponta a ponta.
+
 ## 2026-12-27 - engine-rs: aoryu-serve (OpenAI compat + SSE) + CLI serve
 - Novo crate engine-rs/crates/aoryu-serve: API OpenAI-compat mínima (/health, /v1/health, /v1/models, /v1/chat/completions) com SSE (stream=true) e resposta não-stream; usa generate_stream do runtime.
 - crates/aoryu-runtime: helper ormat_chatml(...), ChatMessage, getters rch/n_ctx/bos/eos no modelo.
@@ -10,8 +54,11 @@
 - Mapeado engine/ (C++) vs engine-rs/ (Rust): C++ tem Nemochonk/Inkling2/Hy4Flash/Qwen35 com GGUF/safetensors, tokenizers, chat/tool parsing, OpenAI HTTP+SSE (nemochonk), batching/slots, KV modes, quant, CUDA/HIP/SYCL/Metal; engine-rs tinha só GGUF v3 + runtime CPU referência (llama/qwen2/gemma básico) sem serve/streaming/safetensors/templates.
 - Criado engine-rs/PORTING_PLAN.md com gaps/prioridades e slice inicial.
 - Criados agentes de trabalho em .opencode/agents/: engine-rs-architect.md, engine-rs-runtime.md, engine-rs-serve.md.
-- Runtime (crates/aoryu-runtime/src/lib.rs): GenParams ganhou min_p, epeat_penalty, epeat_last_n, stop_token_ids; sampling com repeat penalty + min_p; novo generate_stream(...) com callback por token; generate(...) delega para stream.
-- CLI (crates/aoryu-cli/src/main.rs): flags --min-p e --repeat-penalty no un; wiring para GenParams.
+- Runtime (crates/aoryu-runtime/src/lib.rs): GenParams ganhou min_p, 
+epeat_penalty, 
+epeat_last_n, stop_token_ids; sampling com repeat penalty + min_p; novo generate_stream(...) com callback por token; generate(...) delega para stream.
+- CLI (crates/aoryu-cli/src/main.rs): flags --min-p e --repeat-penalty no 
+un; wiring para GenParams.
 - Validação: cargo check -p aoryu-runtime -p aoryu-cli em engine-rs/ OK (warnings pré-existentes/unused).
 - Limitações: sem servidor HTTP/SSE ainda, sem safetensors, sem chat template GGUF/Jinja completo, sem batching/paged KV/MoE/SSM/vision; parity de arquiteturas modernas (Mistral/Ministral/Kimi/Qwen3.5-MoE) pendente.
 
@@ -108,13 +155,20 @@
 
 ## 2026-12-27 - engine-rs: tokenizer BPE + chatml + mais modelos validados
 - Tokenizer: BPE com merges (GPT-2/Qwen) e decode UTF-8 corrigido (acentos/bytes). Melhora prompts e saída.
-- CLI: un ganhou --chatml, --system, -i/--interactive e 	okenize.
+- CLI: 
+un ganhou --chatml, --system, -i/--interactive e 	okenize.
 - Testes adicionais (rodaram): qwen2.5-0.5b-q6_k (OK, "Brasília"), aoryu-text-1b-q4_k_m (OK, executou), aoryu-qwen-1_5b-v0.1-f16 (OK, chatml "capital of France" -> "Paris").
 - Ainda faltando para "qualquer modelo": outras arquiteturas (qwen3/gemma/etc), chat template automático por modelo, paridade de logits, backend GPU/serving.
 
 ## 2026-12-27 - engine-rs: load+forward qwen35 (híbrido SSM/DeltaNet) mínimo
 - engine-rs agora carrega qwen35 (híbrido SSM/DeltaNet + blocos attention full) e executa forward sem panic.
 - Modelo testado: C:\Users\Admin\.config\aoryu\models\Qwen3.5-9B-abliterated-Q4_K_M.gguf (arch qwen35, 32 camadas, 4096 embd, 16/4 heads, vocab 248320).
-- Resultado: un ... -p "Hello" -n 1 --temp 0 --ctx 64 => carregou 32/32 camadas, model loaded. generating..., gerou 1 token (saída não coerente ainda).
+- Resultado: 
+un ... -p "Hello" -n 1 --temp 0 --ctx 64 => carregou 32/32 camadas, model loaded. generating..., gerou 1 token (saída não coerente ainda).
 - Implementado: loader híbrido (attn_qkv/attn_gate/ssm_* + attn_q/k/v/o), Q5_K dequant, Tensor raw+mmap-friendly, rms_norm tolerante por chunk, forward SSM/DeltaNet mínimo (conv1d+delta rule+gated norm) e atenção full com dims por peso.
 - Limitações: forward qwen35 é aproximado (não validado contra referência C++); saída incoerente; lento em CPU; sem CUDA/DLSS (DLSS não se aplica a LLM); sem KV/estado SSM otimizado.
+
+## 2026-12-27 - engine-rs: serve+cuda stub
+- oryu-serve já existe: /health, /v1/models, /v1/chat/completions (SSE/stream).
+- Adicionado crate engine-rs/crates/aoryu-backend-cuda (stub CUDA 13, is_available=false).
+- Pendente real: kernels CUDA, batching/paged KV, paridade qwen35, MoE/Mamba/vision.

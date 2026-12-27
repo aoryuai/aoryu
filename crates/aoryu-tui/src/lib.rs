@@ -1299,10 +1299,26 @@ Enter/Esc para fechar.".to_string() } else { msg }, lvl);
                     "web_fetch", "git_status", "git_diff", "apply_patch", "memory_read", "memory_write",
                     "agent_run", "agent_team (CLI)", "skydive (CLI/desktop)",
                 ];
-                let mut lines = vec!["Ferramentas dispon?veis (built-ins/CLI):".to_string()];
+                let mut lines = vec!["Ferramentas disponíveis (built-ins/CLI):".to_string()];
                 for t in tools { lines.push(format!("- {t}")); }
-                lines.push("Dica: no daemon/web veja tamb?m /agent/runs e skills.".into());
+                lines.push("Dica: no daemon/web veja também /agent/runs e skills.".into());
                 self.push_message(Author::System, lines.join("\n"));
+            }
+            "/plugins" => {
+                let manifests = aoryu_core::plugins::list_manifests();
+                let discovered = aoryu_core::plugins::discover_external_plugins();
+                if manifests.is_empty() && discovered.is_empty() {
+                    self.push_message(Author::System, "Nenhum plugin encontrado. Suporta: AORYU (plugin.toml), Claude (.claude-plugin/plugin.json), OpenCode (opencode.json plugins/dirs).".to_string());
+                } else {
+                    let mut lines = vec![format!("Plugins ({} manifestos, {} descobertos):", manifests.len(), discovered.len())];
+                    for (p, m) in &manifests {
+                        lines.push(format!("  - {} v{} [{}] {}", m.plugin.name, m.plugin.version, m.plugin.kind, p.display()));
+                    }
+                    for d in &discovered {
+                        lines.push(format!("  - {} [{}] {}", d.name, d.kind, d.path.display()));
+                    }
+                    self.push_message(Author::System, lines.join("\n"));
+                }
             }
             "/sessions" => {
                 match aoryu_core::session::list() {

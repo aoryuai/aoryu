@@ -165,10 +165,16 @@ Possui motor nativo (aoryu-engine) que gera texto de GGUF sem llama.cpp, suporta
 Agentes built-in: master-orchestrator, architect, developer, code-reviewer, debugger, researcher, tester, optimizer
 
 ### Como carregar uma skill
-1. Criar arquivo `.md` com instruÃ§Ãµes em `%LOCALAPPDATA%\aoryu\skills\` (global) ou `.aoryu/skills/` (por projeto)
-2. Listar skills: `/skills`
-3. Ativar skill: `/skill <nome>` (ex: `/skill rust`)
-4. Desativar: `/skills off`
+1. Formatos aceitos (sem modificar nada): AORYU (`<dir>/<nome>.md`), OpenCode/Claude (`<dir>/<nome>/SKILL.md` com frontmatter name/description), comandos `.md` em `commands/`.
+2. Locais auto-detectados: `.aoryu/skills`, `.opencode/skills`, `.claude/skills`, `skills/` (projeto) e `~/.config/aoryu/skills`, `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` (global).
+3. Listar: `/skills` (mostra skills/commands + origem).
+4. Ativar: `/skill <nome>` (ou `/skills <nome>` na TUI). Desativar: `/skills off`.
+5. Instalar local: `/skill install <caminho|dir>` ou `/skills install <caminho|dir>` (copia para `~/.config/aoryu/skills`).
+
+### Plugins
+- AORYU: manifestos TOML (`plugin.toml`) em `~/.config/aoryu/plugins` e `./plugins` (`aoryu plugins list|validate`).
+- Compat descoberta (listagem): Claude Code (`.claude/plugins/*/.claude-plugin/plugin.json`) e OpenCode (`.opencode/plugins/*`, entradas `plugin` em `opencode.json`).
+- TUI: `/plugins` lista manifestos + plugins descobertos.
 
 ### Frameworks TUI (slash commands)
 - `/react`, `/django`, `/flask`, `/express`, `/angular`, `/vue`, `/spring`, `/rails`, `/laravel`, `/dotnet`, `/go`, `/flutter`, `/kubernetes`, `/terraform`, `/ansible`, `/redis`, `/postgres`, `/mysql`, `/mongodb` â€” Ferramentas de frameworks e infraestrutura disponiveis no TUI.
