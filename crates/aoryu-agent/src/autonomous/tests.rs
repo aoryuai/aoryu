@@ -106,4 +106,14 @@ mod tests {
         assert!(!ok);
         assert!(issues.iter().any(|i| i.contains("limite")));
     }
+
+
+    #[test]
+    fn failed_can_be_requeued() {
+        let mut t = MissionTask::new("m", "build", "developer", "m");
+        t.transition(TaskState::Planning, "p").unwrap();
+        t.transition(TaskState::Executing, "e").unwrap();
+        t.transition(TaskState::Failed, "err").unwrap();
+        assert!(t.transition(TaskState::Queued, "retry").is_ok());
+    }
 }
