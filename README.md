@@ -41,6 +41,15 @@ Workspace Cargo com crates focados: `aoryu-core` (tipos/config/sysinfo), `aoryu-
 
 **Regra fundamental:** adicionar um provedor novo não altera o núcleo — basta uma entrada no registry (ou um TOML em `provider-registry/custom/`) e, para executar, um adaptador de protocolo.
 
+
+
+## Autonomous Execution Engine (fase inicial)
+
+- `crates/aoryu-agent/src/autonomous/*`: `MissionTask` (state machine), `task_store` JSON atômico (`~/.config/aoryu/autonomous-tasks/`), completion gate, orchestrator com continuação/retry/resume.
+- Loop: guard anti-parada prematura no no-tool-call (build/debug) em `crates/aoryu-agent/src/loop.rs`.
+- CLI: `aoryu task create|list|show|pause|cancel|verify [--run-checks]|resume|run`.
+- Daemon: `GET/POST /api/autonomous/tasks`, `GET /api/autonomous/tasks/{id}`, `POST /api/autonomous/tasks/{id}/pause|cancel|verify|resume`.
+- TUI: `/tasks` mostra fila ativa e aponta tasks persistentes.
 ## Documentação
 
 - [`docs/architecture.md`](docs/architecture.md) — arquitetura e decisões

@@ -45,6 +45,15 @@ AGENT/CLI → MODEL ROUTER (política/regra) → API GATEWAY (conta+credencial)
 - **Sem crates vazios**: cada crate do workspace tem código real e testes.
 - **Windows-first, portátil**: caminhos via `dirs`, processos via `Command` com flags Windows quando aplicável, GPU via `nvidia-smi`.
 
+
+
+## Autonomous Execution Engine (fase inicial)
+
+- **State machine**: `queued -> planning -> executing -> verifying -> (completed|recovering|paused|blocked|failed|cancelled)` com transições validadas/persistidas.
+- **Persistência**: `aoryu-agent/src/autonomous/task_store.rs` (JSON atômico, `~/.config/aoryu/autonomous-tasks/`).
+- **Completion gate**: `completion.rs` bloqueia conclusão com critério pendente/erro/limite de etapas.
+- **Orchestrator**: `orchestrator.rs` continua/retry/resume e grava eventos/checkpoints.
+- **Integrações**: CLI `aoryu task ...`, daemon `/api/autonomous/tasks/*`, TUI `/tasks` (ponte), loop guard anti-parada prematura.
 ## Segurança (resumo)
 
 Workspace sandbox com proteção anti-traversal (componentes `..`/absolutos e canonicalização do pai), aprovação para ferramentas destrutivas, bloqueio de comandos óbvios de destruição em massa, sanitização de logs/erros, daemon loopback-only por padrão e telemetria sem segredos. Detalhes em `docs/provider-system.md` e no código de `aoryu-agent/src/tools.rs`.
