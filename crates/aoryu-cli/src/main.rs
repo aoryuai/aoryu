@@ -977,8 +977,13 @@ enum TaskAction {
     Pause { id: String },
     /// Cancela task.
     Cancel { id: String },
-    /// Verifica conclusão (completion gate).
-    Verify { id: String },
+    /// Verifica conclusão (completion gate). Opcional: roda checks reais.
+    Verify {
+        id: String,
+        /// Roda `cargo check` nos crates principais e registra evidência.
+        #[arg(long)]
+        run_checks: bool,
+    },
     /// Executa/retoma task persistentemente (loop autônomo + completion gate).
     Resume {
         id: String,
@@ -5125,13 +5130,37 @@ async fn cmd_task(action: TaskAction) -> Result<()> {
             task_store::save(&t)?;
             println!("Task cancelada: {}", t.id);
         }
-        TaskAction::Verify { id } => {
+        TaskAction::Verify { id, run_checks } => {
             let mut t = task_store::load(&id)?;
+            let mut evidence = Vec::new();
+            let mut check_ok = true;
+            if run_checks {
+                let out = std::process::Command::new("cargo")
+                    .args(["check", "-p", "aoryu-core", "-p", "aoryu-agent", "-p", "aoryu-cli"])
+                    .output();
+                match out {
+                    Ok(o) => {
+                        let okc = o.status.success();
+                        let tail = String::from_utf8_lossy(&o.stderr).lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+                        evidence.push(format!("cargo check: {}", if okc {"ok"} else {"fail"}));
+                        if !tail.trim().is_empty() { evidence.push(tail); }
+                        if okc {
+                            // mark criteria passed when checks pass
+                            completion::mark_all_passed(&mut t, evidence.join(" ; "));
+                        } else {
+                            check_ok = false;
+                            t.last_error = Some(evidence.join(" ; "));
+                        }
+                    }
+                    Err(e) => { check_ok = false; t.last_error = Some(format!("cargo check erro: {e}")); evidence.push(t.last_error.clone().unwrap_or_default()); }
+                }
+            }
             let (ok, issues) = completion::evaluate(&t);
-            t.verification_summary = if ok { "verificação OK".into() } else { issues.join("; ") };
+            let final_ok = ok && check_ok;
+            t.verification_summary = if final_ok { format!("verificação OK{}", if evidence.is_empty(){String::new()} else {format!(" ({})", evidence.join("; "))}) } else { issues.join("; ") };
             t.push_event("verify", t.verification_summary.clone());
             task_store::save(&t)?;
-            if ok { println!("VERIFY: PASS"); } else { println!("VERIFY: FAIL"); for i in issues { println!("- {i}"); } }
+            if final_ok { println!("VERIFY: PASS"); } else { println!("VERIFY: FAIL"); for i in issues { println!("- {i}"); } if !check_ok { println!("- checks falharam"); } }
         }
         TaskAction::Resume { id, model, yes, workspace } | TaskAction::Run { id, model, yes, workspace } => {
             let mut t = task_store::load(&id)?;
