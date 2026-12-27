@@ -1,0 +1,13 @@
+[package]
+name = "aoryu-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aoryu-types.workspace = true
+aoryu-gguf.workspace = true
+thiserror.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true

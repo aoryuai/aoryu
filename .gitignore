@@ -1,4 +1,4 @@
-# Rust build output
+﻿# Rust build output
 /target/
 
 # Distribution / packaged artifacts
@@ -57,5 +57,4 @@ aoryu-train/runs/
 # Web backup
 web/src_backup/
 
-# WIP (não publicar por enquanto)
-engine-rs/
+# WIP (nÃ£o publicar por enquanto)

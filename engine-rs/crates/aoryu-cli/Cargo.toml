@@ -1,0 +1,20 @@
+[package]
+name = "aoryu-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "aoryu-engine-rs"
+path = "src/main.rs"
+
+[dependencies]
+aoryu-types.workspace = true
+aoryu-gguf.workspace = true
+aoryu-runtime.workspace = true
+aoryu-serve.workspace = true
+clap.workspace = true
+env_logger.workspace = true
+log.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

@@ -1,0 +1,16 @@
+﻿[package]
+name = "aoryu-serve"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aoryu-runtime.workspace = true
+aoryu-types.workspace = true
+axum.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+uuid.workspace = true

@@ -1,0 +1,11 @@
+﻿/target
+**/*.rs.bk
+Cargo.lock
+.models/
+*.gguf
+dbg*.txt
+run*-err.txt
+run*-out.txt
+serve-*.txt
+err*.txt
+out*.txt
