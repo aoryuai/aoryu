@@ -164,6 +164,12 @@ pub fn api_router() -> Router<Arc<DaemonState>> {
         .route("/api/tasks/{id}", get(api_task_get).patch(api_task_patch).delete(api_task_delete))
         .route("/api/tasks/{id}/run", post(api_task_run))
         .route("/api/tasks/{id}/stop", post(api_task_stop))
+        .route("/api/autonomous/tasks", get(api_autonomous_tasks).post(api_autonomous_task_create))
+        .route("/api/autonomous/tasks/{id}", get(api_autonomous_task_get))
+        .route("/api/autonomous/tasks/{id}/pause", post(api_autonomous_task_pause))
+        .route("/api/autonomous/tasks/{id}/cancel", post(api_autonomous_task_cancel))
+        .route("/api/autonomous/tasks/{id}/verify", post(api_autonomous_task_verify))
+        .route("/api/autonomous/tasks/{id}/resume", post(api_autonomous_task_resume))
         // --- skills ---
         .route("/api/skills", get(api_skills).post(api_skills_create))
         .route("/api/skills/{id}", axum::routing::patch(api_skills_patch).delete(api_skills_delete))
@@ -1273,6 +1279,77 @@ pub async fn api_task_stop(State(state): State<Arc<DaemonState>>, headers: Heade
         return ok(out);
     }
     err(404, "tarefa nao encontrada")
+}
+
+pub async fn api_autonomous_tasks(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    match aoryu_agent::autonomous::task_store::list() {
+        Ok(tasks) => ok(json!({"tasks": tasks})),
+        Err(e) => err(500, &format!("{e}")),
+    }
+}
+pub async fn api_autonomous_task_create(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    let mission = body.get("mission").or_else(|| body.get("prompt")).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if mission.is_empty() { return err(400, "informe mission"); }
+    let mode = body.get("mode").and_then(|v| v.as_str()).unwrap_or("build").to_string();
+    let agent = body.get("agent").and_then(|v| v.as_str()).unwrap_or("developer").to_string();
+    let model = body.get("model").and_then(|v| v.as_str()).unwrap_or("default").to_string();
+    let mut task = aoryu_agent::autonomous::MissionTask::new(mission, mode, agent, model);
+    task.push_event("created", "task criada via daemon");
+    if let Err(e) = aoryu_agent::autonomous::task_store::save(&task) { return err(500, &format!("{e}")); }
+    ok(json!({"task": task}))
+}
+pub async fn api_autonomous_task_get(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    match aoryu_agent::autonomous::task_store::load(&id) {
+        Ok(task) => ok(json!({"task": task})),
+        Err(e) => err(404, &format!("{e}")),
+    }
+}
+pub async fn api_autonomous_task_pause(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    match aoryu_agent::autonomous::task_store::load(&id) {
+        Ok(mut t) => {
+            if !t.state.is_terminal() { t.state = aoryu_agent::autonomous::TaskState::Paused; t.push_event("pause","pausada via daemon"); let _ = aoryu_agent::autonomous::task_store::save(&t); }
+            ok(json!({"task": t}))
+        }
+        Err(e) => err(404, &format!("{e}")),
+    }
+}
+pub async fn api_autonomous_task_cancel(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    match aoryu_agent::autonomous::task_store::load(&id) {
+        Ok(mut t) => { t.state = aoryu_agent::autonomous::TaskState::Cancelled; t.push_event("cancel","cancelada via daemon"); let _ = aoryu_agent::autonomous::task_store::save(&t); ok(json!({"task": t})) }
+        Err(e) => err(404, &format!("{e}")),
+    }
+}
+pub async fn api_autonomous_task_verify(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    match aoryu_agent::autonomous::task_store::load(&id) {
+        Ok(mut t) => {
+            let (okv, issues) = aoryu_agent::autonomous::completion::evaluate(&t);
+            t.verification_summary = if okv { "ok".into() } else { issues.join("; ") };
+            t.push_event("verify", t.verification_summary.clone());
+            let _ = aoryu_agent::autonomous::task_store::save(&t);
+            ok(json!({"ok": okv, "issues": issues, "task": t}))
+        }
+        Err(e) => err(404, &format!("{e}")),
+    }
+}
+
+pub async fn api_autonomous_task_resume(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    match aoryu_agent::autonomous::task_store::load(&id) {
+        Ok(mut t) => {
+            if t.state.is_terminal() { return ok(json!({"task": t, "resumed": false, "reason":"terminal"})); }
+            t.state = aoryu_agent::autonomous::TaskState::Queued;
+            t.push_event("resume", "retomada solicitada via daemon");
+            let _ = aoryu_agent::autonomous::task_store::save(&t);
+            ok(json!({"task": t, "resumed": true}))
+        }
+        Err(e) => err(404, &format!("{e}")),
+    }
 }
 
 pub async fn api_task_run(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {

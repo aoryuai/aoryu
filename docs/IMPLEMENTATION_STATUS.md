@@ -207,3 +207,13 @@ un ... -p "Hello" -n 1 --temp 0 --ctx 64 => carregou 32/32 camadas, model loaded
 - oryu-serve já existe: /health, /v1/models, /v1/chat/completions (SSE/stream).
 - Adicionado crate engine-rs/crates/aoryu-backend-cuda (stub CUDA 13, is_available=false).
 - Pendente real: kernels CUDA, batching/paged KV, paridade qwen35, MoE/Mamba/vision.
+
+## 2026-12-27 - engine-rs: GGUF MoE metadata + compile repair
+
+- engine-rs/crates/aoryu-runtime/src/lib.rs
+  - Reparo de compilação: inicializadores ModelConfig/Layer/LlamaModel alinhados com campos Gemma4 existentes no arquivo (defaults seguros).
+  - GGUF load: lê expert_count e expert_used_count para ModelConfig.n_experts/n_experts_used (base de metadados MoE; sem forward MoE ainda).
+- Validação:
+  - cd engine-rs; cargo check -p aoryu-runtime -p aoryu-serve -p aoryu-cli OK (warnings).
+- Limitações:
+  - Sem forward MoE/Mixtral/Qwen-MoE real; sem Qwen35 SSM/DeltaNet; sem CUDA kernels reais; sem paged-KV integrado no forward; sem batching de kernel real; cobertura de famílias ainda parcial.
