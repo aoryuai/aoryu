@@ -360,8 +360,7 @@ pub async fn run_agent_loop(
         .collect();
     let tools_list = allowed.join(", ");
     let dynamic_context = format!(
-        "## CONTEXTO DE EXECUCAO (dinamico)\n- Data/hora local: {now}\n- OS: {os} ({arch})\n- Workspace/sandbox: {workspace}\n- CWD: {cwd}\n- Home: {home}\n- Data dir: {data_dir}\n- Config dir: {config_dir}\n- Config file: {config_file}\n- Memoria global: {memory_file}\n- Modelo: {model_id}\n- Agente: {} ({})\n- Modo: {}\n- Ferramentas permitidas: {tools_list}\n- Aprovacao destrutiva: {}\n- Rede externa nas tools: {}\n\n## COMANDOS/INTERFACES DISPONIVEIS\n- REPL: /connect /models /model /providers /agent /mode /tools /yes /session /status /new /reset /compact /sessions /use /history /rename /fork /export /import /diff /init /memory (/memory clear) /remember /skills /skill /mcp /monitor /appconnect /copy /last /paste /file /thinking /clear /quit\n- CLI: aoryu chat|status|doctor|init|config|models|providers|accounts|agent|sessions|tools|mcp|daemon|plugins|usage|logs|engines|engine|connect|launch|monitor\n- Daemon/Web: aoryu daemon start -> http://127.0.0.1:8089 (API + web UI). Endpoints: /health /status /providers /models /agents /sessions /memory /config /chat /chat/stream /agent/run /agent/run/stream /agent/team /agent/plan. Multi-agente: time/swarm em paralelo (`/agent/team`) e plano com dependencias (`/agent/plan`); agentes custom em config_dir/agents/*.toml. Compat Aoryu/OpenAI/Anthropic (raiz e /aoryu): /v1/models /v1/chat/completions /v1/completions /v1/responses /v1/messages /v1/status /props /slots /metrics /mcp /api/requests /load /unload. Web React em /, web estilo Aoryu em /aoryu/ (+ /aoryu/web/monitor.html). Apps externos: aoryu connect <opencode|codex|claude-code|omp|pi|hermes|openclaw> [--write|--check]\n- Colar texto grande no console: detectado automaticamente (vira anexo temp) ou /paste ... /end ou /file <caminho>\n\n## REGRAS OPERACIONAIS\n- Prefira agir com ferramentas em vez de so descrever.\n- Leia antes de editar; edite com precisao; valide quando possivel.\n- Nao invente saida de comando/ferramenta.\n- Para lembrar algo permanentemente, use remember.\n- Respeite sandbox do workspace e aprovacao de acoes destrutivas.
-- REGRA OBRIGATORIA: ao construir/implementar/corrigir qualquer coisa no AORYU, atualize contexto e documentacao (docs/IMPLEMENTATION_STATUS.md, docs relevantes, aoryo_context/default_context, help do REPL/CLI, tools) para o AORYU se manter esperto.",
+        "## CONTEXTO DE EXECUCAO (dinamico)\n- Data/hora local: {now}\n- OS: {os} ({arch})\n- Workspace/sandbox: {workspace}\n- CWD: {cwd}\n- Home: {home}\n- Data dir: {data_dir}\n- Config dir: {config_dir}\n- Config file: {config_file}\n- Memoria global: {memory_file}\n- Modelo: {model_id}\n- Agente: {} ({})\n- Modo: {}\n- Ferramentas permitidas: {tools_list}\n- Aprovacao destrutiva: {}\n- Rede externa nas tools: {}\n\n## COMANDOS/INTERFACES DISPONIVEIS\n- REPL: /connect /models /model /providers /agent /mode /tools /yes /session /status /new /reset /compact /sessions /use /history /rename /fork /export /import /diff /init /memory (/memory clear) /remember /skills /skill /mcp /monitor /appconnect /copy /last /paste /file /thinking /clear /quit\n- CLI: aoryu chat|status|doctor|init|config|models|providers|accounts|agent|sessions|tools|mcp|daemon|plugins|usage|logs|engines|engine|connect|launch|monitor|task\n- Daemon/Web: aoryu daemon start -> http://127.0.0.1:8089 (API + web UI). Endpoints: /health /status /providers /models /agents /sessions /memory /config /chat /chat/stream /agent/run /agent/run/stream /agent/team /agent/plan. Multi-agente: time/swarm em paralelo (`/agent/team`) e plano com dependencias (`/agent/plan`); agentes custom em config_dir/agents/*.toml. Compat Aoryu/OpenAI/Anthropic (raiz e /aoryu): /v1/models /v1/chat/completions /v1/completions /v1/responses /v1/messages /v1/status /props /slots /metrics /mcp /api/requests /load /unload. Web React em /, web estilo Aoryu em /aoryu/ (+ /aoryu/web/monitor.html). Apps externos: aoryu connect <opencode|codex|claude-code|omp|pi|hermes|openclaw> [--write|--check]\n- Colar texto grande no console: detectado automaticamente (vira anexo temp) ou /paste ... /end ou /file <caminho>\n\n## REGRAS OPERACIONAIS\n- Prefira agir com ferramentas em vez de so descrever.\n- Leia antes de editar; edite com precisao; valide quando possivel.\n- Nao invente saida de comando/ferramenta.\n- Para lembrar algo permanentemente, use remember.\n- Respeite sandbox do workspace e aprovacao de acoes destrutivas.\n- REGRA OBRIGATORIA: ao construir/implementar/corrigir qualquer coisa no AORYU, atualize contexto e documentacao (docs/IMPLEMENTATION_STATUS.md, docs relevantes, aoryo_context/default_context, help do REPL/CLI, tools) para o AORYU se manter esperto.",
         profile.id, profile.name, mode.as_str(),
         tool_ctx.approval_required,
         tool_ctx.allow_external_network
@@ -376,6 +375,7 @@ pub async fn run_agent_loop(
         dynamic_context,
         mode.instruction()
     );
+    let system_chars = system.chars().count();
 
     let mut history: Vec<ChatMessage> = vec![ChatMessage::system(system)];
     history.extend(prior);
@@ -420,12 +420,12 @@ pub async fn run_agent_loop(
             return Err(AoryuError::Cancelled);
         }
         // Monitor and trim context size to prevent truncation
-        let current_chars: usize = history.iter().map(|m| m.content.chars().count()).sum::<usize>() + system.chars().count();
+        let current_chars: usize = history.iter().map(|m| m.content.chars().count()).sum::<usize>();
         if current_chars > max_context_chars {
             // Trim history: keep system prompt + last N messages that fit
             let mut new_history = Vec::new();
             new_history.push(history[0].clone()); // Keep system prompt
-            let mut remaining = max_context_chars - system.chars().count();
+            let mut remaining = max_context_chars.saturating_sub(system_chars);
             for msg in history.iter().skip(1) {
                 if msg.content.chars().count() <= remaining {
                     new_history.push(msg.clone());
@@ -438,7 +438,7 @@ pub async fn run_agent_loop(
             eprintln!("[contexto truncado: {current_chars} -> {} chars, historia resumida]", remaining);
         }
         chars_count = history.iter().map(|m| m.content.chars().count()).sum::<usize>();
-        let mut req = ChatRequest::new(model_id, history.clone());",
+        let mut req = ChatRequest::new(model_id, history.clone());
         req.tools = tools.clone();
         // thinking/reasoning mode (AORYU_THINKING_MODE=off|default|low|high|max)
         match std::env::var("AORYU_THINKING_MODE").unwrap_or_else(|_| "default".into()).to_ascii_lowercase().as_str() {

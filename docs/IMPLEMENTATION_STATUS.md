@@ -1,3 +1,37 @@
+## 2026-12-27 - Autonomous Execution Engine (fase inicial)
+
+- `crates/aoryu-agent/src/autonomous/*`: novo subsistema (task state machine, task_store JSON atômico, completion gate, orchestrator com continuação/retry/resume básico).
+- `crates/aoryu-agent/src/loop.rs`: corrigido bloco corrompido (dynamic_context/req) que quebrava compilação; loop permanece base de execução.
+- CLI: `aoryu task create|list|show|pause|cancel|verify|resume` (persistência em `~/.config/aoryu/autonomous-tasks/`).
+- Verificação: `cargo check -p aoryu-agent -p aoryu-cli` OK; `cargo test -p aoryu-agent autonomous --lib` => 5 passed.
+- Limitações: integração TUI/dashboard/daemon events e execução autônoma completa no `task resume` CLI ainda parcial; recovery/verification avançados (build/test runner automático por critério) e scheduler multi-agent ainda não completos.
+
+## 2026-12-27 - engine-rs: stepwise decode + round-robin token batching (básico)
+- crates/aoryu-runtime: InferenceSession (prefill + step() decode por token) adicionado.
+- crates/aoryu-serve: worker faz round-robin de tokens entre sessões ativas (interleaving/token batching básico entre requests), mantendo API OpenAI.
+- Validação: cargo check -p aoryu-serve OK.
+- Limitações: não é batched matmul/GPU; cada sessão ainda tem seu KV/forward separado; sem paged KV real no forward; sem cancel/preemption avançada.
+
+## 2026-12-27 - engine-rs: estabilização após scaffolds (compila)
+- Removido bloco quebrado de generate_batch parcialmente inserido (não compilava; não era token-batching real).
+- Mantidos scaffolds compiláveis: paged_kv (tipos/allocator/scheduler) e oryu-cuda (API/feature).
+- Runtime/serve/cli voltaram a compilar.
+- Validação: cargo check -p aoryu-cuda -p aoryu-runtime -p aoryu-serve -p aoryu-cli OK.
+- Estado honesto: Qwen35 parity real, CUDA kernels reais, paged KV em forward, token-level batching real, MoE/Mamba/vision e cobertura ampla **ainda não entregues**.
+
+## 2026-12-27 - engine-rs: serve worker queue (base p/ batching)
+- crates/aoryu-serve: requests entram em fila (mpsc) e worker dedicado roda inferência sequencialmente (base para batching contínuo/token batching futuro); API OpenAI mantida.
+- Corrigido uso do chat_template no handler.
+- Validação: cargo check -p aoryu-serve OK.
+- Limitações: sem batching real de tokens entre requisições; sem paged KV em uso; sem cancelamento.
+
+## 2026-12-27 - engine-rs: scaffolds (paged KV / CUDA / batching) — sem paridade real
+- crates/aoryu-runtime/src/paged_kv.rs: estruturas BlockAllocator, PagedKv, SeqState, BatchScheduler (scaffold; não integrado ao forward).
+- Runtime mantém cache linear funcional; integração paged KV foi deixada como fallback seguro para não quebrar inferência.
+- Novo crate crates/aoryu-cuda: scaffold de backend CUDA (feature cuda, sem kernels/FFI reais).
+- Validação: cargo check -p aoryu-cuda -p aoryu-runtime -p aoryu-serve -p aoryu-cli OK.
+- Limitações explícitas (não implementado): kernels CUDA reais, batching/token scheduler integrado, KV paginado em uso real, MoE routing, Mamba/SSM-DeltaNet Qwen35/Kimi, vision/mmproj, cobertura ampla de arquiteturas.
+
 ## 2026-12-27 - Skills/plugins compat OpenCode + Claude Code (TUI/CLI/core)
 
 - `crates/aoryu-core/src/skills.rs`: loader compatível com formatos AORYU (`<nome>.md`), OpenCode/Claude (`<nome>/SKILL.md` com frontmatter name/description) e comandos `.md`; descoberta em `.aoryu/.opencode/.claude/skills|commands`, `skills/` do projeto e globais `~/.config/aoryu`, `~/.config/opencode`, `~/.claude`, `~/.agents/skills`; `install_from_path()` para instalar skill local (arquivo/dir).

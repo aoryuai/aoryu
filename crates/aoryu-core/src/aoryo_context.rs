@@ -171,6 +171,12 @@ Agentes built-in: master-orchestrator, architect, developer, code-reviewer, debu
 4. Ativar: `/skill <nome>` (ou `/skills <nome>` na TUI). Desativar: `/skills off`.
 5. Instalar local: `/skill install <caminho|dir>` ou `/skills install <caminho|dir>` (copia para `~/.config/aoryu/skills`).
 
+### Tarefas persistentes/autônomas
+- Engine: `crates/aoryu-agent/src/autonomous/*` (MissionTask + state machine + task_store JSON atômico + completion gate + orchestrator continue/retry/resume).
+- CLI: `aoryu task create <missão> [--mode build] [--agent developer] [--model ...]`, `aoryu task list|show|pause|cancel|verify|resume <id>`.
+- Estado salvo em `~/.config/aoryu/autonomous-tasks/`.
+- Regra: tarefa só completa com critérios verificados (completion gate); limite/erro gera pause/fail com checkpoint.
+
 ### Plugins
 - AORYU: manifestos TOML (`plugin.toml`) em `~/.config/aoryu/plugins` e `./plugins` (`aoryu plugins list|validate`).
 - Compat descoberta (listagem): Claude Code (`.claude/plugins/*/.claude-plugin/plugin.json`) e OpenCode (`.opencode/plugins/*`, entradas `plugin` em `opencode.json`).

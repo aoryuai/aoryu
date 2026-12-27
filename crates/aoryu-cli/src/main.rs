@@ -244,6 +244,12 @@ enum Command {
         #[command(subcommand)]
         action: PluginsAction,
     },
+
+    /// Tarefas persistentes/autônomas (execution engine).
+    Task {
+        #[command(subcommand)]
+        action: TaskAction,
+    },
     /// Cliente MCP via stdio (Ã‚Â§17).
     Mcp {
         #[command(subcommand)]
@@ -948,6 +954,42 @@ enum PluginsAction {
 }
 
 #[derive(Subcommand, Debug)]
+enum TaskAction {
+    /// Cria uma task persistente autônoma.
+    Create {
+        /// Missão/objetivo da task.
+        mission: String,
+        /// Modo (plan|build|debug|review).
+        #[arg(long, default_value = "build")]
+        mode: String,
+        /// Agente.
+        #[arg(long, default_value = "developer")]
+        agent: String,
+        /// Modelo (id ou provider/model).
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Lista tasks persistentes.
+    List,
+    /// Mostra uma task.
+    Show { id: String },
+    /// Marca task como pausada.
+    Pause { id: String },
+    /// Cancela task.
+    Cancel { id: String },
+    /// Verifica conclusão (completion gate).
+    Verify { id: String },
+    /// Retoma task (requeue + executa loop básico local).
+    Resume {
+        id: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 enum McpAction {
     /// Lista ferramentas de um servidor MCP (stdio).
     Tools {
@@ -1043,6 +1085,7 @@ async fn real_main() -> Result<()> {
         Some(Command::Update { action }) => cmd_update(action).await,
         Some(Command::Costs { local }) => cmd_costs(local),
         Some(Command::Plugins { action }) => cmd_plugins(action),
+        Some(Command::Task { action }) => cmd_task(action).await,
         Some(Command::Mcp { action }) => cmd_mcp(action),
         Some(Command::Engines { action }) => cmd_engines(action).await,
         Some(Command::Engine { action }) => cmd_engine(action),
@@ -5028,6 +5071,65 @@ fn cmd_usage() -> Result<()> {
         }
     } else {
         println!("\nNenhum registro ainda. Rode `aoryu chat \"...\"` com um provedor conectado.");
+    }
+    Ok(())
+}
+
+async fn cmd_task(action: TaskAction) -> Result<()> {
+    use aoryu_agent::autonomous::{task_store, MissionTask, TaskState, completion};
+    match action {
+        TaskAction::Create { mission, mode, agent, model } => {
+            let model_id = model.unwrap_or_else(|| "default".into());
+            let mut task = MissionTask::new(mission, mode, agent, model_id);
+            task.push_event("created", "task criada via CLI");
+            task_store::save(&task)?;
+            println!("Task criada: {}", task.id);
+            println!("estado: {}", task.state.as_str());
+            println!("missão: {}", task.mission);
+        }
+        TaskAction::List => {
+            let tasks = task_store::list()?;
+            if tasks.is_empty() { println!("Nenhuma task persistente."); return Ok(()); }
+            for t in tasks {
+                println!("{}  {:<10}  attempts={}  {}", t.id, t.state.as_str(), t.attempts, t.mission.chars().take(80).collect::<String>());
+            }
+        }
+        TaskAction::Show { id } => {
+            let t = task_store::load(&id)?;
+            println!("{}", serde_json::to_string_pretty(&t).unwrap_or_default());
+        }
+        TaskAction::Pause { id } => {
+            let mut t = task_store::load(&id)?;
+            if t.state.is_terminal() { println!("Task já terminal: {}", t.state.as_str()); return Ok(()); }
+            t.state = TaskState::Paused;
+            t.push_event("pause", "pausada via CLI");
+            task_store::save(&t)?;
+            println!("Task pausada: {}", t.id);
+        }
+        TaskAction::Cancel { id } => {
+            let mut t = task_store::load(&id)?;
+            t.state = TaskState::Cancelled;
+            t.push_event("cancel", "cancelada via CLI");
+            task_store::save(&t)?;
+            println!("Task cancelada: {}", t.id);
+        }
+        TaskAction::Verify { id } => {
+            let mut t = task_store::load(&id)?;
+            let (ok, issues) = completion::evaluate(&t);
+            t.verification_summary = if ok { "verificação OK".into() } else { issues.join("; ") };
+            t.push_event("verify", t.verification_summary.clone());
+            task_store::save(&t)?;
+            if ok { println!("VERIFY: PASS"); } else { println!("VERIFY: FAIL"); for i in issues { println!("- {i}"); } }
+        }
+        TaskAction::Resume { id, model: _, yes: _ } => {
+            let mut t = task_store::load(&id)?;
+            if t.state.is_terminal() { println!("Task terminal: {}", t.state.as_str()); return Ok(()); }
+            t.state = TaskState::Queued;
+            t.push_event("resume", "retomada solicitada via CLI (requeue)");
+            task_store::save(&t)?;
+            println!("Task re-enfileirada: {} (estado=queued)", t.id);
+            println!("Execução autônoma completa via CLI run ainda não ligada neste comando; use TUI/agent run para executar e depois `aoryu task verify`.");
+        }
     }
     Ok(())
 }
