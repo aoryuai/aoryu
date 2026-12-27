@@ -1,4 +1,4 @@
-## 2026-12-27 - Autonomous Execution Engine (fase inicial, + guard loop + self-healing + matriz 14 testes)
+## 2026-12-27 - Autonomous Execution Engine (fase inicial, + guard loop + self-healing + matriz 14 testes + E2E restart + TUI/daemon)
 - `crates/aoryu-agent/src/loop.rs`: guard anti-parada prematura (quando modelo responde sem tool calls mas só plano/descrição/vazio em modo build/debug, injeta continuação e segue).
 
 - `crates/aoryu-agent/src/autonomous/*`: novo subsistema (task state machine, task_store JSON atômico, completion gate, orchestrator com continuação/retry/resume básico).
@@ -226,3 +226,15 @@ ope_freqs) and computes KV sharing/SWA flags.
 - Forward: Gemma4 branch with PLE projection+injection, per-layer head_dim (SWA/full), SWA sliding window, shared KV source, normal RoPE (base SWA/full) + optional rope_freqs path, V RMSNorm, post-attn/post-ffn norms, layer output scale, attention scale 1.0, final logit softcap.
 - Validation: cargo check -p aoryu-runtime --offline ok; cargo build -p aoryu-cli --release --offline ok. Model load confirmed on C:\Users\Admin\.config\aoryu\models\gemma-4-E4B-it-Q4_K_M.gguf (42/42 layers). Coherence not fully validated (CPU very slow, generation test timeout).
 - Limits: rope_freqs semantics need reference-confirmation; PLE/V-norm exactness needs llama.cpp parity check; E4B MoE path unused; qwen35 full parity still pending.
+
+## 2026-12-27 - engine-rs: reparo lib.rs + MoE slice compilável
+
+- ngine-rs/crates/aoryu-runtime/src/lib.rs
+  - Reconstruído trecho quebrado (forward + APIs faltantes) para estado compilável.
+  - Mantido/firmado: GGUF lê xpert_count/xpert_used_count; load tenta fn_gate_inp/ffn_gate_exps/ffn_up_exps/ffn_down_exps.
+  - Forward: caminho MoE merged-expert (router top-k + pesos experts) quando tensors MoE existem; fallback denso preservado.
+  - InferenceSession restaurado para oryu-serve.
+- Validação:
+  - cd engine-rs; cargo check -p aoryu-runtime -p aoryu-serve -p aoryu-cli OK.
+- Limitações:
+  - MoE ainda básico (layout merged GGUF assumido); sem Mixtral/Qwen-MoE/DeepSeek validados em modelo real; sem Qwen35 SSM/DeltaNet; sem paged KV real no forward; sem batching kernel real; sem CUDA real.

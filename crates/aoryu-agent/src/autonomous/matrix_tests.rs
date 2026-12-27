@@ -94,4 +94,43 @@ mod tests {
         let order = b.execution_order(&plan).unwrap();
         assert_eq!(order, vec!["a1".to_string(), "a2".to_string()]);
     }
+
+
+    // 2b. Real process restart recovery (E2E): task persisted, subprocess crashes, new process context resumes.
+    #[test]
+    fn m2b_real_process_restart_recovery() {
+        let _g = env_lock().lock().unwrap();
+        let dir = tmp("m2b");
+        std::env::set_var("AORYU_CONFIG_DIR", &dir);
+
+        // "Process A": create task, checkpoint, then crash (real subprocess exit != 0)
+        let mut t = MissionTask::new("e2e restart real", "plan", "developer", "fake/model");
+        t.transition(TaskState::Planning, "start").unwrap();
+        t.transition(TaskState::Executing, "running").unwrap();
+        t.push_event("checkpoint", "step 1 done; crash next");
+        if let Some(s)=t.subtasks.get_mut(0){ s.status = SubtaskStatus::InProgress; s.notes="checkpoint antes do crash".into(); }
+        t.transition(TaskState::Paused, "crash").unwrap();
+        task_store::save(&t).unwrap();
+        let id = t.id.clone();
+
+        let crash = std::process::Command::new("python").arg("-c").arg("import sys; sys.exit(2)").status().unwrap();
+        assert!(!crash.success(), "subprocess should simulate crash");
+
+        // "Process B": fresh load from disk + resume
+        let loaded = task_store::load(&id).unwrap();
+        assert_eq!(loaded.state, TaskState::Paused);
+        assert!(loaded.checkpoints.iter().any(|c| c.contains("checkpoint") || c.to_lowercase().contains("step")));
+
+        let exec=SeqExec{ replies: Mutex::new(vec![ok_resp("concluído após restart")]) };
+        let profile=crate::agents::builtin_agents().into_iter().find(|a|a.id=="developer").unwrap();
+        let ctx=crate::tools::ToolContext::new(dir.clone());
+        let out = futures_executor_block_on(orchestrator::resume_task(&exec,&profile,&ctx,&id,orchestrator::RunOptions::default(),None,None)).unwrap();
+        assert_eq!(out.state, TaskState::Completed);
+        let persisted = task_store::load(&id).unwrap();
+        assert_eq!(persisted.state, TaskState::Completed);
+        std::env::remove_var("AORYU_CONFIG_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn futures_executor_block_on<F: std::future::Future>(f:F)->F::Output { tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f) }
 }

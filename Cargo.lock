@@ -432,6 +432,7 @@ name = "aoryu-tui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aoryu-agent",
  "aoryu-core",
  "crossterm",
  "ratatui",

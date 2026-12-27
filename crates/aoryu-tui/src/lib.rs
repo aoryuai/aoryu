@@ -956,6 +956,44 @@ impl TuiState {
                     items.join("\n")
                 ));
             }
+            "/task" => {
+                let a = args.trim();
+                if a.is_empty() || a == "list" {
+                    match aoryu_agent::autonomous::task_store::list() {
+                        Ok(list) if !list.is_empty() => {
+                            let mut out = vec![format!("Tasks persistentes ({}):", list.len())];
+                            for t in list.iter().take(20) {
+                                let short = t.id.get(..8).unwrap_or(&t.id);
+                                out.push(format!("- {}  {:<10}  attempts={}  {}", short, t.state.as_str(), t.attempts, preview(&t.mission, 70)));
+                            }
+                            out.push("Use /task <id> para detalhes.".into());
+                            self.push_message(Author::System, out.join("\n"));
+                        }
+                        Ok(_) => self.push_message(Author::System, "Nenhuma task persistente. Use `aoryu task create ...`.".to_string()),
+                        Err(e) => self.push_message(Author::Alert, format!("Erro: {e}")),
+                    }
+                } else {
+                    match aoryu_agent::autonomous::task_store::load(a) {
+                        Ok(t) => {
+                            let mut out = vec![format!("Task {}", t.id)];
+                            out.push(format!("state: {}", t.state.as_str()));
+                            out.push(format!("mission: {}", t.mission));
+                            out.push(format!("mode/agent/model: {}/{}/{}", t.mode, t.agent_id, t.model_id));
+                            out.push(format!("attempts: {}/{}", t.attempts, t.max_attempts));
+                            out.push(format!("subtasks: {}", t.subtasks.len()));
+                            for s in &t.subtasks { out.push(format!("  - [{}] {} {}", match s.status { aoryu_agent::autonomous::SubtaskStatus::Pending=>" ", aoryu_agent::autonomous::SubtaskStatus::InProgress=>">", aoryu_agent::autonomous::SubtaskStatus::Done=>"x", aoryu_agent::autonomous::SubtaskStatus::Failed=>"!", aoryu_agent::autonomous::SubtaskStatus::Skipped=>"-" }, s.title, if s.notes.is_empty(){String::new()} else {format!("({})", s.notes)})); }
+                            out.push(format!("criteria: {}", t.acceptance_criteria.len()));
+                            for c in &t.acceptance_criteria { out.push(format!("  - {:?}: {}", c.status, c.description)); }
+                            if !t.verification_summary.is_empty() { out.push(format!("verification: {}", t.verification_summary)); }
+                            if let Some(err)=&t.last_error { out.push(format!("last_error: {err}")); }
+                            let tail: Vec<String> = t.events.iter().rev().take(8).rev().map(|e| format!("  * {} {} {}", e.ts, e.kind, e.message)).collect();
+                            if !tail.is_empty() { out.push("events:".into()); out.extend(tail); }
+                            self.push_message(Author::System, out.join("\n"));
+                        }
+                        Err(e) => self.push_message(Author::Alert, format!("Task não encontrada: {e}")),
+                    }
+                }
+            }
             "/workflow" => {
                 let mut p = args.splitn(2, char::is_whitespace);
                 let sub = p.next().unwrap_or("");

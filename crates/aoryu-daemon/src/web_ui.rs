@@ -171,6 +171,7 @@ pub fn api_router() -> Router<Arc<DaemonState>> {
         .route("/api/autonomous/tasks/{id}/verify", post(api_autonomous_task_verify))
         .route("/api/autonomous/tasks/{id}/resume", post(api_autonomous_task_resume))
         .route("/api/autonomous/tasks/{id}/run", post(api_autonomous_task_resume))
+        .route("/api/autonomous/tasks/{id}/events", get(api_autonomous_task_events))
         // --- skills ---
         .route("/api/skills", get(api_skills).post(api_skills_create))
         .route("/api/skills/{id}", axum::routing::patch(api_skills_patch).delete(api_skills_delete))
@@ -1352,6 +1353,14 @@ pub async fn api_autonomous_task_verify(State(state): State<Arc<DaemonState>>, h
             let _ = aoryu_agent::autonomous::task_store::save(&t);
             ok(json!({"ok": okv, "issues": issues, "task": t}))
         }
+        Err(e) => err(404, &format!("{e}")),
+    }
+}
+
+pub async fn api_autonomous_task_events(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    match aoryu_agent::autonomous::task_store::load(&id) {
+        Ok(t) => ok(json!({"task_id": t.id, "state": t.state.as_str(), "events": t.events, "checkpoints": t.checkpoints, "verification_summary": t.verification_summary})),
         Err(e) => err(404, &format!("{e}")),
     }
 }

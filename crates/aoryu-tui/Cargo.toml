@@ -7,6 +7,7 @@ description = "AORYU TUI — The Blue Dragon interface (Ratatui)"
 
 [dependencies]
 aoryu-core = { path = "../aoryu-core" }
+aoryu-agent = { path = "../aoryu-agent" }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
