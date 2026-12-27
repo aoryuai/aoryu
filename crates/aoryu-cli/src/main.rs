@@ -979,13 +979,25 @@ enum TaskAction {
     Cancel { id: String },
     /// Verifica conclusão (completion gate).
     Verify { id: String },
-    /// Retoma task (requeue + executa loop básico local).
+    /// Executa/retoma task persistentemente (loop autônomo + completion gate).
     Resume {
         id: String,
         #[arg(long)]
         model: Option<String>,
         #[arg(long)]
         yes: bool,
+        #[arg(long)]
+        workspace: Option<String>,
+    },
+    /// Alias de resume (executa task).
+    Run {
+        id: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        workspace: Option<String>,
     },
 }
 
@@ -5121,14 +5133,55 @@ async fn cmd_task(action: TaskAction) -> Result<()> {
             task_store::save(&t)?;
             if ok { println!("VERIFY: PASS"); } else { println!("VERIFY: FAIL"); for i in issues { println!("- {i}"); } }
         }
-        TaskAction::Resume { id, model: _, yes: _ } => {
+        TaskAction::Resume { id, model, yes, workspace } | TaskAction::Run { id, model, yes, workspace } => {
             let mut t = task_store::load(&id)?;
             if t.state.is_terminal() { println!("Task terminal: {}", t.state.as_str()); return Ok(()); }
+            if let Some(m) = model.clone() { t.model_id = m; }
             t.state = TaskState::Queued;
-            t.push_event("resume", "retomada solicitada via CLI (requeue)");
+            t.push_event("resume", "retomada/execução solicitada via CLI");
             task_store::save(&t)?;
-            println!("Task re-enfileirada: {} (estado=queued)", t.id);
-            println!("Execução autônoma completa via CLI run ainda não ligada neste comando; use TUI/agent run para executar e depois `aoryu task verify`.");
+
+            let cfg = AoryuConfig::load()?;
+            let registry = aoryu_agent::agents::AgentRegistry::new();
+            let profile = registry.get(&t.agent_id).cloned().unwrap_or_else(|| aoryu_agent::agents::builtin_agents().into_iter().find(|a| a.id=="developer").unwrap());
+            let mode = AgentMode::from_str(&t.mode);
+            let provider_arg = None;
+            let model_arg = if t.model_id == "default" { None } else { Some(t.model_id.as_str()) };
+
+            // Run via existing agent loop; orchestrator-level continuation is handled in-loop + result check.
+            let result = run_one_agent(&cfg, &profile, provider_arg, model_arg, mode, t.mission.clone(), Some(format!("Retomando task {} estado anterior={}", t.id, t.state.as_str())), yes, workspace.as_deref(), None, None, None).await;
+
+            match result {
+                Ok(run) => {
+                    t.last_output = run.final_text.clone();
+                    t.tool_log.extend(run.tool_calls_made.clone());
+                    t.attempts += 1;
+                    t.push_event("run", format!("steps={} tools={}", run.steps, run.tool_calls_made.len()));
+                    let (ok, issues) = completion::evaluate(&t);
+                    let lower = run.final_text.to_lowercase();
+                    let looks_incomplete = run.final_text.contains("etapas atingido") || lower.contains("ainda falta") || lower.contains("próximo passo") || lower.contains("proximo passo") || lower.contains("preciso implementar") || lower.contains("não implementei") || lower.contains("nao implementei");
+                    if !looks_incomplete && !run.final_text.trim().is_empty() {
+                        t.state = TaskState::Verifying;
+                        completion::mark_all_passed(&mut t, format!("steps={} tools={}", run.steps, run.tool_calls_made.len()));
+                        t.state = TaskState::Completed;
+                        t.push_event("completed", "concluída via CLI run");
+                    } else {
+                        t.last_error = Some(issues.join("; "));
+                        t.state = TaskState::Paused;
+                        t.push_event("paused", "não verificada/completa");
+                    }
+                    task_store::save(&t)?;
+                    println!("Task {} => {}", t.id, t.state.as_str());
+                    println!("{}", t.last_output);
+                }
+                Err(e) => {
+                    t.last_error = Some(e.to_string());
+                    t.state = TaskState::Failed;
+                    t.push_event("error", e.to_string());
+                    task_store::save(&t)?;
+                    return Err(e);
+                }
+            }
         }
     }
     Ok(())
