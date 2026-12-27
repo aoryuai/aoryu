@@ -1282,6 +1282,23 @@ pub async fn api_task_stop(State(state): State<Arc<DaemonState>>, headers: Heade
     err(404, "tarefa nao encontrada")
 }
 
+struct DaemonExecutor {
+    gateway: aoryu_providers::ApiGateway,
+    instance: aoryu_core::ProviderInstance,
+}
+
+#[async_trait::async_trait]
+impl aoryu_agent::r#loop::ChatExecutor for DaemonExecutor {
+    async fn chat(&self, req: &aoryu_core::ChatRequest) -> aoryu_core::Result<aoryu_core::ChatResponse> {
+        self.gateway.chat(&self.instance, req).await
+    }
+}
+
+fn resolve_autonomous_target(state: &DaemonState, model_req: Option<&str>) -> Result<(aoryu_core::ProviderInstance, String), String> {
+    let (instance, model_for_provider, _display) = resolve_for_ui(state, model_req)?;
+    Ok((instance, model_for_provider))
+}
+
 pub async fn api_autonomous_tasks(State(state): State<Arc<DaemonState>>, headers: HeaderMap) -> Response {
     if !check_auth(&state, &headers) { return unauthorized(); }
     match aoryu_agent::autonomous::task_store::list() {
@@ -1341,15 +1358,40 @@ pub async fn api_autonomous_task_verify(State(state): State<Arc<DaemonState>>, h
 
 pub async fn api_autonomous_task_resume(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     if !check_auth(&state, &headers) { return unauthorized(); }
-    match aoryu_agent::autonomous::task_store::load(&id) {
-        Ok(mut t) => {
-            if t.state.is_terminal() { return ok(json!({"task": t, "resumed": false, "reason":"terminal"})); }
-            t.state = aoryu_agent::autonomous::TaskState::Queued;
-            t.push_event("resume", "retomada solicitada via daemon");
-            let _ = aoryu_agent::autonomous::task_store::save(&t);
-            ok(json!({"task": t, "resumed": true}))
-        }
-        Err(e) => err(404, &format!("{e}")),
+    let mut t = match aoryu_agent::autonomous::task_store::load(&id) {
+        Ok(t) => t,
+        Err(e) => return err(404, &format!("{e}")),
+    };
+    if t.state.is_terminal() { return ok(json!({"task": t, "resumed": false, "reason":"terminal"})); }
+    t.state = aoryu_agent::autonomous::TaskState::Queued;
+    t.push_event("resume", "execução em background solicitada (daemon)");
+    let _ = aoryu_agent::autonomous::task_store::save(&t);
+
+    let task_id = t.id.clone();
+    let cfg = state.active_cfg();
+    let model_req = if t.model_id == "default" { None } else { Some(t.model_id.clone()) };
+    let spawn = (|| -> Result<(), String> {
+        let (instance, model_for_provider) = resolve_autonomous_target(&state, model_req.as_deref())?;
+        let creds = aoryu_providers::CredentialManager::new().map_err(|e| e.to_string())?;
+        let gateway = aoryu_providers::ApiGateway::new(cfg, creds).with_catalog(state.catalog.clone());
+        let executor = DaemonExecutor { gateway, instance };
+        let profile = aoryu_agent::agents::AgentRegistry::builtin().get(&t.agent_id).cloned()
+            .unwrap_or_else(|| aoryu_agent::agents::builtin_agents().into_iter().find(|a| a.id=="developer").unwrap());
+        let ctx = aoryu_agent::tools::ToolContext::new(std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")));
+        let mut task = t.clone();
+        task.model_id = model_for_provider;
+        tokio::spawn(async move {
+            let executor = executor;
+            let profile = profile;
+            let ctx = ctx;
+            let _ = aoryu_agent::autonomous::run_task(&executor, &profile, &ctx, task, aoryu_agent::autonomous::RunOptions::default(), None, None).await;
+        });
+        Ok(())
+    })();
+
+    match spawn {
+        Ok(()) => ok(json!({"task_id": task_id, "resumed": true, "mode":"background"})),
+        Err(e) => err(500, &format!("{e}")),
     }
 }
 
