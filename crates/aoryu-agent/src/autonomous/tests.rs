@@ -4,7 +4,7 @@ mod tests {
     use crate::autonomous::{task_store, completion, orchestrator};
     use std::sync::{Mutex, OnceLock};
 
-    fn env_lock() -> &'static Mutex<()> { static L: OnceLock<Mutex<()>> = OnceLock::new(); L.get_or_init(|| Mutex::new(())) }
+    pub(crate) fn env_lock() -> &'static std::sync::Mutex<()> { crate::autonomous::test_env_lock() }
 
     #[test]
     fn task_persists_and_loads() {

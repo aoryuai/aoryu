@@ -1,4 +1,4 @@
-## 2026-12-27 - Autonomous Execution Engine (fase inicial, + guard loop)
+## 2026-12-27 - Autonomous Execution Engine (fase inicial, + guard loop + self-healing + matriz 14 testes)
 - `crates/aoryu-agent/src/loop.rs`: guard anti-parada prematura (quando modelo responde sem tool calls mas só plano/descrição/vazio em modo build/debug, injeta continuação e segue).
 
 - `crates/aoryu-agent/src/autonomous/*`: novo subsistema (task state machine, task_store JSON atômico, completion gate, orchestrator com continuação/retry/resume básico).
@@ -217,3 +217,12 @@ un ... -p "Hello" -n 1 --temp 0 --ctx 64 => carregou 32/32 camadas, model loaded
   - cd engine-rs; cargo check -p aoryu-runtime -p aoryu-serve -p aoryu-cli OK (warnings).
 - Limitações:
   - Sem forward MoE/Mixtral/Qwen-MoE real; sem Qwen35 SSM/DeltaNet; sem CUDA kernels reais; sem paged-KV integrado no forward; sem batching de kernel real; cobertura de famílias ainda parcial.
+
+## 2026-12-27 (gemma4 parity pass)
+- engine-rs: added Gemma4 GGUF support path (loader+forward) for gemma4 arch.
+- Config/loader: reads ttention.sliding_window_pattern, ttention.shared_kv_layers, 
+ope.freq_base_swa, ttention.key_length_swa, embedding_length_per_layer_input, inal_logit_softcapping; loads per-layer tensors (per_layer_token_embd, per_layer_model_proj, per_layer_proj_norm, inp_gate/proj/post_norm, post_attention_norm/post_ffw_norm, layer_output_scale, 
+ope_freqs) and computes KV sharing/SWA flags.
+- Forward: Gemma4 branch with PLE projection+injection, per-layer head_dim (SWA/full), SWA sliding window, shared KV source, normal RoPE (base SWA/full) + optional rope_freqs path, V RMSNorm, post-attn/post-ffn norms, layer output scale, attention scale 1.0, final logit softcap.
+- Validation: cargo check -p aoryu-runtime --offline ok; cargo build -p aoryu-cli --release --offline ok. Model load confirmed on C:\Users\Admin\.config\aoryu\models\gemma-4-E4B-it-Q4_K_M.gguf (42/42 layers). Coherence not fully validated (CPU very slow, generation test timeout).
+- Limits: rope_freqs semantics need reference-confirmation; PLE/V-norm exactness needs llama.cpp parity check; E4B MoE path unused; qwen35 full parity still pending.
