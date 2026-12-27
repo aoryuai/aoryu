@@ -55,4 +55,32 @@ mod tests {
         assert!(orchestrator::is_limit_reached("x\n\n[limite de 25 etapas atingido; interrompendo o loop. �ltima sa�da do modelo acima.]"));
         assert!(orchestrator::looks_incomplete("vou implementar depois"));
     }
+
+
+    struct FakeExec { replies: std::sync::Mutex<Vec<String>> }
+    #[async_trait::async_trait]
+    impl crate::r#loop::ChatExecutor for FakeExec {
+        async fn chat(&self, _req: &aoryu_core::ChatRequest) -> aoryu_core::Result<aoryu_core::ChatResponse> {
+            let mut g = self.replies.lock().unwrap();
+            let text = if g.is_empty() { "feito".into() } else { g.remove(0) };
+            Ok(aoryu_core::ChatResponse { text, tool_calls: None, usage: aoryu_core::Usage::default(), model: None, request_id: None, raw: None })
+        }
+    }
+
+    #[tokio::test]
+    async fn orchestrator_marks_completed_on_plain_completion() {
+        let _g = env_lock().lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("aoryu-task-orch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("AORYU_CONFIG_DIR", &dir);
+        let exec = FakeExec { replies: std::sync::Mutex::new(vec!["implementado e validado".into()]) };
+        let profile = crate::agents::builtin_agents().into_iter().find(|a| a.id=="developer").unwrap();
+        let ctx = crate::tools::ToolContext::new(dir.clone());
+        let task = MissionTask::new("missão teste", "plan", "developer", "fake/model");
+        let out = orchestrator::run_task(&exec, &profile, &ctx, task, orchestrator::RunOptions::default(), None, None).await.unwrap();
+        assert_eq!(out.state, TaskState::Completed);
+        std::env::remove_var("AORYU_CONFIG_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
