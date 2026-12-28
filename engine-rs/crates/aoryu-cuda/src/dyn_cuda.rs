@@ -1,0 +1,156 @@
+#![allow(non_camel_case_types, non_snake_case, dead_code)]
+use aoryu_types::{AoryuError, Result};
+use libloading::{Library, Symbol};
+
+type cudaError_t = i32;
+type cublasStatus_t = i32;
+type cublasHandle_t = *mut std::ffi::c_void;
+type cudaMemcpyKind = i32;
+const cudaMemcpyHostToDevice: cudaMemcpyKind = 1;
+const cudaMemcpyDeviceToHost: cudaMemcpyKind = 2;
+const CUBLAS_OP_N: i32 = 0;
+
+fn ck(st: cudaError_t, ctx: &str) -> Result<()> {
+    if st == 0 { Ok(()) } else { Err(AoryuError::Backend(format!("{ctx}: {st}"))) }
+}
+
+pub struct CudaF32Buffer {
+    ptr: *mut std::ffi::c_void,
+    bytes: usize,
+    free: unsafe extern "C" fn(*mut std::ffi::c_void) -> cudaError_t,
+}
+unsafe impl Send for CudaF32Buffer {}
+unsafe impl Sync for CudaF32Buffer {}
+
+impl CudaF32Buffer {
+    pub fn ptr(&self) -> *mut std::ffi::c_void { self.ptr }
+    pub fn bytes(&self) -> usize { self.bytes }
+    pub fn as_ptr(&self) -> *const std::ffi::c_void { self.ptr as *const _ }
+}
+
+impl Drop for CudaF32Buffer {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            unsafe { (self.free)(self.ptr); }
+            self.ptr = std::ptr::null_mut();
+        }
+    }
+}
+
+pub struct DynCuda {
+    _cudart: Library,
+    _cublas: Library,
+    scratch_x: std::sync::Mutex<(*mut std::ffi::c_void, usize)>,
+    scratch_y: std::sync::Mutex<(*mut std::ffi::c_void, usize)>,
+    cudaMalloc: unsafe extern "C" fn(*mut *mut std::ffi::c_void, usize) -> cudaError_t,
+    cudaFree: unsafe extern "C" fn(*mut std::ffi::c_void) -> cudaError_t,
+    cudaMemcpy: unsafe extern "C" fn(*mut std::ffi::c_void, *const std::ffi::c_void, usize, cudaMemcpyKind) -> cudaError_t,
+    cublasCreate_v2: unsafe extern "C" fn(*mut cublasHandle_t) -> cublasStatus_t,
+    cublasDestroy_v2: unsafe extern "C" fn(cublasHandle_t) -> cublasStatus_t,
+    cublasSgemm_v2: unsafe extern "C" fn(cublasHandle_t, i32, i32, i32, i32, i32, *const f32, *const f32, i32, *const f32, i32, *const f32, *mut f32, i32) -> cublasStatus_t,
+    cublasSgemv_v2: unsafe extern "C" fn(cublasHandle_t, i32, i32, i32, *const f32, *const f32, i32, *const f32, i32, *const f32, *mut f32, i32) -> cublasStatus_t,
+    handle: cublasHandle_t,
+}
+
+unsafe impl Send for DynCuda {}
+unsafe impl Sync for DynCuda {}
+
+impl DynCuda {
+    pub fn new() -> Result<Self> {
+        unsafe {
+            // Ensure known DLL dirs are searchable (cublas depends on cublasLt in same dir).
+            for d in [r"C:\Windows\System32\engines\llama.cpp", r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9\bin", r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin"] {
+                if std::path::Path::new(d).exists() {
+                    let cur = std::env::var_os("PATH").unwrap_or_default();
+                    let mut paths = std::env::split_paths(&cur).collect::<Vec<_>>();
+                    let pb = std::path::PathBuf::from(d);
+                    if !paths.iter().any(|p| p == &pb) { paths.insert(0, pb); if let Ok(joined)=std::env::join_paths(paths) { std::env::set_var("PATH", joined); } }
+                    break;
+                }
+            }
+            let cudart_names = [r"C:\Windows\System32\engines\llama.cpp\cudart64_12.dll","cudart64_12.dll","cudart64_13.dll","cudart64_11.dll",r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9\bin\cudart64_12.dll",r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\cudart64_12.dll",r"C:\Windows\System32\cudart64_12.dll"];
+            let cublas_names = [r"C:\Windows\System32\engines\llama.cpp\cublas64_12.dll","cublas64_12.dll","cublas64_13.dll","cublas64_11.dll",r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9\bin\cublas64_12.dll",r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin\cublas64_12.dll",r"C:\Windows\System32\cublas64_12.dll"];
+            let mut cudart: Option<Library> = None; let mut last = String::new();
+            for n in &cudart_names { match Library::new(n) { Ok(lib)=>{ cudart=Some(lib); break; }, Err(e)=> last=format!("{n}: {e}") } }
+            let cudart = cudart.ok_or_else(|| AoryuError::Backend(format!("load cudart failed; last={last}")))?;
+            let mut cublas: Option<Library> = None;
+            for n in &cublas_names { match Library::new(n) { Ok(lib)=>{ cublas=Some(lib); break; }, Err(e)=> last=format!("{n}: {e}") } }
+            let cublas = cublas.ok_or_else(|| AoryuError::Backend(format!("load cublas failed; last={last}")))?;
+            let cudaMalloc: Symbol<unsafe extern "C" fn(*mut *mut std::ffi::c_void, usize) -> cudaError_t> = cudart.get(b"cudaMalloc\0").map_err(|e| AoryuError::Backend(format!("{e}")))?;
+            let cudaFree: Symbol<unsafe extern "C" fn(*mut std::ffi::c_void) -> cudaError_t> = cudart.get(b"cudaFree\0").map_err(|e| AoryuError::Backend(format!("{e}")))?;
+            let cudaMemcpy: Symbol<unsafe extern "C" fn(*mut std::ffi::c_void, *const std::ffi::c_void, usize, cudaMemcpyKind) -> cudaError_t> = cudart.get(b"cudaMemcpy\0").map_err(|e| AoryuError::Backend(format!("{e}")))?;
+            let cublasCreate_v2: Symbol<unsafe extern "C" fn(*mut cublasHandle_t) -> cublasStatus_t> = cublas.get(b"cublasCreate_v2\0").map_err(|e| AoryuError::Backend(format!("{e}")))?;
+            let cublasDestroy_v2: Symbol<unsafe extern "C" fn(cublasHandle_t) -> cublasStatus_t> = cublas.get(b"cublasDestroy_v2\0").map_err(|e| AoryuError::Backend(format!("{e}")))?;
+            let cublasSgemm_v2: Symbol<unsafe extern "C" fn(cublasHandle_t, i32, i32, i32, i32, i32, *const f32, *const f32, i32, *const f32, i32, *const f32, *mut f32, i32) -> cublasStatus_t> = cublas.get(b"cublasSgemm_v2\0").map_err(|e| AoryuError::Backend(format!("{e}")))?;
+            let cudaMalloc = *cudaMalloc;
+            let cudaFree = *cudaFree;
+            let cudaMemcpy = *cudaMemcpy;
+            let cublasCreate_v2 = *cublasCreate_v2;
+            let cublasDestroy_v2 = *cublasDestroy_v2;
+            let cublasSgemm_v2 = *cublasSgemm_v2;
+            let cublasSgemv_v2: Symbol<unsafe extern "C" fn(cublasHandle_t, i32, i32, i32, *const f32, *const f32, i32, *const f32, i32, *const f32, *mut f32, i32) -> cublasStatus_t> = cublas.get(b"cublasSgemv_v2\0").map_err(|e| AoryuError::Backend(format!("{e}")))?;
+            let cublasSgemv_v2 = *cublasSgemv_v2;
+            let mut handle: cublasHandle_t = std::ptr::null_mut();
+            let st = cublasCreate_v2(&mut handle as *mut _);
+            if st != 0 { return Err(AoryuError::Backend(format!("cublasCreate_v2 failed: {st}"))); }
+            Ok(Self { _cudart: cudart, _cublas: cublas, scratch_x: std::sync::Mutex::new((std::ptr::null_mut(), 0)), scratch_y: std::sync::Mutex::new((std::ptr::null_mut(), 0)), cudaMalloc, cudaFree, cudaMemcpy, cublasCreate_v2, cublasDestroy_v2, cublasSgemm_v2, cublasSgemv_v2, handle })
+        }
+    }
+
+    /// Upload f32 slice once to device. Caller keeps returned buffer for reuse.
+    pub fn upload_f32(&self, data: &[f32]) -> Result<CudaF32Buffer> {
+        unsafe {
+            let bytes = data.len() * 4;
+            let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+            let st = (self.cudaMalloc)(&mut ptr as *mut _, bytes);
+            if st != 0 { return Err(AoryuError::Backend(format!("cudaMalloc upload: {st}"))); }
+            let st = (self.cudaMemcpy)(ptr, data.as_ptr() as *const _, bytes, cudaMemcpyHostToDevice);
+            if st != 0 { (self.cudaFree)(ptr); return Err(AoryuError::Backend(format!("cudaMemcpy upload: {st}"))); }
+            Ok(CudaF32Buffer { ptr, bytes, free: self.cudaFree })
+        }
+    }
+
+    /// Matvec using pre-uploaded weight buffer. x uploaded per call (small).
+    pub fn matvec_dev(&self, w: &CudaF32Buffer, x: &[f32], n_out: usize, n_in: usize) -> Result<Vec<f32>> {
+        let d_w = w.ptr as *const std::ffi::c_void;
+        unsafe {
+            let bytes_x = n_in * std::mem::size_of::<f32>();
+            let bytes_y = n_out * std::mem::size_of::<f32>();
+            let mut sx = self.scratch_x.lock().unwrap();
+            if sx.1 < bytes_x { if !sx.0.is_null() { (self.cudaFree)(sx.0); } ck((self.cudaMalloc)(&mut sx.0 as *mut _, bytes_x), "cudaMalloc scratch_x")?; sx.1 = bytes_x; }
+            let mut sy = self.scratch_y.lock().unwrap();
+            if sy.1 < bytes_y { if !sy.0.is_null() { (self.cudaFree)(sy.0); } ck((self.cudaMalloc)(&mut sy.0 as *mut _, bytes_y), "cudaMalloc scratch_y")?; sy.1 = bytes_y; }
+            ck((self.cudaMemcpy)(sx.0, x.as_ptr() as *const _, bytes_x, cudaMemcpyHostToDevice), "cudaMemcpy x")?;
+            let alpha: f32 = 1.0; let beta: f32 = 0.0;
+            ck((self.cublasSgemv_v2)(self.handle, 0, n_in as i32, n_out as i32, &alpha as *const f32, d_w as *const f32, n_in as i32, sx.0 as *const f32, 1, &beta as *const f32, sy.0 as *mut f32, 1), "cublasSgemv_v2")?;
+            let mut out = vec![0.0f32; n_out];
+            ck((self.cudaMemcpy)(out.as_mut_ptr() as *mut _, sy.0 as *const _, bytes_y, cudaMemcpyDeviceToHost), "cudaMemcpy y")?;
+            Ok(out)
+        }
+    }
+
+    pub fn matvec(&self, w: &[f32], x: &[f32], n_out: usize, n_in: usize) -> Result<Vec<f32>> {
+        let d_w = self.upload_f32(w)?;
+        self.matvec_dev(&d_w, x, n_out, n_in)
+    }
+
+    /// Matvec into caller-provided device buffers (no alloc/free). x_d/y_d are device pointers.
+    pub unsafe fn matvec_dev_ptrs(&self, w: &CudaF32Buffer, x_d: *const std::ffi::c_void, y_d: *mut std::ffi::c_void, n_out: usize, n_in: usize) -> Result<()> {
+        let d_w = w.ptr as *const std::ffi::c_void;
+        let alpha: f32 = 1.0; let beta: f32 = 0.0;
+        ck((self.cublasSgemv_v2)(self.handle, 0, n_in as i32, n_out as i32, &alpha as *const f32, d_w as *const f32, n_in as i32, x_d as *const f32, 1, &beta as *const f32, y_d as *mut f32, 1), "cublasSgemv_v2")
+    }
+    pub unsafe fn alloc(&self, bytes: usize) -> Result<*mut std::ffi::c_void> {
+        let mut p: *mut std::ffi::c_void = std::ptr::null_mut();
+        ck((self.cudaMalloc)(&mut p as *mut _, bytes), "cudaMalloc")?; Ok(p)
+    }
+    pub unsafe fn free_ptr(&self, p: *mut std::ffi::c_void) { if !p.is_null() { (self.cudaFree)(p); } }
+    pub unsafe fn copy_h2d(&self, dst: *mut std::ffi::c_void, src: *const std::ffi::c_void, bytes: usize) -> Result<()> { ck((self.cudaMemcpy)(dst, src, bytes, cudaMemcpyHostToDevice), "cudaMemcpy H2D") }
+    pub unsafe fn copy_d2h(&self, dst: *mut std::ffi::c_void, src: *const std::ffi::c_void, bytes: usize) -> Result<()> { ck((self.cudaMemcpy)(dst, src, bytes, cudaMemcpyDeviceToHost), "cudaMemcpy D2H") }
+}
+
+impl Drop for DynCuda {
+    fn drop(&mut self) {
+        unsafe { (self.cublasDestroy_v2)(self.handle); }
+    }
+}

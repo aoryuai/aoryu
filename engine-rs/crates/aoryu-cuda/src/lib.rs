@@ -37,3 +37,5 @@ pub fn status() -> String {
         None => "cuda unavailable".to_string(),
     }
 }
+
+pub mod dyn_cuda;

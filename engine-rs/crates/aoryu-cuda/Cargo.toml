@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "aoryu-cuda"
 version.workspace = true
 edition.workspace = true
@@ -6,9 +6,11 @@ license.workspace = true
 
 [features]
 default = []
-cuda = []
+cuda = ["dep:cudarc", "cudarc/cuda-version-from-build-system"]
 
 [dependencies]
 aoryu-types.workspace = true
 thiserror.workspace = true
 log.workspace = true
+libloading = "0.8"
+cudarc = { version = "0.12.1", optional = true, default-features = false, features = ["driver", "cublas", "nvrtc", "f16", "std", "cuda-12060"] }

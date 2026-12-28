@@ -40,6 +40,8 @@ pub fn api_router() -> Router<Arc<DaemonState>> {
         .route("/api/events", get(api_events))
         .route("/ws", get(api_ws))
         .route("/api/ws", get(api_ws))
+        .route("/mcp", post(api_mcp))
+        .route("/api/mcp", post(api_mcp))
         .route("/api/locale", get(web_api::api_locale))
         .route("/api/app/mode", get(web_api::api_app_mode))
         .route("/api/monitor", get(api_monitor))
@@ -1590,3 +1592,142 @@ pub async fn api_skills_delete(State(state): State<Arc<DaemonState>>, headers: H
 // put is used by routes registered above (keep import referenced)
 #[allow(dead_code)]
 fn _method_keepalive() -> axum::routing::MethodRouter<Arc<DaemonState>> { put(api_ok) }
+
+
+async fn api_mcp(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Json(req): Json<Value>) -> impl IntoResponse {
+    if !check_auth(&state, &headers) { return unauthorized(); }
+    let method = req.get("method").and_then(|x|x.as_str()).unwrap_or("");
+    let id = req.get("id").cloned().unwrap_or(Value::Null);
+    let params = req.get("params").cloned().unwrap_or(json!({}));
+    let result = match method {
+        "initialize" => json!({
+            "protocolVersion":"2024-11-05",
+            "capabilities":{"tools":{"listChanged":false}},
+            "serverInfo":{"name":"aoryu-daemon","version":"0.1.0"}
+        }),
+        "notifications/initialized" => json!({}),
+        "ping" => json!({}),
+        "tools/list" => json!({"tools":[
+            {"name":"run_command","description":"Run a shell command on Windows (PowerShell/cmd)","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"cwd":{"type":"string"}},"required":["command"]}},
+            {"name":"read_file","description":"Read a UTF-8 text file","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"}},"required":["path"]}},
+            {"name":"write_file","description":"Write UTF-8 text file","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},
+            {"name":"list_dir","description":"List directory entries","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}},
+            {"name":"search_files","description":"Search text in files (ripgrep-like via PowerShell)","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"}},"required":["path","pattern"]}},
+            {"name":"fetch_url","description":"Fetch URL content (text)","inputSchema":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}},
+            {"name":"python_eval","description":"Run Python code and return output","inputSchema":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}},
+            {"name":"get_time","description":"Get local time","inputSchema":{"type":"object","properties":{}}},
+            {"name":"engine_chat","description":"Call local AORYU engine-rs /v1/chat/completions","inputSchema":{"type":"object","properties":{"prompt":{"type":"string"},"model":{"type":"string"},"base_url":{"type":"string"}},"required":["prompt"]}}
+        ]}),
+        "tools/call" => {
+            let name = params.get("name").and_then(|x|x.as_str()).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            let out = mcp_tool_call(name, &args).await;
+            match out {
+                Ok(text) => json!({"content":[{"type":"text","text":text}]}),
+                Err(e) => json!({"content":[{"type":"text","text":format!("error: {e}")}],"isError":true})
+            }
+        }
+        _ => return Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"method not found"}})).into_response(),
+    };
+    if id.is_null() && method.starts_with("notifications/") {
+        return (StatusCode::NO_CONTENT, "").into_response();
+    }
+    Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
+}
+
+async fn mcp_tool_call(name: &str, args: &Value) -> Result<String, String> {
+    match name {
+        "run_command" => {
+            let command = args.get("command").and_then(|x|x.as_str()).ok_or("missing command")?;
+            let cwd = args.get("cwd").and_then(|x|x.as_str());
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.arg("-NoProfile").arg("-Command").arg(command);
+            if let Some(c)=cwd { cmd.current_dir(c); }
+            let out = cmd.output().map_err(|e| e.to_string())?;
+            let mut s = String::new();
+            s.push_str(&String::from_utf8_lossy(&out.stdout));
+            if !out.stderr.is_empty() { s.push_str("\n[stderr]\n"); s.push_str(&String::from_utf8_lossy(&out.stderr)); }
+            s.push_str(&format!("\n[exit:{}]", out.status.code().unwrap_or(-1)));
+            Ok(s.chars().take(20000).collect())
+        }
+        "read_file" => {
+            let path = args.get("path").and_then(|x|x.as_str()).ok_or("missing path")?;
+            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            let start = args.get("start_line").and_then(|x|x.as_u64()).unwrap_or(1).saturating_sub(1) as usize;
+            let end = args.get("end_line").and_then(|x|x.as_u64()).map(|v| v as usize);
+            let lines: Vec<&str> = text.lines().collect();
+            let end = end.unwrap_or(lines.len()).min(lines.len());
+            let start = start.min(end);
+            Ok(lines[start..end].join("\n"))
+        }
+        "write_file" => {
+            let path = args.get("path").and_then(|x|x.as_str()).ok_or("missing path")?;
+            let content = args.get("content").and_then(|x|x.as_str()).ok_or("missing content")?;
+            if let Some(parent)=std::path::Path::new(path).parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+            std::fs::write(path, content).map_err(|e| e.to_string())?;
+            Ok(format!("ok: wrote {} bytes to {}", content.len(), path))
+        }
+        "list_dir" => {
+            let path = args.get("path").and_then(|x|x.as_str()).ok_or("missing path")?;
+            let mut out=Vec::new();
+            for e in std::fs::read_dir(path).map_err(|e| e.to_string())? {
+                let e=e.map_err(|e| e.to_string())?;
+                let meta=e.metadata().ok();
+                let kind = meta.as_ref().map(|m| if m.is_dir() {"dir"} else {"file"}).unwrap_or("?");
+                out.push(format!("{kind}\t{}", e.path().display()));
+            }
+            out.sort();
+            Ok(out.join("\n"))
+        }
+        "search_files" => {
+            let path = args.get("path").and_then(|x|x.as_str()).ok_or("missing path")?;
+            let pattern = args.get("pattern").and_then(|x|x.as_str()).ok_or("missing pattern")?;
+            let ps = format!("Select-String -Path (Join-Path '{p}' '*') -Pattern '{q}' -SimpleMatch -ErrorAction SilentlyContinue | Select-Object -First 100 | ForEach-Object {{ '{{0}}:{{1}}:{{2}}' -f $_.Path,$_.LineNumber,$_.Line }}", p=path.replace("'","''"), q=pattern.replace("'","''"));
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.arg("-NoProfile").arg("-Command").arg(ps);
+            let out = cmd.output().map_err(|e| e.to_string())?;
+            Ok(String::from_utf8_lossy(&out.stdout).chars().take(20000).collect())
+        }
+        "fetch_url" => {
+            let url = args.get("url").and_then(|x|x.as_str()).ok_or("missing url")?;
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.arg("-NoProfile").arg("-Command").arg(format!("(Invoke-WebRequest -UseBasicParsing -Uri '{}' -TimeoutSec 30).Content", url.replace("'","''")));
+            let out = cmd.output().map_err(|e| e.to_string())?;
+            let mut s = String::from_utf8_lossy(&out.stdout).to_string();
+            if !out.status.success() { s.push_str(&String::from_utf8_lossy(&out.stderr)); }
+            Ok(s.chars().take(20000).collect())
+        }
+        "python_eval" => {
+            let code = args.get("code").and_then(|x|x.as_str()).ok_or("missing code")?;
+            let mut cmd = std::process::Command::new("python");
+            cmd.arg("-c").arg(code);
+            let out = cmd.output().map_err(|e| e.to_string())?;
+            let mut s = String::from_utf8_lossy(&out.stdout).to_string();
+            if !out.stderr.is_empty() { s.push_str("
+[stderr]
+"); s.push_str(&String::from_utf8_lossy(&out.stderr)); }
+            s.push_str(&format!("
+[exit:{}]", out.status.code().unwrap_or(-1)));
+            Ok(s.chars().take(20000).collect())
+        }
+        "get_time" => Ok(chrono::Local::now().to_rfc3339()),
+        "engine_chat" => {
+            let prompt = args.get("prompt").and_then(|x|x.as_str()).ok_or("missing prompt")?;
+            let base = args.get("base_url").and_then(|x|x.as_str()).unwrap_or("http://127.0.0.1:8095/v1");
+            let model = args.get("model").and_then(|x|x.as_str()).unwrap_or("gemma-4-E4B-it-Q4_K_M");
+            let body = json!({"model":model,"messages":[{"role":"user","content":prompt}],"max_tokens":256,"stream":false}).to_string();
+            let url = format!("{}/chat/completions", base.trim_end_matches('/'));
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.arg("-NoProfile").arg("-Command").arg(format!("$b=@'
+{}
+'@; (Invoke-WebRequest -UseBasicParsing -Method POST -Uri '{}' -ContentType 'application/json' -Body $b -TimeoutSec 120).Content", body.replace("'","''"), url.replace("'","''")));
+            let out = cmd.output().map_err(|e| e.to_string())?;
+            let s = String::from_utf8_lossy(&out.stdout).to_string();
+            if !out.status.success() { return Err(format!("{} {}", s, String::from_utf8_lossy(&out.stderr))); }
+            let v: Value = serde_json::from_str(&s).map_err(|e| format!("{e}: {s}"))?;
+            let text = v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
+            Ok(if text.is_empty() { v.to_string() } else { text })
+        }
+        _ => Err("unknown tool".into())
+    }
+}

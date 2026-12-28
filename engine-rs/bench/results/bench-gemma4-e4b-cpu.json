@@ -1,0 +1,16 @@
+{
+  "decode_ms": 16496,
+  "device": "cpu",
+  "gen_tokens": 1,
+  "load_ms": 34383,
+  "model": "D:\\AI\\Models\\gemma-4-E4B-it-Q4_K_M.gguf",
+  "n_gpu_layers": 0,
+  "pp_tok_s": 0.06578730962797276,
+  "prefill_ms": 60802,
+  "prompt_tokens": 4,
+  "text_preview": "Hello",
+  "tg_tok_s": 0.060620756547041715,
+  "tok_s": 0.012757054651222125,
+  "total_ms": 78388,
+  "ttft_ms": 61885
+}

@@ -13,9 +13,10 @@ pub struct RuntimeConfig {
     pub model_path: String,
     pub n_ctx: u32,
     pub n_gpu_layers: i32,
+    pub device: String,
 }
 impl Default for RuntimeConfig {
-    fn default() -> Self { Self { model_path: String::new(), n_ctx: 2048, n_gpu_layers: 0 } }
+    fn default() -> Self { Self { model_path: String::new(), n_ctx: 2048, n_gpu_layers: 0, device: "auto".to_string() } }
 }
 
 #[derive(Debug, Clone)]
@@ -49,15 +50,32 @@ impl Default for GenParams {
 }
 
 #[derive(Clone)]
+enum RawBytes {
+    Owned(Vec<u8>),
+    Mapped { mmap: std::sync::Arc<aoryu_gguf::GgufMmap>, offset: usize, len: usize },
+}
+impl std::ops::Deref for RawBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            RawBytes::Owned(v) => v,
+            RawBytes::Mapped { mmap, offset, len } => &mmap[*offset..*offset + *len],
+        }
+    }
+}
+
+#[derive(Clone)]
 enum TensorData {
     F32(Vec<f32>),
-    Raw { ggml_type: GgmlType, bytes: Vec<u8> },
+    Raw { ggml_type: GgmlType, bytes: RawBytes },
 }
 
 #[derive(Clone)]
 struct Tensor {
     shape: Vec<usize>, // [dim0, dim1, ...] GGUF order (dim0 fastest)
     data: TensorData,
+    // Cached device upload for CUDA path (F32 weights). Empty on CPU / before upload.
+    cuda_dev: std::sync::OnceLock<Option<std::sync::Arc<aoryu_cuda::dyn_cuda::CudaF32Buffer>>>,
 }
 impl Tensor {
     fn dim0(&self) -> usize { self.shape.get(0).copied().unwrap_or(1) }
@@ -76,6 +94,15 @@ impl Tensor {
             TensorData::F32(v) => std::borrow::Cow::Borrowed(v),
             TensorData::Raw { ggml_type, bytes } => std::borrow::Cow::Owned(dequant_bytes_to_f32(bytes, *ggml_type, self.elements()).unwrap_or_else(|_| vec![0.0; self.elements()])),
         }
+    }
+
+    fn cuda_f32_buf(&self, b: &aoryu_cuda::dyn_cuda::DynCuda) -> Option<std::sync::Arc<aoryu_cuda::dyn_cuda::CudaF32Buffer>> {
+        self.cuda_dev
+            .get_or_init(|| {
+                let wdata = self.to_f32_vec();
+                b.upload_f32(&wdata).ok().map(std::sync::Arc::new)
+            })
+            .clone()
     }
 }
 
@@ -220,9 +247,11 @@ fn dequant_tensor(gg: &GgufFile, name: &str) -> Result<Tensor> {
     let keep_f32 = n <= 1024*1024 || matches!(t.ggml_type, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16);
     if keep_f32 {
         let data = dequant_bytes_to_f32(bytes, t.ggml_type, n)?;
-        Ok(Tensor { shape, data: TensorData::F32(data) })
+        Ok(Tensor { shape, data: TensorData::F32(data), cuda_dev: std::sync::OnceLock::new() })
     } else {
-        Ok(Tensor { shape, data: TensorData::Raw { ggml_type: t.ggml_type, bytes: bytes.to_vec() } })
+        // Zero-copy: keep the mmap alive instead of duplicating weights in RAM.
+        let (mmap, offset, len) = gg.tensor_data_shared(t)?;
+        Ok(Tensor { shape, data: TensorData::Raw { ggml_type: t.ggml_type, bytes: RawBytes::Mapped { mmap, offset, len } }, cuda_dev: std::sync::OnceLock::new() })
     }
 }
 
@@ -472,6 +501,23 @@ fn softmax(x: &mut [f32]) {
 // matvec: out[n_out] = W[n_out, n_in] * x[n_in]
 // GGUF stores weights as [n_in, n_out] in dim0-fastest order, meaning element (in,out) is at out*n_in + in.
 fn matvec(out: &mut [f32], w: &Tensor, x: &[f32]) {
+    // Hybrid CUDA offload: persistent device buffer per tensor, gated by n_gpu_layers/current layer.
+    if cuda_enabled_here() {
+        if let Some(Some(b)) = CUDA_BACKEND.get() {
+            if let Some(buf) = w.cuda_f32_buf(b.as_ref()) {
+                if let Ok(y) = b.matvec_dev(&buf, x, out.len(), x.len()) {
+                    out.copy_from_slice(&y);
+                    return;
+                }
+            }
+            // upload/cache failed: per-call fallback
+            let wdata = w.to_f32_vec();
+            if let Ok(y) = b.matvec(&wdata, x, out.len(), x.len()) {
+                out.copy_from_slice(&y);
+                return;
+            }
+        }
+    }
     let n_in = w.dim0();
     let n_out_dim = w.dim1();
     debug_assert_eq!(x.len(), n_in);
@@ -487,12 +533,10 @@ fn matvec(out: &mut [f32], w: &Tensor, x: &[f32]) {
             }
         }
         TensorData::Raw { ggml_type, bytes } => {
-            // dequant full tensor then matvec (simple). TODO: row-block on-the-fly.
-            let data = dequant_bytes_to_f32(bytes, *ggml_type, w.elements()).unwrap_or_else(|_| vec![0.0; w.elements()]);
+            // Row-block on-the-fly dequant: avoids allocating the full dequantized matrix.
             for o in 0..n_out_dim {
-                let base = o * n_in;
+                let row = dequant_row(bytes, *ggml_type, n_in, o * n_in);
                 let mut acc = 0.0f32;
-                let row = &data[base..base+n_in];
                 for i in 0..n_in { acc += row[i] * x[i]; }
                 out[o] = acc;
             }
@@ -610,6 +654,20 @@ struct Layer {
     kv_source: Option<usize>,
 }
 
+use std::sync::{Arc, OnceLock};
+static CUDA_BACKEND: OnceLock<Option<Arc<aoryu_cuda::dyn_cuda::DynCuda>>> = OnceLock::new();
+static CUDA_GPU_LAYERS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static CUDA_CURRENT_LAYER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+fn cuda_enabled_here() -> bool {
+    let n = CUDA_GPU_LAYERS.load(std::sync::atomic::Ordering::Relaxed);
+    if n == 0 { return false; }
+    let l = CUDA_CURRENT_LAYER.load(std::sync::atomic::Ordering::Relaxed);
+    if l < 0 { return n != 0; } // no layer context => allow when CUDA on
+    n < 0 || l < n // -1 means all layers
+}
+
+
 #[derive(Clone)]
 pub struct LlamaModel {
     pub cfg: ModelConfig,
@@ -654,62 +712,134 @@ pub struct ModelConfig {
     pub attention_scale: f32,
 }
 pub struct KvCache {
-    k: Vec<Vec<f32>>, // linear fallback
-    v: Vec<Vec<f32>>,
+    // Paged-backed storage: [layer][block][block_tokens * kv_dim].
+    // Each block is a contiguous chunk so a token slice is &block[off..off+dim].
+    k_pages: Vec<Vec<Vec<f32>>>,
+    v_pages: Vec<Vec<Vec<f32>>>,
+    kv_dim: Vec<usize>, // per layer; may differ (e.g. gemma4 SWA)
+    seq_len: usize,
+    n_ctx: usize,
+    block_tokens: usize,
     conv: Vec<Vec<f32>>, // per layer: [C * 3] conv history for qwen35 ssm
     ssm: Vec<Vec<f32>>,  // per layer: [H_v * S * S] recurrent state for qwen35 gdn
-    paged: Vec<Option<paged_kv::PagedKv>>,
-    n_ctx: usize,
-    _n_kv: usize,
-    _head_dim: usize,
 }
 impl KvCache {
     fn new(n_layer: usize, n_ctx: usize, n_kv: usize, head_dim: usize) -> Self {
         let kv_dim = n_kv * head_dim;
-        let mut paged = Vec::with_capacity(n_layer);
+        let block_tokens = 16usize;
+        let blocks = (n_ctx + block_tokens - 1) / block_tokens;
+        let mut k_pages = Vec::with_capacity(n_layer);
+        let mut v_pages = Vec::with_capacity(n_layer);
+        let mut dims = Vec::with_capacity(n_layer);
         for _ in 0..n_layer {
-            // one page per 16 tokens by default
-            let block_tokens = 16usize;
-            let blocks = (n_ctx + block_tokens - 1) / block_tokens;
-            paged.push(Some(paged_kv::PagedKv::new(blocks.max(1), block_tokens, kv_dim.max(1))));
+            let mut kb = Vec::with_capacity(blocks.max(1));
+            let mut vb = Vec::with_capacity(blocks.max(1));
+            for _ in 0..blocks.max(1) {
+                kb.push(vec![0.0f32; block_tokens * kv_dim.max(1)]);
+                vb.push(vec![0.0f32; block_tokens * kv_dim.max(1)]);
+            }
+            k_pages.push(kb);
+            v_pages.push(vb);
+            dims.push(kv_dim);
         }
         Self {
-            k: vec![vec![0.0; n_ctx * kv_dim]; n_layer],
-            v: vec![vec![0.0; n_ctx * kv_dim]; n_layer],
+            k_pages,
+            v_pages,
+            kv_dim: dims,
+            seq_len: 0,
+            n_ctx,
+            block_tokens,
             conv: vec![Vec::new(); n_layer],
             ssm: vec![Vec::new(); n_layer],
-            paged,
-            n_ctx,
-            _n_kv: n_kv,
-            _head_dim: head_dim,
         }
     }
 
+    pub fn seq_len(&self) -> usize { self.seq_len }
+
+    pub fn clear(&mut self) {
+        self.seq_len = 0;
+        for l in 0..self.k_pages.len() {
+            for b in &mut self.k_pages[l] { b.fill(0.0); }
+            for b in &mut self.v_pages[l] { b.fill(0.0); }
+            self.conv[l].clear();
+            self.ssm[l].clear();
+        }
+    }
+
+    fn ensure_layer_dim(&mut self, l: usize, kv_dim: usize) {
+        if kv_dim == 0 { return; }
+        if self.kv_dim[l] == kv_dim && !self.k_pages[l].is_empty() { return; }
+        // (Re)allocate blocks for this layer when dim becomes known/changes.
+        let blocks = (self.n_ctx + self.block_tokens - 1) / self.block_tokens;
+        self.k_pages[l] = (0..blocks.max(1)).map(|_| vec![0.0f32; self.block_tokens * kv_dim]).collect();
+        self.v_pages[l] = (0..blocks.max(1)).map(|_| vec![0.0f32; self.block_tokens * kv_dim]).collect();
+        self.kv_dim[l] = kv_dim;
+    }
+
+    // Back-compat: forward used to call this before write.
     fn ensure_linear(&mut self, l: usize, kv_dim: usize) {
-        let need = self.n_ctx * kv_dim;
-        if self.k[l].len() < need { self.k[l].resize(need, 0.0); self.v[l].resize(need, 0.0); self.paged[l] = None; }
+        self.ensure_layer_dim(l, kv_dim);
+    }
+
+    fn ensure_pos(&mut self, l: usize, pos: usize, kv_dim: usize) {
+        self.ensure_layer_dim(l, kv_dim);
+        let need_blocks = (pos / self.block_tokens) + 1;
+        while self.k_pages[l].len() < need_blocks {
+            self.k_pages[l].push(vec![0.0f32; self.block_tokens * kv_dim.max(1)]);
+            self.v_pages[l].push(vec![0.0f32; self.block_tokens * kv_dim.max(1)]);
+        }
+    }
+
+    #[inline]
+    fn block_off(&self, pos: usize, dim: usize) -> (usize, usize) {
+        let bi = pos / self.block_tokens;
+        let off = (pos % self.block_tokens) * dim;
+        (bi, off)
+    }
+
+    pub fn push(&mut self, k: &[f32], v: &[f32], layer: usize) {
+        let pos = self.seq_len;
+        self.write(layer, pos, k, v);
+        // seq_len tracks global token count; advance only when layer 0 is pushed.
+        if layer == 0 { self.seq_len = pos + 1; }
     }
 
     fn kv_dim_for(&self, l: usize, fallback: usize) -> usize {
-        let d = if self.n_ctx > 0 { self.k[l].len() / self.n_ctx } else { fallback };
+        let d = self.kv_dim[l];
         if d == 0 { fallback } else { d }
     }
 
     fn write(&mut self, l: usize, pos: usize, k: &[f32], v: &[f32]) {
         let kv_dim = k.len().max(v.len());
-        self.ensure_linear(l, kv_dim);
-        let off = pos * kv_dim;
-        self.k[l][off..off + k.len()].copy_from_slice(k);
-        self.v[l][off..off + v.len()].copy_from_slice(v);
+        self.ensure_pos(l, pos, kv_dim);
+        let (bi, off) = self.block_off(pos, kv_dim);
+        self.k_pages[l][bi][off..off + k.len()].copy_from_slice(k);
+        self.v_pages[l][bi][off..off + v.len()].copy_from_slice(v);
+        if pos + 1 > self.seq_len { self.seq_len = pos + 1; }
+    }
+
+    fn k_slice(&self, layer: usize, pos: usize, dim: usize) -> &[f32] {
+        let (bi, off) = self.block_off(pos, dim);
+        &self.k_pages[layer][bi][off..off + dim]
+    }
+    fn v_slice(&self, layer: usize, pos: usize, dim: usize) -> &[f32] {
+        let (bi, off) = self.block_off(pos, dim);
+        &self.v_pages[layer][bi][off..off + dim]
+    }
+    fn k_slice_mut(&mut self, layer: usize, pos: usize, dim: usize) -> &mut [f32] {
+        let (bi, off) = self.block_off(pos, dim);
+        &mut self.k_pages[layer][bi][off..off + dim]
+    }
+    fn v_slice_mut(&mut self, layer: usize, pos: usize, dim: usize) -> &mut [f32] {
+        let (bi, off) = self.block_off(pos, dim);
+        &mut self.v_pages[layer][bi][off..off + dim]
     }
 
     fn read_k_at(&self, l: usize, pos: usize, dim: usize) -> &[f32] {
-        let off = pos * dim;
-        &self.k[l][off..off + dim]
+        self.k_slice(l, pos, dim)
     }
     fn read_v_at(&self, l: usize, pos: usize, dim: usize) -> &[f32] {
-        let off = pos * dim;
-        &self.v[l][off..off + dim]
+        self.v_slice(l, pos, dim)
     }
 }
 
@@ -839,6 +969,77 @@ impl LlamaModel {
         Ok(Self { cfg, tokenizer, tok_embd, output_norm, output, layers, per_layer_tok_embd, per_layer_model_proj, per_layer_proj_norm })
     }
 
+    pub fn load_with_config(cfg_rt: &RuntimeConfig) -> Result<Self> {
+        eprintln!("[engine-rs] load_with_config device={} n_gpu_layers={}", cfg_rt.device, cfg_rt.n_gpu_layers);
+        // Init CUDA backend global if requested
+        if cfg_rt.device == "cuda" || cfg_rt.device == "auto" {
+            match aoryu_cuda::dyn_cuda::DynCuda::new() {
+                Ok(b) => {
+                    CUDA_BACKEND.get_or_init(|| Some(std::sync::Arc::new(b)));
+                    let layers = if cfg_rt.n_gpu_layers < 0 { -1 } else { cfg_rt.n_gpu_layers };
+                    CUDA_GPU_LAYERS.store(layers, std::sync::atomic::Ordering::Relaxed);
+                    eprintln!("[engine-rs] CUDA matmul backend: enabled (n_gpu_layers={layers}, -1=all)");
+                }
+                Err(e) => {
+                    CUDA_GPU_LAYERS.store(0, std::sync::atomic::Ordering::Relaxed);
+                    eprintln!("[engine-rs] CUDA matmul backend: unavailable, CPU fallback ({e})");
+                }
+            }
+        } else {
+            CUDA_GPU_LAYERS.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+        let m = Self::load(&cfg_rt.model_path, cfg_rt.n_ctx as usize)?;
+        // Eager-upload weights to GPU when CUDA active (reduces first-token latency).
+        if CUDA_GPU_LAYERS.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+            if let Some(Some(b)) = CUDA_BACKEND.get() {
+                let mut uploaded = 0usize;
+                // tok_embd is only used for CPU embedding lookup, never matvec; uploading it wastes VRAM.
+                // Respect n_gpu_layers gate (-1 = all): only eager-upload layers that will run on GPU.
+                let gpu_layers = CUDA_GPU_LAYERS.load(std::sync::atomic::Ordering::Relaxed);
+                let layer_limit = if gpu_layers < 0 { usize::MAX } else { gpu_layers as usize };
+                let mut tensors: Vec<&Tensor> = vec![&m.output_norm, &m.output];
+                for (li, l) in m.layers.iter().enumerate() {
+                    if li >= layer_limit { break; }
+                    tensors.push(&l.attn_norm);
+                    tensors.push(&l.ffn_norm);
+                    for t in [&l.wq,&l.wk,&l.wv,&l.wo,&l.bq,&l.bk,&l.bv,&l.q_norm,&l.k_norm,&l.attn_qkv,&l.attn_gate,&l.ssm_a,&l.ssm_alpha,&l.ssm_beta,&l.ssm_conv1d,&l.ssm_dt_bias,&l.ssm_norm,&l.ssm_out,&l.w_gate,&l.w_up,&l.w_down,&l.ffn_gate_inp,&l.ffn_gate_exps,&l.ffn_up_exps,&l.ffn_down_exps,&l.post_attn_norm,&l.post_ffn_norm,&l.per_layer_inp_gate,&l.per_layer_proj,&l.per_layer_post_norm,&l.layer_out_scale,&l.rope_freqs] {
+                        if let Some(tt)=t { tensors.push(tt); }
+                    }
+                }
+                for t in tensors { if t.cuda_f32_buf(b).is_some() { uploaded += 1; } }
+                eprintln!("[engine-rs] CUDA weight buffers cached: {uploaded} tensors");
+            }
+        }
+        Ok(m)
+    }
+
+
+    /// Mean-pooled, L2-normalized token embeddings for the given token IDs.
+    pub fn embed_tokens(&self, ids: &[u32]) -> Vec<f32> {
+        let n_embd = self.cfg.n_embd;
+        let mut out = vec![0.0f32; n_embd];
+        if ids.is_empty() || n_embd == 0 { return out; }
+        for &id in ids {
+            let off = (id as usize) * n_embd;
+            match &self.tok_embd.data {
+                TensorData::F32(v) => {
+                    if off + n_embd <= v.len() {
+                        for i in 0..n_embd { out[i] += v[off + i]; }
+                    }
+                }
+                TensorData::Raw { ggml_type, bytes } => {
+                    let row = dequant_row(bytes, *ggml_type, n_embd, off);
+                    for i in 0..n_embd { out[i] += row[i]; }
+                }
+            }
+        }
+        let inv = 1.0 / ids.len() as f32;
+        let mut norm = 0.0f32;
+        for v in out.iter_mut() { *v *= inv; norm += *v * *v; }
+        let norm = norm.sqrt().max(1e-12);
+        for v in out.iter_mut() { *v /= norm; }
+        out
+    }
 
     pub fn new_cache(&self) -> KvCache {
         KvCache::new(self.cfg.n_layer, self.cfg.n_ctx, self.cfg.n_head_kv, self.cfg.head_dim)
@@ -895,6 +1096,7 @@ impl LlamaModel {
 
         let add_one = c.arch == "gemma"; // gemma1 uses +1, gemma2/3/4 use standard weights
         for (l, layer) in self.layers.iter().enumerate() {
+            CUDA_CURRENT_LAYER.store(l as i32, std::sync::atomic::Ordering::Relaxed);
             let is_swa = layer.is_swa;
             let head_dim = if is_swa && c.head_dim_swa > 0 { c.head_dim_swa } else { c.head_dim };
             let rope_base = if is_swa && c.rope_base_swa > 0.0 { c.rope_base_swa } else { c.rope_base };
@@ -1006,6 +1208,7 @@ impl LlamaModel {
                 for v in x.iter_mut() { *v *= svv; }
             }
         }
+        CUDA_CURRENT_LAYER.store(-1, std::sync::atomic::Ordering::Relaxed);
 
         rms_norm(&mut x, self.output_norm.as_f32().as_ref(), c.norm_eps, add_one);
         let mut logits = vec![0.0f32; c.n_vocab];
@@ -1050,6 +1253,7 @@ impl LlamaModel {
         let add_one = c.arch == "gemma";
 
         for (l, layer) in self.layers.iter().enumerate() {
+            CUDA_CURRENT_LAYER.store(l as i32, std::sync::atomic::Ordering::Relaxed);
             // attn norm
             xb.copy_from_slice(&x);
             rms_norm(&mut xb, layer.attn_norm.as_f32().as_ref(), c.norm_eps, add_one);
@@ -1179,6 +1383,7 @@ impl LlamaModel {
                 }
             }
         }
+        CUDA_CURRENT_LAYER.store(-1, std::sync::atomic::Ordering::Relaxed);
 
         rms_norm(&mut x, self.output_norm.as_f32().as_ref(), c.norm_eps, add_one);
         let mut logits = vec![0.0f32; c.n_vocab];
@@ -1277,6 +1482,9 @@ pub struct GenerateResult {
     pub text: String,
     pub tokens: Vec<u32>,
     pub prompt_tokens: usize,
+    pub prefill_ms: u128,
+    pub decode_ms: u128,
+    pub ttft_ms: u128,
 }
 
 pub struct InferenceSession {
@@ -1401,6 +1609,7 @@ pub fn generate_stream<F>(model: &LlamaModel, prompt: &str, params: &GenParams, 
 where
     F: FnMut(&str, u32) -> bool,
 {
+    let t_start = std::time::Instant::now();
     let mut prompt_ids = model.tokenizer.encode(prompt);
     if prompt_ids.is_empty() { prompt_ids.push(model.tokenizer.bos); }
     if prompt_ids.first().copied() != Some(model.tokenizer.bos) && model.tokenizer.bos != u32::MAX {
@@ -1410,18 +1619,23 @@ where
     let mut cache = model.new_cache();
     let mut logits = Vec::new();
     let max_pos = model.cfg.n_ctx.saturating_sub(1);
+    let t_prefill0 = std::time::Instant::now();
     for (i, &tok) in prompt_ids.iter().enumerate() {
         if i >= max_pos { break; }
         logits = model.forward(tok, i, &mut cache);
     }
+    let prefill_ms = t_prefill0.elapsed().as_millis();
     let mut out_ids: Vec<u32> = Vec::new();
     let mut pos = prompt_ids.len();
     let eos = model.tokenizer.eos;
     let mut full_text = String::new();
+    let mut ttft_ms: u128 = 0;
+    let t_decode0 = std::time::Instant::now();
     for _ in 0..params.max_tokens {
         let mut history = prompt_ids.clone();
         history.extend_from_slice(&out_ids);
         let next = sample_token(&logits, params, &history);
+        if out_ids.is_empty() { ttft_ms = t_start.elapsed().as_millis(); }
         if next == eos { break; }
         if params.stop_token_ids.contains(&next) { break; }
         out_ids.push(next);
@@ -1435,7 +1649,9 @@ where
         logits = model.forward(next, pos, &mut cache);
         pos += 1;
     }
-    Ok(GenerateResult { text: full_text, tokens: out_ids, prompt_tokens })
+    let decode_ms = t_decode0.elapsed().as_millis();
+    if ttft_ms == 0 { ttft_ms = t_start.elapsed().as_millis(); }
+    Ok(GenerateResult { text: full_text, tokens: out_ids, prompt_tokens, prefill_ms, decode_ms, ttft_ms })
 }
 
 pub fn format_chatml(messages: &[ChatMessage], default_system: Option<&str>) -> String {
@@ -1490,6 +1706,12 @@ pub fn format_chat(messages: &[ChatMessage], chat_template: Option<&str>, defaul
 impl LlamaModel {
     pub fn arch(&self) -> &str { &self.cfg.arch }
     pub fn n_ctx(&self) -> usize { self.cfg.n_ctx }
+    pub fn n_vocab(&self) -> usize { self.cfg.n_vocab }
+    pub fn n_layer(&self) -> usize { self.cfg.n_layer }
+    pub fn n_embd(&self) -> usize { self.cfg.n_embd }
+    pub fn n_head(&self) -> usize { self.cfg.n_head }
+    pub fn n_head_kv(&self) -> usize { self.cfg.n_head_kv }
+    pub fn n_ff(&self) -> usize { self.cfg.n_ff }
     pub fn bos_token(&self) -> u32 { self.tokenizer.bos }
     pub fn eos_token(&self) -> u32 { self.tokenizer.eos }
     pub fn chat_template(&self) -> Option<&str> { self.tokenizer.chat_template() }
@@ -1735,7 +1957,43 @@ fn st_tensor_to_runtime(st: &aoryu_gguf::SafetensorsFile, name: &str) -> Result<
     if shape.len() == 2 {
         let out_dim = shape[0];
         let in_dim = shape[1];
-        return Ok(Tensor { shape: vec![in_dim, out_dim], data: TensorData::F32(data) });
+        return Ok(Tensor { shape: vec![in_dim, out_dim], data: TensorData::F32(data), cuda_dev: std::sync::OnceLock::new() });
     }
-    Ok(Tensor { shape, data: TensorData::F32(data) })
+    Ok(Tensor { shape, data: TensorData::F32(data), cuda_dev: std::sync::OnceLock::new() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matvec_q8_0_row_block() {
+        // One Q8_0 block: f16 scale=1.0 (0x3C00) + 32 int8 values = 2.
+        let mut bytes = vec![0x00u8, 0x3C];
+        for _ in 0..32 { bytes.push(2u8); }
+        let w = Tensor {
+            shape: vec![32, 1],
+            data: TensorData::Raw { ggml_type: GgmlType::Q8_0, bytes: RawBytes::Owned(bytes) },
+            cuda_dev: std::sync::OnceLock::new(),
+        };
+        let x = vec![1.0f32; 32];
+        let mut out = [0.0f32; 1];
+        matvec(&mut out, &w, &x);
+        assert!((out[0] - 64.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn matvec_f32_matches_reference() {
+        // W is [n_out=2, n_in=3] stored row-major; shape GGUF order [3,2].
+        let w = Tensor {
+            shape: vec![3, 2],
+            data: TensorData::F32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+            cuda_dev: std::sync::OnceLock::new(),
+        };
+        let x = [1.0f32, 1.0, 1.0];
+        let mut out = [0.0f32; 2];
+        matvec(&mut out, &w, &x);
+        assert!((out[0] - 6.0).abs() < 1e-5);
+        assert!((out[1] - 15.0).abs() < 1e-5);
+    }
 }

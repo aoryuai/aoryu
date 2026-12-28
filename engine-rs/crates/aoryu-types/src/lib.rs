@@ -207,6 +207,7 @@ pub enum AoryuError {
     Io(std::io::Error),
     Model(String),
     Unsupported(String),
+    Backend(String),
 }
 
 impl fmt::Display for AoryuError {
@@ -216,6 +217,7 @@ impl fmt::Display for AoryuError {
             Self::Io(e) => write!(f, "io: {e}"),
             Self::Model(m) => write!(f, "model: {m}"),
             Self::Unsupported(m) => write!(f, "unsupported: {m}"),
+            Self::Backend(m) => write!(f, "backend: {m}"),
         }
     }
 }

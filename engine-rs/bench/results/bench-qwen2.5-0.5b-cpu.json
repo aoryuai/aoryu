@@ -1,0 +1,16 @@
+{
+  "decode_ms": 7420,
+  "device": "cpu",
+  "gen_tokens": 4,
+  "load_ms": 968,
+  "model": "D:\\AI\\Models\\qwen2.5-0.5b-instruct-q4_k_m.gguf",
+  "n_gpu_layers": 0,
+  "pp_tok_s": 0.44385264092321347,
+  "prefill_ms": 13518,
+  "prompt_tokens": 6,
+  "text_preview": "二者二者二者二者",
+  "tg_tok_s": 0.5390835579514824,
+  "tok_s": 0.19095813242946486,
+  "total_ms": 20947,
+  "ttft_ms": 13525
+}

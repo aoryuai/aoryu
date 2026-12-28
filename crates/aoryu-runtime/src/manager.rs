@@ -615,6 +615,36 @@ pub fn find_llama_server() -> Option<PathBuf> {
     None
 }
 
+/// Localiza o executável aoryu-engine-rs.
+/// Procura nas mesmas pastas do llama-server, mais:
+/// - AORYU_ENGINE_RS env var
+/// - Próximo ao executável atual (ancestrais /engine-rs/target/release|debug)
+pub fn find_aoryu_engine_rs() -> Option<PathBuf> {
+    // Variável de ambiente
+    if let Some(p) = std::env::var("AORYU_ENGINE_RS").ok() {
+        let path = PathBuf::from(p.trim());
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    // Próximo ao executável atual (ancestrais)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            for d in [
+                parent.to_path_buf(),
+                parent.join("engine-rs"),
+                parent.join("engine-rs\\target\\release"),
+                parent.join("engine-rs\\target\\debug"),
+            ] {                let c = d.join("aoryu-engine-rs.exe");                if c.is_file() {                    return Some(c);                }                let c2 = d.join("aoryu-engine-rs");                if c2.is_file() {                    return Some(c2);                }            }
+        }
+    }
+    // Diretório de dados do AORYU
+    let engines_dir = aoryu_core::data_dir().join("engines");
+    if engines_dir.is_dir() {
+        let wanted = "aoryu-engine-rs".to_ascii_lowercase();
+        if let Some(found) = find_in_dir_recursive(&engines_dir, &wanted, 4) {            return Some(found);        }    }    None
+}
+
 // ───────────────────────── Instalação do llama.cpp ─────────────────────────
 
 /// Escolhe o asset do release llama.cpp para o SO/arquitetura/backend.

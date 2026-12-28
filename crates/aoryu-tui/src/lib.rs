@@ -514,12 +514,58 @@ impl TuiState {
     }
 
     fn input_move_left(&mut self) {
-        self.input_cursor = self.input_cursor.saturating_sub(1);
+        if self.input_cursor > 0 {
+            self.input_cursor -= 1;
+        }
     }
 
     fn input_move_right(&mut self) {
         let len = self.input.chars().count();
         self.input_cursor = (self.input_cursor + 1).min(len);
+    }
+
+    /// Move cursor left by one word (stops at word boundaries).
+    fn input_move_left_word(&mut self) {
+        let chars: Vec<char> = self.input.chars().collect();
+        let mut pos = self.input_cursor;
+        while pos > 0 {
+            pos -= 1;
+            // Skip whitespace
+            if chars[pos].is_whitespace() {
+                // Skip consecutive whitespace
+                while pos > 0 && chars[pos - 1].is_whitespace() {
+                    pos -= 1;
+                }
+                // Skip the word before the whitespace
+                while pos > 0 && !chars[pos - 1].is_whitespace() {
+                    pos -= 1;
+                }
+            }
+        }
+        self.input_cursor = pos;
+    }
+
+    /// Move cursor right by one word (stops at word boundaries).
+    fn input_move_right_word(&mut self) {
+        let chars: Vec<char> = self.input.chars().collect();
+        let len = chars.len();
+        let mut pos = self.input_cursor;
+        while pos < len {
+            // Skip whitespace
+            if chars[pos].is_whitespace() {
+                // Skip consecutive whitespace
+                while pos < len && chars[pos].is_whitespace() {
+                    pos += 1;
+                }
+                // Skip to the next word
+                while pos < len && !chars[pos].is_whitespace() {
+                    pos += 1;
+                }
+            } else {
+                pos += 1;
+            }
+        }
+        self.input_cursor = pos.min(len);
     }
 
     fn input_home(&mut self) {
@@ -1577,7 +1623,7 @@ Enter/Esc para fechar.".to_string() } else { msg }, lvl);
                         let extra: Vec<String> = name.split_whitespace().skip(1).map(|s| s.to_string()).collect();
                         let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("aoryu"));
                         let mut cmd = std::process::Command::new(exe);
-                        cmd.arg("models").arg("load").arg(&path).arg("--auto-fit");
+                        cmd.arg("models").arg("load").arg("--engine").arg("aoryu").arg(&path).arg("--auto-fit");
                         for a in &extra { cmd.arg(a); }
                         cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
                         match cmd.spawn() {
@@ -2514,21 +2560,16 @@ fn handle_key(state: &mut TuiState, code: KeyCode, modifiers: KeyModifiers) {
         }
         KeyCode::Left => {
             if modifiers.contains(KeyModifiers::CONTROL) {
-                // Ctrl+←/→ trocam de painel (alternativa às abas clicáveis).
-                let all = Panel::all();
-                let idx = all.iter().position(|p| *p == state.panel).unwrap_or(0);
-                state.panel = all[(idx + all.len() - 1) % all.len()];
-                state.scroll_back = 0;
+                // Ctrl+← pula palavra anterior no input.
+                state.input_move_left_word();
             } else {
                 state.input_move_left();
             }
         }
         KeyCode::Right => {
             if modifiers.contains(KeyModifiers::CONTROL) {
-                let all = Panel::all();
-                let idx = all.iter().position(|p| *p == state.panel).unwrap_or(0);
-                state.panel = all[(idx + 1) % all.len()];
-                state.scroll_back = 0;
+                // Ctrl+→ pula próxima palavra no input.
+                state.input_move_right_word();
             } else {
                 state.input_move_right();
             }
@@ -3786,7 +3827,7 @@ fn models_lines(state: &TuiState) -> Vec<Line<'static>> {
     out.push(Line::from(Span::styled("Comandos:", Style::default().fg(theme::ICE).add_modifier(Modifier::BOLD))));
     out.push(Line::from("  /models                 listar"));
     out.push(Line::from("  /use <provider/model>   selecionar modelo"));
-    out.push(Line::from("  /load <arquivo.gguf>    carregar GGUF local (llama.cpp auto-fit)"));
+    out.push(Line::from("  /load <arquivo.gguf>    carregar GGUF local (aoryu)"));
     out.push(Line::from("  /load <arquivo.gguf> --threads 9 --ctx-size 8192 --gpu-layers 32"));
     out.push(Line::from("  aoryu models status     status do runtime"));
     out.push(Line::from("  aoryu models stop-all   parar runtimes"));

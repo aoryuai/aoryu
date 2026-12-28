@@ -17,7 +17,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { name: "/model", args: "[nome]", description: "Mostra ou define o modelo ativo" },
     SlashCommand { name: "/models", args: "", description: "Lista modelos do cat?logo/config local" },
     SlashCommand { name: "/use", args: "<provider/model>", description: "Define modelo ativo (config local)" },
-    SlashCommand { name: "/load", args: "<arquivo.gguf>", description: "Carrega modelo GGUF local (llama.cpp)" },
+    SlashCommand { name: "/load", args: "<arquivo.gguf>", description: "Carrega modelo GGUF local (aoryu)" },
     SlashCommand { name: "/provider", args: "[nome]", description: "Mostra/filtra providers configurados" },
     SlashCommand { name: "/providers", args: "", description: "Lista providers configurados" },
     SlashCommand { name: "/agent", args: "[nome]", description: "Mostra ou define agente ativo (persona)" },

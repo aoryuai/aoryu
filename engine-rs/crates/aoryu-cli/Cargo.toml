@@ -13,8 +13,15 @@ aoryu-types.workspace = true
 aoryu-gguf.workspace = true
 aoryu-runtime.workspace = true
 aoryu-serve.workspace = true
+aoryu-cuda.workspace = true
 clap.workspace = true
 env_logger.workspace = true
 log.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = "0.19"
+muda = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }

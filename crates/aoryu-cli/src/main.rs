@@ -632,7 +632,7 @@ enum ModelsAction {
         #[arg(long)]
         parallel: Option<u32>,
         /// Motor: llama (padrÃƒÂ£o) | aoryu (Aoryu serve).
-        #[arg(long, default_value = "llama")]
+        #[arg(long, default_value = "aoryu")]
         engine: String,
         /// Backend: auto (padrÃƒÂ£o) | cuda | vulkan | hip | cpu. Auto escolhe CUDA em RTX 2060+ e Vulkan nas demais GPUs.
         #[arg(long)]
@@ -2247,15 +2247,15 @@ async fn cmd_chat(
         .context("nenhum modelo definido. Use --model <id> ou `aoryu models use <provedor/modelo>`")?;
 
     // Garante que um runtime local esteja servindo o modelo antes de tentar
-    // o chat: detecta se o endpoint responde e, se não, sobe o llama-server
-    // automaticamente (sem exigir `aoryu models load` manual).
+    // O agente: detecta se o endpoint responde e, se não, sobe o motor próprio automaticamente
+    // (sem exigir `aoryu models load` manual).
     if std::path::Path::new(&model_id).is_file() {
         let base_url_str = instance.base_url.clone().unwrap_or_default();
         if !base_url_str.is_empty() {
             if let Some(port) = parse_port_from_base_url(&base_url_str) {
                 let host = parse_host_from_base_url(&base_url_str);
-                if !endpoint_healthy(&host, port) {
-                    eprintln!("[runtime local não detectado em {host}:{port}; iniciando llama-server automaticamente…]");
+                if !health_is_aoryu_engine(&host, port) {
+                    eprintln!("[runtime local não detectado em {host}:{port}; iniciando motor próprio automaticamente…]");
                     match auto_start_runtime(&model_id, port, &cfg).await {
                         Ok(()) => {
                             eprintln!("[runtime iniciado em {host}:{port}]");
@@ -2538,7 +2538,35 @@ pub fn endpoint_healthy(host: &str, port: u16) -> bool {
     }
 }
 
-// Inicia llama-server automaticamente para um modelo GGUF local
+// Verifica se o endpoint é do motor próprio AORYU (body contém "arch" e "loaded")
+pub fn health_is_aoryu_engine(host: &str, port: u16) -> bool {
+    let addr = format!("{}:{}", host, port);
+    let result = std::net::TcpStream::connect_timeout(
+        &addr.parse::<std::net::SocketAddr>()
+            .map_err(|_| std::net::SocketAddr::from(([0, 0, 0, 0], 0)))
+            .unwrap_or_else(|_| format!("{}:{}", host, port).parse().unwrap()),
+        std::time::Duration::from_secs(3),
+    );
+    match result {
+        Ok(mut stream) => {
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(800)));
+            let request = format!("GET /health HTTP/1.0\r\nHost: {} \r\n\r\n", host);
+            if stream.write_all(request.as_bytes()).is_err() {
+                return false;
+            }
+            let mut buf = [0u8; 4096];
+            if let Ok(n) = stream.read(&mut buf) {
+                let body = String::from_utf8_lossy(&buf[..n]);
+                body.contains("arch") && body.contains("loaded")
+            } else {
+                false
+            }
+        }
+        Err(_) => false,
+    }
+}
+
+// Inicia motor próprio automaticamente para um modelo GGUF local
 pub async fn auto_start_runtime(model_path: &str, port: u16, cfg: &AoryuConfig) -> Result<()> {
     let mgr = RuntimeManager::new(cfg.clone());
     let sys = sysinfo::collect();
@@ -2562,84 +2590,45 @@ pub async fn auto_start_runtime(model_path: &str, port: u16, cfg: &AoryuConfig) 
             );
         }
     }
-    // Detecta backend
-    let gpu_name = sys.gpu_name.clone();
-    let resolved_backend = if gpu_name.is_some() {
-        "cuda"  // Assume CUDA em GPU NVIDIA (será ajustado se o llama-server usar Vulkan)
-    } else {
-        "cpu"
-    };
-    // Se já tem llama-server no PATH, usa; senão tenta instalar
-    let llama_path = aoryu_runtime::manager::find_llama_server();
-    let program = match llama_path {
-        Some(p) => p.to_string_lossy().to_string(),
-        None => {
-            eprintln!("llama-server não encontrado no PATH; instalando release oficial...");
-            let installed = aoryu_runtime::manager::install_llama_cpp(&resolved_backend).await?;
-            installed.to_string_lossy().to_string()
-        }
-    };
-    // Args do llama-server para aceitar o modelo GGUF
+    // Detecta backend - usa CPU por padrão para evitar OOM com pesos quantizados
+    let device = std::env::var("AORYU_ENGINE_DEVICE").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "cpu".to_string());
+    let n_gpu_layers = std::env::var("AORYU_ENGINE_NGL").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+    let ctx = std::env::var("AORYU_ENGINE_CTX").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(4096);
+    // Localiza o executável aoryu-engine-rs
+    let engine_path = aoryu_runtime::manager::find_aoryu_engine_rs();
+    let program = engine_path.map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| {
+        eprintln!("aoryu-engine-rs não encontrado; definindo AORYU_ENGINE_RS ou instalando...");
+        String::new()
+    });
+    // Remove registro obsoleto de llama se existir
+    let _ = mgr.processes.stop(&format!("llama-{}", port)).await;
+    // Remove registro obsoleto de aoryu-engine se existir
+    let _ = mgr.processes.stop(&format!("aoryu-engine-{}", port)).await;
+    // Inicia o motor próprio aoryu-engine-rs
+    let id = format!("aoryu-engine-{}", port);
     let mut args = vec![
-        "-m".to_string(),
+        "serve".to_string(),
+        "--model".to_string(),
         model_path.to_string(),
-        "--port".to_string(),
-        port.to_string(),
-        "--host".to_string(),
-        "127.0.0.1".to_string(),
+        "--addr".to_string(),
+        format!("127.0.0.1:{port}"),
+        "--ctx".to_string(),
+        ctx.to_string(),
+        "--device".to_string(),
+        device.clone(),
+        "--n-gpu-layers".to_string(),
+        n_gpu_layers.to_string(),
     ];
-    // Configura threads/cores
-    let cores = sys.cpu_cores.max(1);
-    let default_threads = if cores > 1 { cores - 1 } else { 1 };
-    let threads = sys.cpu_cores.max(1) as usize;
-    args.push("--n-gpu-layers".to_string());
-    args.push("99".to_string());  // Tudo na GPU se couber
-    args.push("--threads".to_string());
-    args.push(threads.to_string());
-    args.push("-c".to_string());
-    args.push("32768".to_string());
-    // Inicia o processo
-    let id = format!("llama-{}", port);
-    // Remove registro obsoleto se o processo não estiver realmente rodando.
-    // Se rodando e saudável, verifica se o contexto tamanho é suficiente.
-    // Se menor que 32768 tokens, reinicia com contexto aumentado.
-    if let Ok(mp) = mgr.processes.status(&id).await {
-        let has_old_ctx = {
-            let mut old = false;
-            let mut i = 0;
-            while i < mp.args.len() {
-                if mp.args[i] == "-c" || mp.args[i] == "--ctx" {
-                    if i + 1 < mp.args.len() {
-                        let v = mp.args[i + 1].parse::<u64>().unwrap_or(0);
-                        if v < 32768 {
-                            old = true;
-                        }
-                    }
-                }
-                i += 1;
-            }
-            old
-        };
-        if !endpoint_healthy("127.0.0.1", port) {
-            let _ = mgr.processes.stop(&id).await;
-        } else if has_old_ctx {
-            // Contexto insuficiente detectado; reinicia com novo tamanho.
-            let _ = mgr.processes.stop(&id).await;
-        } else {
-            // Já está rodando com contexto suficiente; nada a fazer.
-            return Ok(());
-        }
-    }
-    mgr.processes.start(&id, "llama-cpp", Some(model_path), &program, &args, Some(port), &format!("http://127.0.0.1:{port}"), true).await?;
-    // Aguarda ficar saudável
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    mgr.processes.start(&id, "aoryu-engine", Some(model_path), &program, &args, Some(port), &format!("http://127.0.0.1:{port}"), true).await?;
+    // Aguarda ficar saudável (checa body contém "arch" e "loaded")
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
     while tokio::time::Instant::now() < deadline {
-        if endpoint_healthy("127.0.0.1", port) {
+        if health_is_aoryu_engine("127.0.0.1", port) {
             return Ok(());
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
-    anyhow::bail!("llama-server não ficou saudável após 30s")
+    anyhow::bail!("aoryu-engine-rs não ficou saudável após 300s")
 }
 
 async fn cmd_providers(action: ProvidersAction) -> Result<()> {
@@ -3977,18 +3966,16 @@ async fn run_one_agent(
     let (instance, model_id) = resolve_agent_target(cfg, profile, provider_arg, model_arg)?;
     // Garante que um runtime local esteja servindo o modelo antes de tentar
     // o agente: detecta se o endpoint responde com contexto suficiente e,
-    // se não, sobe/reinicia o llama-server automaticamente.
+    // se não, sobe/reinicia o motor próprio automaticamente.
     if std::path::Path::new(&model_id).is_file() {
         let base_url_str = instance.base_url.clone().unwrap_or_default();
         if !base_url_str.is_empty() {
             if let Some(port) = parse_port_from_base_url(&base_url_str) {
                 let host = parse_host_from_base_url(&base_url_str);
-                // Sempre chama auto_start_runtime: se o servidor estiver rodando
-                // com contexto insuficiente, ele reinicia automaticamente com
-                // 32768 tokens; se já estiver com contexto suficiente, retorna
-                // sem fazer nada.
-                if !endpoint_healthy(&host, port) {
-                    eprintln!("[runtime local não detectado em {host}:{port}; iniciando llama-server automaticamente…]");
+                // Sempre chama auto_start_runtime: se o motor estiver rodando
+                // com contexto suficiente, ele retorna sem fazer nada.
+                if !health_is_aoryu_engine(&host, port) {
+                    eprintln!("[runtime local não detectado em {host}:{port}; iniciando motor próprio automaticamente…]");
                 } else {
                     eprintln!("[verificando runtime local em {host}:{port}…]");
                 }
@@ -5170,8 +5157,8 @@ async fn cmd_task(action: TaskAction) -> Result<()> {
             t.push_event("resume", "retomada/execução solicitada via CLI");
             task_store::save(&t)?;
 
-            let cfg = AoryuConfig::load()?;
-            let registry = aoryu_agent::agents::AgentRegistry::new();
+            let cfg = AoryuConfig::load_or_default()?;
+            let registry = aoryu_agent::agents::AgentRegistry::builtin();
             let profile = registry.get(&t.agent_id).cloned().unwrap_or_else(|| aoryu_agent::agents::builtin_agents().into_iter().find(|a| a.id=="developer").unwrap());
             let mode = AgentMode::from_str(&t.mode);
             let provider_arg = None;

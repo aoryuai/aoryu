@@ -14,6 +14,7 @@
 
 use aoryu_types::{AoryuError, GgmlType, Result};
 use memmap2::Mmap;
+pub use memmap2::Mmap as GgufMmap;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -396,7 +397,7 @@ impl TensorInfo {
 
 pub struct GgufFile {
     path: PathBuf,
-    mmap: Mmap,
+    mmap: std::sync::Arc<Mmap>,
     version: u32,
     metadata: BTreeMap<String, MetaValue>,
     tensors: Vec<TensorInfo>,
@@ -422,7 +423,7 @@ impl GgufFile {
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let file = std::fs::File::open(&path)?;
-        let mmap = unsafe { Mmap::map(&file)? };
+        let mmap = std::sync::Arc::new(unsafe { Mmap::map(&file)? });
         let mut cur = Cursor::new(&mmap);
 
         let magic = cur.read_u32()?;
@@ -544,6 +545,28 @@ impl GgufFile {
             )));
         }
         Ok(&self.mmap[start..end])
+    }
+
+    /// Shared mmap + byte range for a tensor (zero-copy; keeps the mmap alive).
+    pub fn tensor_data_shared(&self, t: &TensorInfo) -> Result<(std::sync::Arc<Mmap>, usize, usize)> {
+        let bytes = t.payload_bytes().ok_or_else(|| {
+            AoryuError::Gguf(format!("tensor {}: unknown/invalid layout", t.name))
+        })?;
+        let start = self
+            .data_start
+            .checked_add(t.offset)
+            .ok_or_else(|| AoryuError::Gguf("tensor offset overflow".into()))? as usize;
+        let end = start
+            .checked_add(bytes as usize)
+            .ok_or_else(|| AoryuError::Gguf("tensor end overflow".into()))?;
+        if end > self.mmap.len() {
+            return Err(AoryuError::Gguf(format!(
+                "tensor {} out of bounds (end {end} > file {})",
+                t.name,
+                self.mmap.len()
+            )));
+        }
+        Ok((self.mmap.clone(), start, end - start))
     }
 
     pub fn count_type(&self, ty: GgmlType) -> usize {

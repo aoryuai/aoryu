@@ -273,7 +273,7 @@ async fn run_task_inner(
     };
 
     // Garante que um runtime local esteja servindo o modelo antes de tentar
-    // a requisicao: detecta se o endpoint responde e, se nao, sobe o llama-server
+    // a requisicao: detecta se o endpoint responde e, se nao, sobe o motor próprio
     // automaticamente (sem exigir `aoryu models load` manual).
     let instance = cfg
         .default_instance()
@@ -292,9 +292,9 @@ async fn run_task_inner(
     if !base_url_str.is_empty() {
         if let Some(port) = parse_port_from_base_url(&base_url_str) {
             let host = parse_host_from_base_url(&base_url_str);
-            // Verifica se o endpoint esta saudavel; se nao, inicia llama-server automaticamente
+            // Verifica se o endpoint esta saudavel; se nao, inicia motor próprio automaticamente
             if !endpoint_healthy(&host, port) {
-                eprintln!("[runtime local nao detectado em {host}:{port}; iniciando llama-server automaticamente…]");
+                eprintln!("[runtime local nao detectado em {host}:{port}; iniciando motor próprio automaticamente…]");
             }
             match auto_start_runtime(&model_id, port, cfg).await {
                 Ok(()) => {

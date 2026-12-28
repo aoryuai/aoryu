@@ -385,6 +385,9 @@ pub async fn run_agent_loop(
         }
     }
     let task_clone = task.clone();
+    let ao_session = format!("aoryu-{}-{}", profile.id, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+    crate::agent_office::emit("session.start", &ao_session, Some(&task_clone), None, Some(model_id));
+    crate::agent_office::emit("prompt.submit", &ao_session, Some(&task_clone), None, Some(model_id));
     history.push(ChatMessage::user(task));
 
     // Ferramentas anunciadas ao modelo: interseção perfil ∩ modo.
@@ -470,7 +473,8 @@ pub async fn run_agent_loop(
                     let mut assistant = ChatMessage::assistant(final_text.clone());
                     assistant.tool_calls = resp.tool_calls.clone();
                     history.push(assistant);
-                    return Ok(AgentRunResult { final_text, steps: step, tool_calls_made: made, history });
+                    crate::agent_office::emit("turn.stop", &ao_session, Some("done"), None, Some(model_id));
+                return Ok(AgentRunResult { final_text, steps: step, tool_calls_made: made, history });
                 }
             }
             let final_text = if resp.text.trim().is_empty() && !made.is_empty() {
@@ -503,7 +507,8 @@ pub async fn run_agent_loop(
             let mut assistant = ChatMessage::assistant(final_text.clone());
             assistant.tool_calls = resp.tool_calls.clone();
             history.push(assistant);
-            return Ok(AgentRunResult { final_text, steps: step, tool_calls_made: made, history });
+            crate::agent_office::emit("turn.stop", &ao_session, Some("done"), None, Some(model_id));
+                return Ok(AgentRunResult { final_text, steps: step, tool_calls_made: made, history });
         }
         // Assistente anuncia as chamadas (continuidade exigida por OpenAI/Anthropic).
         let mut assistant = ChatMessage::assistant(resp.text.clone());
@@ -512,6 +517,7 @@ pub async fn run_agent_loop(
 
         for call in &calls {
             if cancel.as_ref().map(|c| c.load(Ordering::Relaxed)).unwrap_or(false) {
+                crate::agent_office::emit("turn.error", &ao_session, Some("cancelled"), None, Some(model_id));
                 return Err(AoryuError::Cancelled);
             }
             let permitted = (profile.allows_tool(&call.name) || call.name.starts_with("mcp__")) && mode.allows(&call.name);
@@ -520,6 +526,7 @@ pub async fn run_agent_loop(
                 let suffix = if permitted { "" } else { " (bloqueada por perfil/modo)" };
                 f(&format!("start:{}:{}{}", call.name, detail, suffix));
             }
+            crate::agent_office::emit("tool.start", &ao_session, Some(&detail), Some(&call.name), Some(model_id));
             let content = if !permitted {
                 if let Some(f) = on_event {
                     f(&format!("end:{}:bloqueada", call.name));
@@ -536,6 +543,7 @@ pub async fn run_agent_loop(
                 if let Some(f) = on_event {
                     f(&format!("end:{}:{}", call.name, if r.success { "ok" } else { "erro" }));
                 }
+                crate::agent_office::emit(if r.success { "tool.end" } else { "tool.error" }, &ao_session, Some(&detail), Some(&call.name), Some(model_id));
                 if r.success {
                     truncate_chars(&r.output, 20_000)
                 } else {

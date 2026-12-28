@@ -250,6 +250,7 @@ Agentes built-in: master-orchestrator, architect, developer, code-reviewer, debu
 - GPU: CUDA (RTX 3060, 12288 MiB VRAM) + fallback CPU
 - Bench: ~10-17 tok/s (CPU/GPU)
 - Comandos: `aoryu engine devices`, `aoryu engine run <gguf> --device auto|cpu|cuda|vulkan`
+- engine-rs CUDA: `aoryu-cuda` backend (cudarc/NVRTC) com buffers VRAM, KV cache por camada e kernels; `aoryu-runtime` usa `CudaBackend` em `forward` para camadas offloadadas (`n_gpu_layers`), com fallback CPU; CLI/serve aceitam `--device`/`--n-gpu-layers`.
 - Extracao: `aoryu engine inspect <gguf>` despeja metadados/tensores de QUALQUER arquitetura (incl. qwen35/Qwen3.5, ainda nao executavel nativamente) â€” usar p/ estudar/destilar modelos.
 - Quantizacao nativa: `aoryu engine quantize <in.gguf> <out.gguf> --type q4_k|q6_k|q4_k_m|q8_0|q4_0` (escritor GGUF proprio em crates/aoryu-engine/src/quantize.rs, sem llama.cpp; q4_k_m = Q6_K em token_embd/output/attn_v/output).
 - Execucao nativa hoje: apenas arquiteturas qwen2/llama densas; qwen35 (hibrido SSM+GatedDeltaNet) e MoE/A3B NAO executam no motor nativo (so via engine externo llama/aoryu, quando permitido).

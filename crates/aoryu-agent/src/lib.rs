@@ -15,6 +15,7 @@ pub mod emotion;
 pub mod memory;
 pub mod run;
 pub mod autonomous;
+pub mod agent_office;
 
 pub use agents::{AgentProfile, AgentRegistry, builtin_agents};
 pub use r#loop::{run_agent_loop, AgentMode, AgentRunResult, ChatExecutor};

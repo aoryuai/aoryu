@@ -1,0 +1,1 @@
+﻿{"model":"D:\\AI\\Models\\gemma-4-E4B-it-Q4_K_M.gguf","prompt":"Hello","max_tokens":8,"ctx":512,"device":"cpu","n_gpu_layers":0,"seed":42,"prompt_tokens":2,"tokens":[236888,2088,659,611,3124,236881,108,236777],"same_tokens":true,"note":"engine-rs parity baseline gemma4 cpu"}

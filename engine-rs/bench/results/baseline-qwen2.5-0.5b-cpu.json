@@ -1,0 +1,11 @@
+﻿{
+  "device": "cpu",
+  "gen_tokens": 4,
+  "load_ms": 4017,
+  "model": "D:\\AI\\Models\\qwen2.5-0.5b-instruct-q4_k_m.gguf",
+  "n_gpu_layers": 0,
+  "prompt_tokens": 6,
+  "text_preview": ",,,,",
+  "tok_s": 0.02260998343818713,
+  "total_ms": 176913
+}
