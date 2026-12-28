@@ -1565,6 +1565,8 @@ impl LlamaModel {
                 let kv_dim_store = c.n_head_kv * k_head_dim.max(v_head_dim);
                 let q_is_gated = c.arch == "qwen35" && c.head_dim > 0 && q_dim == c.n_head * 2 * c.head_dim;
                 let q_head_dim_eff = if q_is_gated { c.head_dim } else { q_head_dim };
+                let mut scores_buf = vec![0.0f32; start_pos + n_tok];
+                let mut attn_out = vec![0.0f32; out_dim];
                 for t in 0..n_tok {
                     let pos = start_pos + t;
                     let mut q = q_all[t*q_dim..(t+1)*q_dim].to_vec();
@@ -1590,20 +1592,32 @@ impl LlamaModel {
                     let mut k_store = vec![0.0f32; kv_dim_store]; let mut v_store = vec![0.0f32; kv_dim_store];
                     k_store[..k_dim].copy_from_slice(&k); v_store[..v_dim].copy_from_slice(&vrow);
                     cache.write(l, pos, &k_store, &v_store);
-                    let mut attn_out = vec![0.0f32; out_dim];
+                    attn_out.fill(0.0);
                     for h in 0..c.n_head {
                         let kvh = h / n_rep.max(1);
-                        let mut scores = vec![0.0f32; pos + 1];
+                        let qoff = h * q_head_dim_eff;
+                        let koff = kvh * k_head_dim;
+                        let d = q_head_dim_eff.min(k_head_dim);
+                        let qh = &q[qoff..qoff+d];
                         for ttok in 0..=pos {
-                            let mut dot = 0.0f32; let qoff = h * q_head_dim_eff; let k_row = cache.read_k_at(l, ttok, kv_dim_store); let koff = kvh * k_head_dim;
-                            let d = q_head_dim_eff.min(k_head_dim);
-                            for i in 0..d { dot += q[qoff+i] * k_row[koff+i]; }
-                            let mut sc = dot * scale; if let Some(cap) = c.attn_softcap { sc = cap * (sc / cap).tanh(); }
-                            scores[ttok] = sc;
+                            let k_row = cache.read_k_at(l, ttok, kv_dim_store);
+                            let mut dot = 0.0f32;
+                            let ks = &k_row[koff..koff+d];
+                            for i in 0..d { dot += qh[i] * ks[i]; }
+                            let mut sc = dot * scale;
+                            if let Some(cap) = c.attn_softcap { sc = cap * (sc / cap).tanh(); }
+                            scores_buf[ttok] = sc;
                         }
-                        softmax(&mut scores);
+                        softmax(&mut scores_buf[..=pos]);
                         let qout = h * v_head_dim;
-                        for ttok in 0..=pos { let v_row = cache.read_v_at(l, ttok, kv_dim_store); let voff = kvh * v_head_dim; let wgt = scores[ttok]; for i in 0..v_head_dim { attn_out[qout+i] += wgt * v_row[voff+i]; } }
+                        let voff = kvh * v_head_dim;
+                        for ttok in 0..=pos {
+                            let wgt = scores_buf[ttok];
+                            let v_row = cache.read_v_at(l, ttok, kv_dim_store);
+                            let vs = &v_row[voff..voff+v_head_dim];
+                            let outsl = &mut attn_out[qout..qout+v_head_dim];
+                            for i in 0..v_head_dim { outsl[i] += wgt * vs[i]; }
+                        }
                     }
                     if let Some(gq) = &attn_gate_q { for i in 0..attn_out.len().min(gq.len()) { attn_out[i] *= 1.0 / (1.0 + (-gq[i]).exp()); } }
                     attn_out_all[t*out_dim..(t+1)*out_dim].copy_from_slice(&attn_out);
