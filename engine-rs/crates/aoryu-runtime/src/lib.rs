@@ -911,25 +911,10 @@ impl KvCache {
     fn new(n_layer: usize, n_ctx: usize, n_kv: usize, head_dim: usize) -> Self {
         let kv_dim = n_kv * head_dim;
         let block_tokens = 16usize;
-        let blocks = (n_ctx + block_tokens - 1) / block_tokens;
-        let mut k_pages = Vec::with_capacity(n_layer);
-        let mut v_pages = Vec::with_capacity(n_layer);
-        let mut dims = Vec::with_capacity(n_layer);
-        for _ in 0..n_layer {
-            let mut kb = Vec::with_capacity(blocks.max(1));
-            let mut vb = Vec::with_capacity(blocks.max(1));
-            for _ in 0..blocks.max(1) {
-                kb.push(vec![0.0f32; block_tokens * kv_dim.max(1)]);
-                vb.push(vec![0.0f32; block_tokens * kv_dim.max(1)]);
-            }
-            k_pages.push(kb);
-            v_pages.push(vb);
-            dims.push(kv_dim);
-        }
         Self {
-            k_pages,
-            v_pages,
-            kv_dim: dims,
+            k_pages: vec![Vec::new(); n_layer],
+            v_pages: vec![Vec::new(); n_layer],
+            kv_dim: vec![kv_dim; n_layer],
             seq_len: 0,
             n_ctx,
             block_tokens,
@@ -943,8 +928,8 @@ impl KvCache {
     pub fn clear(&mut self) {
         self.seq_len = 0;
         for l in 0..self.k_pages.len() {
-            for b in &mut self.k_pages[l] { b.fill(0.0); }
-            for b in &mut self.v_pages[l] { b.fill(0.0); }
+            self.k_pages[l].clear();
+            self.v_pages[l].clear();
             self.conv[l].clear();
             self.ssm[l].clear();
         }
@@ -952,11 +937,10 @@ impl KvCache {
 
     fn ensure_layer_dim(&mut self, l: usize, kv_dim: usize) {
         if kv_dim == 0 { return; }
-        if self.kv_dim[l] == kv_dim && !self.k_pages[l].is_empty() { return; }
-        // (Re)allocate blocks for this layer when dim becomes known/changes.
-        let blocks = (self.n_ctx + self.block_tokens - 1) / self.block_tokens;
-        self.k_pages[l] = (0..blocks.max(1)).map(|_| vec![0.0f32; self.block_tokens * kv_dim]).collect();
-        self.v_pages[l] = (0..blocks.max(1)).map(|_| vec![0.0f32; self.block_tokens * kv_dim]).collect();
+        if self.kv_dim[l] == kv_dim { return; }
+        // Dim mudou: reseta blocos dessa camada (crescem sob demanda).
+        self.k_pages[l].clear();
+        self.v_pages[l].clear();
         self.kv_dim[l] = kv_dim;
     }
 
