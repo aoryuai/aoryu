@@ -534,23 +534,77 @@ fn matvec(out: &mut [f32], w: &Tensor, x: &[f32]) {
     let n_out_dim = w.dim1();
     debug_assert_eq!(x.len(), n_in);
     debug_assert_eq!(out.len(), n_out_dim);
+    // CPU path: dot fused com dequant por bloco (sem alocação por linha), paralelo por linhas.
+    let total = n_out_dim.saturating_mul(n_in);
+    let n_threads = if total >= 1_048_576 {
+        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(n_out_dim.max(1))
+    } else { 1 };
+    if n_threads > 1 {
+        let chunk_rows = (n_out_dim + n_threads - 1) / n_threads;
+        std::thread::scope(|scope| {
+            let mut start = 0usize;
+            for chunk in out.chunks_mut(chunk_rows) {
+                let s0 = start;
+                start += chunk.len();
+                let wref = w;
+                let xref = x;
+                scope.spawn(move || {
+                    for (i, v) in chunk.iter_mut().enumerate() {
+                        *v = row_dot(wref, s0 + i, xref);
+                    }
+                });
+            }
+        });
+    } else {
+        for o in 0..n_out_dim { out[o] = row_dot(w, o, x); }
+    }
+}
+
+/// Dot de uma linha quantizada/f32 com x, sem materializar a linha dequantizada.
+fn row_dot(w: &Tensor, o: usize, x: &[f32]) -> f32 {
+    let n_in = w.dim0();
     match &w.data {
         TensorData::F32(data) => {
-            for o in 0..n_out_dim {
-                let base = o * n_in;
-                let mut acc = 0.0f32;
-                let row = &data[base..base+n_in];
-                for i in 0..n_in { acc += row[i] * x[i]; }
-                out[o] = acc;
-            }
+            let base = o * n_in;
+            let row = &data[base..base + n_in];
+            let mut acc = 0.0f32;
+            for i in 0..n_in { acc += row[i] * x[i]; }
+            acc
         }
         TensorData::Raw { ggml_type, bytes } => {
-            // Row-block on-the-fly dequant: avoids allocating the full dequantized matrix.
-            for o in 0..n_out_dim {
-                let row = dequant_row(bytes, *ggml_type, n_in, o * n_in);
-                let mut acc = 0.0f32;
-                for i in 0..n_in { acc += row[i] * x[i]; }
-                out[o] = acc;
+            let ty = *ggml_type;
+            let row_start = o * n_in;
+            match ty {
+                GgmlType::F32 | GgmlType::F16 | GgmlType::BF16 => {
+                    let row = dequant_row(bytes, ty, n_in, row_start);
+                    let mut acc = 0.0f32;
+                    for i in 0..n_in { acc += row[i] * x[i]; }
+                    acc
+                }
+                _ => {
+                    let (be, bb) = ty.block_geometry().unwrap_or((1, 4));
+                    let (be, bb) = (be as usize, bb as usize);
+                    if be == 0 || be > 256 {
+                        let row = dequant_row(bytes, ty, n_in, row_start);
+                        let mut acc = 0.0f32;
+                        for i in 0..n_in { acc += row[i] * x[i]; }
+                        return acc;
+                    }
+                    let mut tmp = [0.0f32; 256];
+                    let mut acc = 0.0f32;
+                    let mut done = 0usize;
+                    while done < n_in {
+                        let g = row_start + done;
+                        let blk_idx = g / be;
+                        let off_in_blk = g % be;
+                        let blk = &bytes[blk_idx * bb..(blk_idx + 1) * bb];
+                        dequant_block_into(blk, ty, &mut tmp[..be]);
+                        let take = (be - off_in_blk).min(n_in - done);
+                        for j in 0..take { acc += tmp[off_in_blk + j] * x[done + j]; }
+                        done += take;
+                    }
+                    acc
+                }
             }
         }
     }
