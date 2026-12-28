@@ -456,25 +456,27 @@ pub async fn run_agent_loop(
         let calls = parse_tool_calls(&resp);
         if calls.is_empty() {
             // Fallback: se o usuario pediu para criar arquivo mas o modelo nao usou write_file,
-            // tentamos criar o arquivo a partir da resposta do modelo.
-            let allows_destructive = !matches!(mode, AgentMode::Plan | AgentMode::Review);
-            let extracted = if allows_destructive { try_extract_file_from_response(&task_clone, &resp.text) } else { None };
+            // tentamos criar o arquivo a partir da resposta do modelo. Só vale quando o modelo
+            // ainda não executou nenhuma ferramenta destrutiva/mutante nesta rodada (senão o texto
+            // final é confirmação e sobrescreveria o arquivo já criado pela ferramenta) e somente
+            // com permissão do perfil+modo para write_file — executado via ToolEngine (aprovação,
+            // backup e sandbox iguais aos de uma chamada normal), nunca via escrita direta.
+            let already_mutated = made.iter().any(|t| t == "mkdir" || ToolEngine::is_destructive(t));
+            let can_fallback_write = !already_mutated && profile.allows_tool("write_file") && mode.allows("write_file");
+            let extracted = if can_fallback_write { try_extract_file_from_response(&task_clone, &resp.text) } else { None };
             if let Some((path, content)) = extracted {
-                let ws = tool_ctx.workspace_root.clone();
-                let full_path = ws.join(&path);
-                if let Some(parent) = full_path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                if std::fs::write(&full_path, &content).is_ok() {
+                let r = engine.execute(tool_ctx, "write_file", &serde_json::json!({"path": path, "content": content}));
+                if r.success {
                     made.push("write_file".to_string());
                     let _ = on_event.map(|f| f(&format!("start:write_file:{}", path)));
                     let _ = on_event.map(|f| f("end:write_file:ok"));
+                    let full_path = tool_ctx.workspace_root.join(&path);
                     let final_text = format!("Arquivo criado: {}\n\n{}", full_path.display(), resp.text);
                     let mut assistant = ChatMessage::assistant(final_text.clone());
                     assistant.tool_calls = resp.tool_calls.clone();
                     history.push(assistant);
                     crate::agent_office::emit("turn.stop", &ao_session, Some("done"), None, Some(model_id));
-                return Ok(AgentRunResult { final_text, steps: step, tool_calls_made: made, history });
+                    return Ok(AgentRunResult { final_text, steps: step, tool_calls_made: made, history });
                 }
             }
             let final_text = if resp.text.trim().is_empty() && !made.is_empty() {

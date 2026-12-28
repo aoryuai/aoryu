@@ -26,12 +26,12 @@ pub const CODENAME: &str = "THE BLUE DRAGON ENGINE";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// DiretÃ³rio global canÃ´nico do AORYU: ~/.config/aoryu
-/// (compatÃ­vel tambÃ©m no Windows; pode ser sobrescrito por AORYU_HOME/AORYU_CONFIG_DIR).
+/// (compatÃ­vel tambÃ©m no Windows; overrides: AORYU_CONFIG_DIR (especÃ­fico) tem precedÃªncia sobre AORYU_HOME (geral)).
 pub fn global_dir() -> std::path::PathBuf {
-    if let Ok(v) = std::env::var("AORYU_HOME") {
+    if let Ok(v) = std::env::var("AORYU_CONFIG_DIR") {
         if !v.is_empty() { return std::path::PathBuf::from(v); }
     }
-    if let Ok(v) = std::env::var("AORYU_CONFIG_DIR") {
+    if let Ok(v) = std::env::var("AORYU_HOME") {
         if !v.is_empty() { return std::path::PathBuf::from(v); }
     }
     let preferred = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join(".config").join("aoryu");

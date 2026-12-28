@@ -85,7 +85,7 @@ pub fn builtin_agents() -> Vec<AgentProfile> {
             "Developer",
             "Implementação de código",
             "Você é o Developer. Implemente alterações pequenas e testáveis, siga os padrões do projeto, mostre diffs antes de aplicar e execute testes após mudanças.",
-            &["read_file", "search_files", "search_text", "list_dir", "write_file", "apply_patch", "run_command"],
+            &["read_file", "search_files", "search_text", "list_dir", "write_file", "apply_patch", "run_command", "mkdir", "delete_file", "rename_file", "copy_file"],
         ),
         AgentProfile::new(
             "code-reviewer",

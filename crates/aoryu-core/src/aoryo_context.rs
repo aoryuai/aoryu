@@ -238,7 +238,7 @@ Agentes built-in: master-orchestrator, architect, developer, code-reviewer, debu
 
 ### ConfiguraÃ§Ã£o
 - Arquivo: `%APPDATA%\aoryu\config.toml`
-- Override de diretÃ³rio: `AORYU_HOME`
+- Override de diretÃ³rio: `AORYU_CONFIG_DIR` (tem precedÃªncia) ou `AORYU_HOME`
 - Contexto interno: `%APPDATA%\aoryu\aoryo.json` (nÃ£o editÃ¡vel pelo usuÃ¡rio)
 - Skills: `%LOCALAPPDATA%\aoryu\skills` + `.aoryu/skills` (override: `AORYU_SKILLS_DIR`)
 
