@@ -28,6 +28,34 @@ const MAX_DIFF_CHARS: usize = 120_000;
 /// Memoria da conversa da TUI: teto de mensagens e de caracteres.
 const MAX_CONV_MESSAGES: usize = 40;
 const MAX_CONV_CHARS: usize = 48_000;
+fn detect_model_from_base_url(base: &str) -> Option<String> {
+    let (host, port) = if let Some(p) = parse_port_from_base_url(base) {
+        (parse_host_from_base_url(base), p)
+    } else {
+        return None;
+    };
+    let addr: std::net::SocketAddr = format!("{}:{}", host, port).parse().ok()?;
+    let mut stream = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(800)).ok()?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(800)));
+    use std::io::{Read, Write};
+    let req = format!("GET /v1/models HTTP/1.0\r\nHost: {}\r\n\r\n", host);
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut buf = [0u8; 8192];
+    let n = stream.read(&mut buf).ok()?;
+    let body = String::from_utf8_lossy(&buf[..n]);
+    // crude JSON pick: "id":"..."
+    for marker in ["\"id\":\"", "\"id\": \""] {
+        if let Some(i) = body.find(marker) {
+            let rest = &body[i+marker.len()..];
+            if let Some(j) = rest.find('"') {
+                let id = rest[..j].trim().to_string();
+                if !id.is_empty() { return Some(id); }
+            }
+        }
+    }
+    None
+}
+
 
 struct Control {
     task_id: u64,
@@ -283,9 +311,18 @@ async fn run_task_inner(
         m.trim().to_string()
     } else if !cfg.models.default_model.is_empty() {
         cfg.models.default_model.clone()
+    } else if let Ok(m) = std::env::var("AORYU_MODEL") {
+        let m = m.trim().to_string(); if m.is_empty() { String::new() } else { m }
     } else {
+        String::new()
+    };
+    let model_id = if !model_id.is_empty() { model_id } else {
+        let base = instance.base_url.clone().unwrap_or_default();
+        detect_model_from_base_url(&base).unwrap_or_default()
+    };
+    if model_id.is_empty() {
         return Err(TaskFailure::Error(
-            "Nenhum modelo padrÃ£o definido. Rode `aoryu models use <provedor/modelo>`.".into(),
+            "Nenhum modelo padrão definido. Rode `aoryu models use <provedor/modelo>` ou inicie o runtime com modelo.".into(),
         ));
     };
     let base_url_str = instance.base_url.clone().unwrap_or_default();

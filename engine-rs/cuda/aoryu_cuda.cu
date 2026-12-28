@@ -341,3 +341,50 @@ API int aoryu_cuda_gemv_quant(const void* w, const float* x, float* y, int n_out
     }
     return (int)cudaGetLastError();
 }
+
+// Atenção decode: 1 query x n_pos keys/values (contíguos). Um bloco por head.
+__global__ void attn_decode_kernel(const float* q, const float* k, const float* v, float* out,
+    int n_head, int n_kv_head, int q_head_dim, int v_head_dim, int kv_dim, int n_pos, float scale, float softcap) {
+    int h = blockIdx.x;
+    if (h >= n_head) return;
+    int tid = threadIdx.x;
+    int kvh = h / (n_head / max(1,n_kv_head));
+    extern __shared__ float smem[]; // scores[n_pos]
+    float* scores = smem;
+    const float* qh = q + h * q_head_dim;
+    // scores
+    for (int t = tid; t < n_pos; t += blockDim.x) {
+        const float* kh = k + t * kv_dim + kvh * q_head_dim;
+        float dot = 0.0f;
+        for (int i = 0; i < q_head_dim; ++i) dot += qh[i] * kh[i];
+        float sc = dot * scale;
+        if (softcap > 0.0f) { float z = sc / softcap; sc = softcap * tanhf(z); }
+        scores[t] = sc;
+    }
+    __syncthreads();
+    // softmax (thread 0) - n_pos small/medium
+    if (tid == 0) {
+        float mx = -1e30f;
+        for (int t=0;t<n_pos;++t) if (scores[t] > mx) mx = scores[t];
+        float sum = 0.0f;
+        for (int t=0;t<n_pos;++t) { scores[t] = expf(scores[t]-mx); sum += scores[t]; }
+        float inv = sum > 0.0f ? 1.0f/sum : 0.0f;
+        for (int t=0;t<n_pos;++t) scores[t] *= inv;
+    }
+    __syncthreads();
+    // weighted V
+    for (int i = tid; i < v_head_dim; i += blockDim.x) {
+        float acc = 0.0f;
+        const float* vv = v + kvh * v_head_dim + i;
+        for (int t=0;t<n_pos;++t) acc += scores[t] * vv[t * kv_dim];
+        out[h * v_head_dim + i] = acc;
+    }
+}
+
+API int aoryu_cuda_attn_decode(const float* q, const float* k, const float* v, float* out,
+    int n_head, int n_kv_head, int q_head_dim, int v_head_dim, int kv_dim, int n_pos, float scale, float softcap) {
+    if (!q||!k||!v||!out||n_head<=0||n_pos<=0) return -1;
+    size_t smem = (size_t)n_pos * sizeof(float);
+    attn_decode_kernel<<<n_head, 128, smem>>>(q,k,v,out,n_head,n_kv_head,q_head_dim,v_head_dim,kv_dim,n_pos,scale,softcap);
+    return (int)cudaGetLastError();
+}
