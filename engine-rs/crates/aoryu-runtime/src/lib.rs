@@ -1771,27 +1771,31 @@ impl LlamaModel {
                 let out_dim = c.n_head * v_head_dim;
                 if attn_out.len() != out_dim { attn_out = vec![0.0; out_dim]; }
                 attn_out.fill(0.0);
+                let mut scores = vec![0.0f32; pos + 1];
                 for h in 0..c.n_head {
                     let kvh = h / n_rep.max(1);
-                    let mut scores = vec![0.0f32; pos + 1];
+                    let qoff = h * q_head_dim;
+                    let koff = kvh * k_head_dim;
+                    let d = q_head_dim.min(k_head_dim);
+                    let qh = &q[qoff..qoff+d];
                     for t in 0..=pos {
-                        let mut dot = 0.0f32;
-                        let qoff = h * q_head_dim;
                         let k_row = cache.read_k_at(l, t, kv_dim_store);
-                        let koff = kvh * k_head_dim;
-                        let d = q_head_dim.min(k_head_dim);
-                        for i in 0..d { dot += q[qoff+i] * k_row[koff+i]; }
+                        let ks = &k_row[koff..koff+d];
+                        let mut dot = 0.0f32;
+                        for i in 0..d { dot += qh[i] * ks[i]; }
                         let mut sc = dot * scale;
                         if let Some(cap) = c.attn_softcap { sc = cap * (sc / cap).tanh(); }
                         scores[t] = sc;
                     }
-                    softmax(&mut scores);
+                    softmax(&mut scores[..=pos]);
                     let qout = h * v_head_dim;
+                    let voff = kvh * v_head_dim;
+                    let outsl = &mut attn_out[qout..qout+v_head_dim];
                     for t in 0..=pos {
-                        let v_row = cache.read_v_at(l, t, kv_dim_store);
-                        let voff = kvh * v_head_dim;
                         let wgt = scores[t];
-                        for i in 0..v_head_dim { attn_out[qout+i] += wgt * v_row[voff+i]; }
+                        let v_row = cache.read_v_at(l, t, kv_dim_store);
+                        let vs = &v_row[voff..voff+v_head_dim];
+                        for i in 0..v_head_dim { outsl[i] += wgt * vs[i]; }
                     }
                 }
                 if let Some(gq) = &attn_gate_q {
@@ -2004,7 +2008,7 @@ impl InferenceSession {
         if !self.prefill_done {
             let max_pos = self.model.cfg.n_ctx.saturating_sub(1);
             let prompt_n = self.prompt_tokens.len().min(max_pos);
-            let chunk = 64usize;
+            let chunk = std::env::var("AORYU_PREFILL_CHUNK").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&v| v>0).unwrap_or(64);
             let mut i = 0usize;
             while i < prompt_n {
                 let end = (i + chunk).min(prompt_n);
@@ -2109,7 +2113,7 @@ where
     let max_pos = model.cfg.n_ctx.saturating_sub(1);
     let t_prefill0 = std::time::Instant::now();
     let prompt_n = prompt_ids.len().min(max_pos);
-    let chunk = 64usize;
+    let chunk = std::env::var("AORYU_PREFILL_CHUNK").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&v| v>0).unwrap_or(64);
     let mut i = 0usize;
     while i < prompt_n {
         let end = (i + chunk).min(prompt_n);
