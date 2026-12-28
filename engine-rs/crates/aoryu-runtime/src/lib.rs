@@ -76,6 +76,8 @@ struct Tensor {
     data: TensorData,
     // Cached device upload for CUDA path (F32 weights). Empty on CPU / before upload.
     cuda_dev: std::sync::OnceLock<Option<std::sync::Arc<aoryu_cuda::dyn_cuda::CudaF32Buffer>>>,
+    // Cached device upload for quantized weights (raw GGUF bytes stay quantized on GPU).
+    quant_dev: std::sync::OnceLock<Option<std::sync::Arc<aoryu_cuda::dyn_cuda::CudaF32Buffer>>>,
 }
 impl Tensor {
     fn dim0(&self) -> usize { self.shape.get(0).copied().unwrap_or(1) }
@@ -102,6 +104,34 @@ impl Tensor {
                 let wdata = self.to_f32_vec();
                 b.upload_f32(&wdata).ok().map(std::sync::Arc::new)
             })
+            .clone()
+    }
+
+    fn raw_bytes(&self) -> Option<&[u8]> {
+        match &self.data {
+            TensorData::Raw { bytes, .. } => match bytes {
+                RawBytes::Owned(v) => Some(v.as_slice()),
+                RawBytes::Mapped { mmap, offset, len } => Some(&mmap[*offset..*offset + *len]),
+            },
+            TensorData::F32(_) => None,
+        }
+    }
+
+    /// ID GGML se o tipo tem kernel quantizado na GPU, senão None.
+    fn quant_type_id(&self) -> Option<i32> {
+        match &self.data {
+            TensorData::Raw { ggml_type, .. } => match ggml_type {
+                GgmlType::Q4_0 | GgmlType::Q4_1 | GgmlType::Q5_0 | GgmlType::Q5_1 | GgmlType::Q8_0 | GgmlType::Q4_K | GgmlType::Q5_K | GgmlType::Q6_K => Some(ggml_type.as_u32() as i32),
+                _ => None,
+            },
+            TensorData::F32(_) => None,
+        }
+    }
+
+    fn quant_buf(&self, b: &aoryu_cuda::dyn_cuda::DynCuda) -> Option<std::sync::Arc<aoryu_cuda::dyn_cuda::CudaF32Buffer>> {
+        if self.quant_type_id().is_none() { return None; }
+        self.quant_dev
+            .get_or_init(|| self.raw_bytes().and_then(|bytes| b.upload_bytes(bytes).ok()).map(std::sync::Arc::new))
             .clone()
     }
 }
@@ -259,11 +289,11 @@ fn dequant_tensor(gg: &GgufFile, name: &str) -> Result<Tensor> {
     let keep_f32 = n <= 1024*1024 || matches!(t.ggml_type, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16);
     if keep_f32 {
         let data = dequant_bytes_to_f32(bytes, t.ggml_type, n)?;
-        Ok(Tensor { shape, data: TensorData::F32(data), cuda_dev: std::sync::OnceLock::new() })
+        Ok(Tensor { shape, data: TensorData::F32(data), cuda_dev: std::sync::OnceLock::new(), quant_dev: std::sync::OnceLock::new() })
     } else {
         // Zero-copy: keep the mmap alive instead of duplicating weights in RAM.
         let (mmap, offset, len) = gg.tensor_data_shared(t)?;
-        Ok(Tensor { shape, data: TensorData::Raw { ggml_type: t.ggml_type, bytes: RawBytes::Mapped { mmap, offset, len } }, cuda_dev: std::sync::OnceLock::new() })
+        Ok(Tensor { shape, data: TensorData::Raw { ggml_type: t.ggml_type, bytes: RawBytes::Mapped { mmap, offset, len } }, cuda_dev: std::sync::OnceLock::new(), quant_dev: std::sync::OnceLock::new() })
     }
 }
 
@@ -516,6 +546,17 @@ fn matvec(out: &mut [f32], w: &Tensor, x: &[f32]) {
     // Hybrid CUDA offload: persistent device buffer per tensor, gated by n_gpu_layers/current layer.
     if cuda_enabled_here() {
         if let Some(Some(b)) = CUDA_BACKEND.get() {
+            // Caminho quantizado: pesos ficam quantizados na GPU (modelo 9B inteiro cabe na VRAM).
+            if let Some(tid) = w.quant_type_id() {
+                if aoryu_cuda::dyn_cuda::quant_available() {
+                    if let Some(buf) = w.quant_buf(b.as_ref()) {
+                        if let Ok(y) = b.matvec_quant(&buf, x, out.len(), x.len(), tid) {
+                            out.copy_from_slice(&y);
+                            return;
+                        }
+                    }
+                }
+            }
             if let Some(buf) = w.cuda_f32_buf(b.as_ref()) {
                 if let Ok(y) = b.matvec_dev(&buf, x, out.len(), x.len()) {
                     out.copy_from_slice(&y);
@@ -1099,7 +1140,15 @@ impl LlamaModel {
                         if let Some(tt)=t { tensors.push(tt); }
                     }
                 }
-                for t in tensors { if t.cuda_f32_buf(b).is_some() { uploaded += 1; } }
+                for t in tensors {
+                    // Prefere upload quantizado (bytes GGUF crus na GPU); f32 só como fallback.
+                    let ok = if t.quant_type_id().is_some() && aoryu_cuda::dyn_cuda::quant_available() {
+                        t.quant_buf(b).is_some()
+                    } else {
+                        t.cuda_f32_buf(b).is_some()
+                    };
+                    if ok { uploaded += 1; }
+                }
                 eprintln!("[engine-rs] CUDA weight buffers cached: {uploaded} tensors");
             }
         }
@@ -2170,9 +2219,9 @@ fn st_tensor_to_runtime(st: &aoryu_gguf::SafetensorsFile, name: &str) -> Result<
     if shape.len() == 2 {
         let out_dim = shape[0];
         let in_dim = shape[1];
-        return Ok(Tensor { shape: vec![in_dim, out_dim], data: TensorData::F32(data), cuda_dev: std::sync::OnceLock::new() });
+        return Ok(Tensor { shape: vec![in_dim, out_dim], data: TensorData::F32(data), cuda_dev: std::sync::OnceLock::new(), quant_dev: std::sync::OnceLock::new() });
     }
-    Ok(Tensor { shape, data: TensorData::F32(data), cuda_dev: std::sync::OnceLock::new() })
+    Ok(Tensor { shape, data: TensorData::F32(data), cuda_dev: std::sync::OnceLock::new(), quant_dev: std::sync::OnceLock::new() })
 }
 
 #[cfg(test)]
@@ -2187,7 +2236,7 @@ mod tests {
         let w = Tensor {
             shape: vec![32, 1],
             data: TensorData::Raw { ggml_type: GgmlType::Q8_0, bytes: RawBytes::Owned(bytes) },
-            cuda_dev: std::sync::OnceLock::new(),
+            cuda_dev: std::sync::OnceLock::new(), quant_dev: std::sync::OnceLock::new(),
         };
         let x = vec![1.0f32; 32];
         let mut out = [0.0f32; 1];
@@ -2201,7 +2250,7 @@ mod tests {
         let w = Tensor {
             shape: vec![3, 2],
             data: TensorData::F32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
-            cuda_dev: std::sync::OnceLock::new(),
+            cuda_dev: std::sync::OnceLock::new(), quant_dev: std::sync::OnceLock::new(),
         };
         let x = [1.0f32, 1.0, 1.0];
         let mut out = [0.0f32; 2];
@@ -2216,7 +2265,7 @@ mod tests {
         let mut bytes = vec![0x00u8, 0x3C];
         bytes.extend([0u8; 4]);
         bytes.extend([0x88u8; 16]);
-        let w = Tensor { shape: vec![32, 1], data: TensorData::Raw { ggml_type: GgmlType::Q5_0, bytes: RawBytes::Owned(bytes) }, cuda_dev: std::sync::OnceLock::new() };
+        let w = Tensor { shape: vec![32, 1], data: TensorData::Raw { ggml_type: GgmlType::Q5_0, bytes: RawBytes::Owned(bytes) }, cuda_dev: std::sync::OnceLock::new(), quant_dev: std::sync::OnceLock::new() };
         let x = vec![1.0f32; 32];
         let mut out = [0.0f32; 1];
         matvec(&mut out, &w, &x);
@@ -2229,10 +2278,50 @@ mod tests {
         // out[0]=11, out[16]=12, resto=10 -> soma com x=1: 323.
         let mut bytes = vec![0x00u8, 0x3C, 0x00, 0x49, 0x21];
         bytes.extend([0u8; 15]);
-        let w = Tensor { shape: vec![32, 1], data: TensorData::Raw { ggml_type: GgmlType::Q4_1, bytes: RawBytes::Owned(bytes) }, cuda_dev: std::sync::OnceLock::new() };
+        let w = Tensor { shape: vec![32, 1], data: TensorData::Raw { ggml_type: GgmlType::Q4_1, bytes: RawBytes::Owned(bytes) }, cuda_dev: std::sync::OnceLock::new(), quant_dev: std::sync::OnceLock::new() };
         let x = vec![1.0f32; 32];
         let mut out = [0.0f32; 1];
         matvec(&mut out, &w, &x);
         assert!((out[0] - 323.0).abs() < 1e-4, "got {}", out[0]);
+    }
+
+
+    #[test]
+    fn matvec_quant_gpu_matches_cpu() {
+        CUDA_BACKEND.get_or_init(|| aoryu_cuda::dyn_cuda::DynCuda::new().ok().map(std::sync::Arc::new));
+        match CUDA_BACKEND.get() { Some(Some(_)) => {}, _ => return }
+        assert!(aoryu_cuda::dyn_cuda::quant_available(), "aoryu_cuda.dll nao encontrada para o teste quant");
+        // Um tensor [be, 2] por tipo suportado: 2 blocos de bytes padrao deterministico.
+        let cases: &[(GgmlType, usize, usize)] = &[
+            (GgmlType::Q4_K, 256, 144),
+            (GgmlType::Q5_K, 256, 176),
+            (GgmlType::Q6_K, 256, 210),
+            (GgmlType::Q8_0, 32, 34),
+            (GgmlType::Q4_0, 32, 18),
+            (GgmlType::Q5_0, 32, 22),
+        ];
+        for (ty, be, bb) in cases {
+            let mut bytes: Vec<u8> = (0..(*bb * 2)).map(|i| ((i * 37 + 11) % 251) as u8).collect();
+            // d=f16 1.0 nos dois blocos para nao gerar escalas absurdas a partir do padrao
+            bytes[0] = 0x00; bytes[1] = 0x3C;
+            bytes[*bb] = 0x00; bytes[*bb + 1] = 0x3C;
+            if *ty == GgmlType::Q6_K {
+                bytes[208] = 0x00; bytes[209] = 0x3C;
+                bytes[*bb + 208] = 0x00; bytes[*bb + 209] = 0x3C;
+            }
+            let x: Vec<f32> = (0..*be).map(|i| ((i % 9) as f32 - 4.0) * 0.1).collect();
+            let dense = dequant_bytes_to_f32(&bytes, *ty, be * 2).unwrap();
+            let expected: Vec<f32> = (0..2).map(|o| (0..*be).map(|i| dense[o * be + i] * x[i]).sum()).collect();
+            let w = Tensor { shape: vec![*be, 2], data: TensorData::Raw { ggml_type: *ty, bytes: RawBytes::Owned(bytes) }, cuda_dev: std::sync::OnceLock::new(), quant_dev: std::sync::OnceLock::new() };
+            CUDA_GPU_LAYERS.store(1, std::sync::atomic::Ordering::Relaxed);
+            CUDA_CURRENT_LAYER.store(0, std::sync::atomic::Ordering::Relaxed);
+            let mut out = [0.0f32; 2];
+            matvec(&mut out, &w, &x);
+            CUDA_GPU_LAYERS.store(0, std::sync::atomic::Ordering::Relaxed);
+            CUDA_CURRENT_LAYER.store(-1, std::sync::atomic::Ordering::Relaxed);
+            for o in 0..2 {
+                assert!((out[o] - expected[o]).abs() <= 1e-3 + expected[o].abs() * 1e-4, "{ty:?} o={o} got {} expected {}", out[o], expected[o]);
+            }
+        }
     }
 }

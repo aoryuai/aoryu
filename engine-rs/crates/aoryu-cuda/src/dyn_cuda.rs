@@ -110,6 +110,19 @@ impl DynCuda {
         }
     }
 
+    /// Upload raw bytes (pesos quantizados) once to device.
+    pub fn upload_bytes(&self, data: &[u8]) -> Result<CudaF32Buffer> {
+        unsafe {
+            let bytes = data.len();
+            let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+            let st = (self.cudaMalloc)(&mut ptr as *mut _, bytes);
+            if st != 0 { return Err(AoryuError::Backend(format!("cudaMalloc upload_bytes: {st}"))); }
+            let st = (self.cudaMemcpy)(ptr, data.as_ptr() as *const _, bytes, cudaMemcpyHostToDevice);
+            if st != 0 { (self.cudaFree)(ptr); return Err(AoryuError::Backend(format!("cudaMemcpy upload_bytes: {st}"))); }
+            Ok(CudaF32Buffer { ptr, bytes, free: self.cudaFree })
+        }
+    }
+
     /// Matvec using pre-uploaded weight buffer. x uploaded per call (small).
     pub fn matvec_dev(&self, w: &CudaF32Buffer, x: &[f32], n_out: usize, n_in: usize) -> Result<Vec<f32>> {
         let d_w = w.ptr as *const std::ffi::c_void;
@@ -127,6 +140,28 @@ impl DynCuda {
             ck((self.cublasSgemv_v2)(self.handle, 1, n_in as i32, n_out as i32, &alpha as *const f32, d_w as *const f32, n_in as i32, sx.0 as *const f32, 1, &beta as *const f32, sy.0 as *mut f32, 1), "cublasSgemv_v2")?;
             let mut out = vec![0.0f32; n_out];
             ck((self.cudaMemcpy)(out.as_mut_ptr() as *mut _, sy.0 as *const _, bytes_y, cudaMemcpyDeviceToHost), "cudaMemcpy y")?;
+            Ok(out)
+        }
+    }
+
+    /// GEMV quantizado na GPU via kernels de aoryu_cuda.dll (pesos ficam quantizados no device).
+    /// type_id = id GGML (Q4_0=2, Q4_1=3, Q5_0=6, Q5_1=7, Q8_0=8, Q4_K=12, Q5_K=13, Q6_K=14).
+    pub fn matvec_quant(&self, w: &CudaF32Buffer, x: &[f32], n_out: usize, n_in: usize, type_id: i32) -> Result<Vec<f32>> {
+        let lib = quant_lib().ok_or_else(|| AoryuError::Backend("aoryu_cuda.dll (gemv_quant) indisponível".into()))?;
+        let d_w = w.ptr;
+        unsafe {
+            let bytes_x = n_in * std::mem::size_of::<f32>();
+            let bytes_y = n_out * std::mem::size_of::<f32>();
+            let mut sx = self.scratch_x.lock().unwrap();
+            if sx.1 < bytes_x { if !sx.0.is_null() { (self.cudaFree)(sx.0); } ck((self.cudaMalloc)(&mut sx.0 as *mut _, bytes_x), "cudaMalloc scratch_x")?; sx.1 = bytes_x; }
+            let mut sy = self.scratch_y.lock().unwrap();
+            if sy.1 < bytes_y { if !sy.0.is_null() { (self.cudaFree)(sy.0); } ck((self.cudaMalloc)(&mut sy.0 as *mut _, bytes_y), "cudaMalloc scratch_y")?; sy.1 = bytes_y; }
+            ck((self.cudaMemcpy)(sx.0, x.as_ptr() as *const _, bytes_x, cudaMemcpyHostToDevice), "cudaMemcpy x quant")?;
+            let st = (lib.gemv_quant)(d_w, sx.0 as *const f32, sy.0 as *mut f32, n_out as i32, n_in as i32, type_id);
+            if st != 0 { return Err(AoryuError::Backend(format!("aoryu_cuda_gemv_quant: {st}"))); }
+            // cudaMemcpy no stream default espera o kernel terminar antes de copiar.
+            let mut out = vec![0.0f32; n_out];
+            ck((self.cudaMemcpy)(out.as_mut_ptr() as *mut _, sy.0 as *const _, bytes_y, cudaMemcpyDeviceToHost), "cudaMemcpy y quant")?;
             Ok(out)
         }
     }
@@ -149,6 +184,44 @@ impl DynCuda {
     pub unsafe fn free_ptr(&self, p: *mut std::ffi::c_void) { if !p.is_null() { (self.cudaFree)(p); } }
     pub unsafe fn copy_h2d(&self, dst: *mut std::ffi::c_void, src: *const std::ffi::c_void, bytes: usize) -> Result<()> { ck((self.cudaMemcpy)(dst, src, bytes, cudaMemcpyHostToDevice), "cudaMemcpy H2D") }
     pub unsafe fn copy_d2h(&self, dst: *mut std::ffi::c_void, src: *const std::ffi::c_void, bytes: usize) -> Result<()> { ck((self.cudaMemcpy)(dst, src, bytes, cudaMemcpyDeviceToHost), "cudaMemcpy D2H") }
+}
+
+type GemvQuantFn = unsafe extern "C" fn(*const std::ffi::c_void, *const f32, *mut f32, i32, i32, i32) -> i32;
+
+pub struct QuantLib {
+    _lib: Library,
+    gemv_quant: GemvQuantFn,
+}
+
+static QUANT_LIB: std::sync::OnceLock<Option<QuantLib>> = std::sync::OnceLock::new();
+
+pub fn quant_lib() -> Option<&'static QuantLib> { QUANT_LIB.get_or_init(load_quant_lib).as_ref() }
+
+pub fn quant_available() -> bool { quant_lib().is_some() }
+
+fn load_quant_lib() -> Option<QuantLib> {
+    let mut cands: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            cands.push(d.join("../../cuda/aoryu_cuda.dll"));
+            cands.push(d.join("../../../cuda/aoryu_cuda.dll"));
+            cands.push(d.join("../cuda/aoryu_cuda.dll"));
+            cands.push(d.join("cuda/aoryu_cuda.dll"));
+        }
+    }
+    cands.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../cuda/aoryu_cuda.dll"));
+    cands.push("engine-rs\\cuda\\aoryu_cuda.dll".into());
+    cands.push(".\\cuda\\aoryu_cuda.dll".into());
+    cands.push("aoryu_cuda.dll".into());
+    for c in cands {
+        if let Ok(lib) = unsafe { Library::new(&c) } {
+            let f_opt = unsafe { lib.get::<GemvQuantFn>(b"aoryu_cuda_gemv_quant\0") }.ok().map(|s| *s);
+            if let Some(f) = f_opt {
+                return Some(QuantLib { _lib: lib, gemv_quant: f });
+            }
+        }
+    }
+    None
 }
 
 impl Drop for DynCuda {

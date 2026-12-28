@@ -109,4 +109,210 @@ API int aoryu_cuda_attention(float* out, const float* q, const float* k_cache, c
     return (int)cudaGetLastError();
 }
 
+// ---- Quantized GEMV: warp per output row, dequant on the fly (weights stay quantized on device) ----
+__device__ __forceinline__ float q_f16(const uint8_t* p) { return __half2float(*reinterpret_cast<const __half*>(p)); }
+
+__device__ __forceinline__ void get_scale_min_k4_dev(int j, const uint8_t* scales, int& sc, int& m) {
+    if (j < 4) { sc = scales[j] & 63; m = scales[j + 4] & 63; }
+    else { int q = j - 4; sc = (scales[q + 8] & 0xF) | ((scales[q] >> 6) << 4); m = (scales[q + 8] >> 4) | ((scales[q + 4] >> 6) << 4); }
+}
+
+} // fecha extern "C": templates nao podem ter linkage C
+
+template<int TID> __device__ __forceinline__ float dequant_elem(const uint8_t* b, int i);
+
+template<> __device__ __forceinline__ float dequant_elem<12>(const uint8_t* b, int i) { // Q4_K 144B/256
+    float d = q_f16(b), dmin = q_f16(b + 2);
+    int sub = i >> 5, l = i & 31, chunk = sub >> 1;
+    int sc, m; get_scale_min_k4_dev(sub, b + 4, sc, m);
+    uint8_t byte = b[16 + chunk * 32 + l];
+    int q = (sub & 1) == 0 ? (byte & 0xF) : (byte >> 4);
+    return d * (float)sc * (float)q - dmin * (float)m;
+}
+
+template<> __device__ __forceinline__ float dequant_elem<13>(const uint8_t* b, int i) { // Q5_K 176B/256
+    float d = q_f16(b), dmin = q_f16(b + 2);
+    int sub = i >> 5, l = i & 31, chunk = sub >> 1;
+    int sc, m; get_scale_min_k4_dev(sub, b + 4, sc, m);
+    uint8_t ql = b[48 + chunk * 32 + l];
+    uint8_t qh = b[16 + l];
+    int q = (sub & 1) == 0 ? ((ql & 0xF) + (((qh >> (2 * chunk)) & 1) ? 16 : 0))
+                           : (((ql >> 4) & 0xF) + (((qh >> (2 * chunk + 1)) & 1) ? 16 : 0));
+    return d * (float)sc * (float)q - dmin * (float)m;
+}
+
+template<> __device__ __forceinline__ float dequant_elem<14>(const uint8_t* b, int i) { // Q6_K 210B/256
+    int half = i >> 7, local = i & 127, quad = local >> 5, l = local & 31, is = l >> 4;
+    const uint8_t* ql = b + half * 64;
+    const uint8_t* qh = b + 128 + half * 32;
+    const uint8_t* scales = b + 192 + half * 8;
+    float d = q_f16(b + 208);
+    uint8_t qhb = qh[l];
+    int q;
+    switch (quad) {
+        case 0: q = (ql[l] & 0xF) | (((qhb >> 0) & 3) << 4); break;
+        case 1: q = (ql[l + 32] & 0xF) | (((qhb >> 2) & 3) << 4); break;
+        case 2: q = ((ql[l] >> 4) & 0xF) | (((qhb >> 4) & 3) << 4); break;
+        default: q = ((ql[l + 32] >> 4) & 0xF) | (((qhb >> 6) & 3) << 4); break;
+    }
+    return d * (float)(int8_t)scales[is + quad * 2] * (float)(q - 32);
+}
+
+template<> __device__ __forceinline__ float dequant_elem<8>(const uint8_t* b, int i) { // Q8_0 34B/32
+    return q_f16(b) * (float)(int8_t)b[2 + (i & 31)];
+}
+
+template<> __device__ __forceinline__ float dequant_elem<2>(const uint8_t* b, int i) { // Q4_0 18B/32
+    float d = q_f16(b);
+    uint8_t byte = b[2 + (i & 15)];
+    int q = i < 16 ? (byte & 0xF) : (byte >> 4);
+    return d * (float)(q - 8);
+}
+
+template<> __device__ __forceinline__ float dequant_elem<3>(const uint8_t* b, int i) { // Q4_1 20B/32
+    float d = q_f16(b), m = q_f16(b + 2);
+    uint8_t byte = b[4 + (i & 15)];
+    int q = i < 16 ? (byte & 0xF) : (byte >> 4);
+    return d * (float)q + m;
+}
+
+template<> __device__ __forceinline__ float dequant_elem<6>(const uint8_t* b, int i) { // Q5_0 22B/32
+    float d = q_f16(b);
+    uint32_t qh = *reinterpret_cast<const uint32_t*>(b + 2);
+    uint8_t byte = b[6 + (i & 15)];
+    int q = (i < 16 ? (byte & 0xF) : (byte >> 4)) + (((qh >> i) & 1) ? 16 : 0);
+    return d * (float)(q - 16);
+}
+
+template<> __device__ __forceinline__ float dequant_elem<7>(const uint8_t* b, int i) { // Q5_1 24B/32
+    float d = q_f16(b), m = q_f16(b + 2);
+    uint32_t qh = *reinterpret_cast<const uint32_t*>(b + 4);
+    uint8_t byte = b[8 + (i & 15)];
+    int q = (i < 16 ? (byte & 0xF) : (byte >> 4)) + (((qh >> i) & 1) ? 16 : 0);
+    return d * (float)q + m;
+}
+
+template<int TID, int BE, int BB>
+__global__ void gemv_quant_kernel(const uint8_t* w, const float* x, float* y, int n_out, int n_in) {
+    int warp = (blockIdx.x * (blockDim.x >> 5)) + (threadIdx.x >> 5);
+    int lane = threadIdx.x & 31;
+    if (warp >= n_out) return;
+    const uint8_t* row_w = w + (size_t)warp * (n_in / BE) * BB;
+    float acc = 0.0f;
+    for (int e = lane; e < n_in; e += 32) {
+        acc += dequant_elem<TID>(row_w + (size_t)(e / BE) * BB, e % BE) * x[e];
+    }
+    for (int o = 16; o > 0; o >>= 1) acc += __shfl_xor_sync(0xffffffffu, acc, o);
+    if (lane == 0) y[warp] = acc;
+}
+
+// v2 (Q4_K/Q5_K/Q6_K): escamas/minimas resolvidas 1x por sub-bloco (uniforme no warp),
+// em vez de unpack por elemento como no kernel generico.
+__global__ void gemv_q4k_kernel(const uint8_t* w, const float* x, float* y, int n_out, int n_in) {
+    int warp = (blockIdx.x * (blockDim.x >> 5)) + (threadIdx.x >> 5);
+    int lane = threadIdx.x & 31;
+    if (warp >= n_out) return;
+    const uint8_t* row_w = w + (size_t)warp * (n_in / 256) * 144;
+    float acc = 0.0f;
+    int n_sb = n_in / 256;
+    for (int sb = 0; sb < n_sb; ++sb) {
+        const uint8_t* blk = row_w + (size_t)sb * 144;
+        float d = q_f16(blk), dmin = q_f16(blk + 2);
+        const uint8_t* scales = blk + 4;
+        const uint8_t* qs = blk + 16;
+        const float* xp = x + sb * 256;
+        #pragma unroll
+        for (int sub = 0; sub < 8; ++sub) {
+            int sc, mn; get_scale_min_k4_dev(sub, scales, sc, mn);
+            float d1 = d * (float)sc, m1 = dmin * (float)mn;
+            uint8_t byte = qs[(sub >> 1) * 32 + lane];
+            int q = (sub & 1) == 0 ? (byte & 0xF) : (byte >> 4);
+            acc += (d1 * (float)q - m1) * xp[sub * 32 + lane];
+        }
+    }
+    for (int o = 16; o > 0; o >>= 1) acc += __shfl_xor_sync(0xffffffffu, acc, o);
+    if (lane == 0) y[warp] = acc;
+}
+
+__global__ void gemv_q5k_kernel(const uint8_t* w, const float* x, float* y, int n_out, int n_in) {
+    int warp = (blockIdx.x * (blockDim.x >> 5)) + (threadIdx.x >> 5);
+    int lane = threadIdx.x & 31;
+    if (warp >= n_out) return;
+    const uint8_t* row_w = w + (size_t)warp * (n_in / 256) * 176;
+    float acc = 0.0f;
+    int n_sb = n_in / 256;
+    for (int sb = 0; sb < n_sb; ++sb) {
+        const uint8_t* blk = row_w + (size_t)sb * 176;
+        float d = q_f16(blk), dmin = q_f16(blk + 2);
+        const uint8_t* scales = blk + 4;
+        const uint8_t* qh = blk + 16;
+        const uint8_t* qs = blk + 48;
+        const float* xp = x + sb * 256;
+        #pragma unroll
+        for (int sub = 0; sub < 8; ++sub) {
+            int sc, mn; get_scale_min_k4_dev(sub, scales, sc, mn);
+            float d1 = d * (float)sc, m1 = dmin * (float)mn;
+            uint8_t ql = qs[(sub >> 1) * 32 + lane];
+            int bit = (qh[lane] >> (2 * (sub >> 1) + (sub & 1))) & 1;
+            int q = ((sub & 1) == 0 ? (ql & 0xF) : (ql >> 4)) + (bit ? 16 : 0);
+            acc += (d1 * (float)q - m1) * xp[sub * 32 + lane];
+        }
+    }
+    for (int o = 16; o > 0; o >>= 1) acc += __shfl_xor_sync(0xffffffffu, acc, o);
+    if (lane == 0) y[warp] = acc;
+}
+
+__global__ void gemv_q6k_kernel(const uint8_t* w, const float* x, float* y, int n_out, int n_in) {
+    int warp = (blockIdx.x * (blockDim.x >> 5)) + (threadIdx.x >> 5);
+    int lane = threadIdx.x & 31;
+    if (warp >= n_out) return;
+    const uint8_t* row_w = w + (size_t)warp * (n_in / 256) * 210;
+    float acc = 0.0f;
+    int n_sb = n_in / 256;
+    for (int sb = 0; sb < n_sb; ++sb) {
+        const uint8_t* blk = row_w + (size_t)sb * 210;
+        float d = q_f16(blk + 208);
+        const uint8_t* scales = blk + 192;
+        const float* xp = x + sb * 256;
+        #pragma unroll
+        for (int half = 0; half < 2; ++half) {
+            const uint8_t* ql = blk + half * 64;
+            const uint8_t* qh = blk + 128 + half * 32;
+            uint8_t qhb = qh[lane];
+            #pragma unroll
+            for (int quad = 0; quad < 4; ++quad) {
+                // escala depende só de lane>>4 (2 valores por quad): select, sem array indexado por lane
+                float s = (lane < 16) ? d * (float)(int8_t)scales[half * 8 + quad * 2]
+                                      : d * (float)(int8_t)scales[half * 8 + quad * 2 + 1];
+                int q;
+                switch (quad) {
+                    case 0: q = (ql[lane] & 0xF) | (((qhb >> 0) & 3) << 4); break;
+                    case 1: q = (ql[lane + 32] & 0xF) | (((qhb >> 2) & 3) << 4); break;
+                    case 2: q = ((ql[lane] >> 4) & 0xF) | (((qhb >> 4) & 3) << 4); break;
+                    default: q = ((ql[lane + 32] >> 4) & 0xF) | (((qhb >> 6) & 3) << 4); break;
+                }
+                acc += s * (float)(q - 32) * xp[half * 128 + quad * 32 + lane];
+            }
+        }
+    }
+    for (int o = 16; o > 0; o >>= 1) acc += __shfl_xor_sync(0xffffffffu, acc, o);
+    if (lane == 0) y[warp] = acc;
+}
+
+API int aoryu_cuda_gemv_quant(const void* w, const float* x, float* y, int n_out, int n_in, int type_id) {
+    if (!w || !x || !y || n_out <= 0 || n_in <= 0) return -1;
+    const int grid = (n_out + 7) / 8;
+    const uint8_t* wp = (const uint8_t*)w;
+    switch (type_id) {
+        case 12: gemv_q4k_kernel<<<grid, 256>>>(wp, x, y, n_out, n_in); break;
+        case 13: gemv_q5k_kernel<<<grid, 256>>>(wp, x, y, n_out, n_in); break;
+        case 14: gemv_q6k_kernel<<<grid, 256>>>(wp, x, y, n_out, n_in); break;
+        case 8:  gemv_quant_kernel<8, 32, 34><<<grid, 256>>>(wp, x, y, n_out, n_in); break;
+        case 2:  gemv_quant_kernel<2, 32, 18><<<grid, 256>>>(wp, x, y, n_out, n_in); break;
+        case 3:  gemv_quant_kernel<3, 32, 20><<<grid, 256>>>(wp, x, y, n_out, n_in); break;
+        case 6:  gemv_quant_kernel<6, 32, 22><<<grid, 256>>>(wp, x, y, n_out, n_in); break;
+        case 7:  gemv_quant_kernel<7, 32, 24><<<grid, 256>>>(wp, x, y, n_out, n_in); break;
+        default: return -2;
+    }
+    return (int)cudaGetLastError();
 }
