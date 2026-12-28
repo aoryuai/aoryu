@@ -122,7 +122,9 @@ impl DynCuda {
             if sy.1 < bytes_y { if !sy.0.is_null() { (self.cudaFree)(sy.0); } ck((self.cudaMalloc)(&mut sy.0 as *mut _, bytes_y), "cudaMalloc scratch_y")?; sy.1 = bytes_y; }
             ck((self.cudaMemcpy)(sx.0, x.as_ptr() as *const _, bytes_x, cudaMemcpyHostToDevice), "cudaMemcpy x")?;
             let alpha: f32 = 1.0; let beta: f32 = 0.0;
-            ck((self.cublasSgemv_v2)(self.handle, 0, n_in as i32, n_out as i32, &alpha as *const f32, d_w as *const f32, n_in as i32, sx.0 as *const f32, 1, &beta as *const f32, sy.0 as *mut f32, 1), "cublasSgemv_v2")?;
+            // Buffer em ordem GGUF (row-major W[n_out][n_in]) visto como col-major é W^T (n_in×n_out);
+            // y = W*x exige trans=T (A^T*x), senão o cuBLAS computa W^T*x com dimensões trocadas.
+            ck((self.cublasSgemv_v2)(self.handle, 1, n_in as i32, n_out as i32, &alpha as *const f32, d_w as *const f32, n_in as i32, sx.0 as *const f32, 1, &beta as *const f32, sy.0 as *mut f32, 1), "cublasSgemv_v2")?;
             let mut out = vec![0.0f32; n_out];
             ck((self.cudaMemcpy)(out.as_mut_ptr() as *mut _, sy.0 as *const _, bytes_y, cudaMemcpyDeviceToHost), "cudaMemcpy y")?;
             Ok(out)
@@ -138,7 +140,7 @@ impl DynCuda {
     pub unsafe fn matvec_dev_ptrs(&self, w: &CudaF32Buffer, x_d: *const std::ffi::c_void, y_d: *mut std::ffi::c_void, n_out: usize, n_in: usize) -> Result<()> {
         let d_w = w.ptr as *const std::ffi::c_void;
         let alpha: f32 = 1.0; let beta: f32 = 0.0;
-        ck((self.cublasSgemv_v2)(self.handle, 0, n_in as i32, n_out as i32, &alpha as *const f32, d_w as *const f32, n_in as i32, x_d as *const f32, 1, &beta as *const f32, y_d as *mut f32, 1), "cublasSgemv_v2")
+        ck((self.cublasSgemv_v2)(self.handle, 1, n_in as i32, n_out as i32, &alpha as *const f32, d_w as *const f32, n_in as i32, x_d as *const f32, 1, &beta as *const f32, y_d as *mut f32, 1), "cublasSgemv_v2")
     }
     pub unsafe fn alloc(&self, bytes: usize) -> Result<*mut std::ffi::c_void> {
         let mut p: *mut std::ffi::c_void = std::ptr::null_mut();
@@ -152,5 +154,27 @@ impl DynCuda {
 impl Drop for DynCuda {
     fn drop(&mut self) {
         unsafe { (self.cublasDestroy_v2)(self.handle); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // O buffer de pesos vem em ordem GGUF (dim0=inner/n_in varia mais rápido):
+    // elemento (out,in) em w[out*n_in+in]. matvec_dev deve computar y = W_rowmajor * x.
+    #[test]
+    fn matvec_dev_matches_cpu_reference() {
+        let Ok(b) = DynCuda::new() else { return }; // sem CUDA acessível: pula
+        let (n_in, n_out) = (37usize, 19usize);
+        let w: Vec<f32> = (0..n_in * n_out).map(|i| ((i % 13) as f32 - 6.0) * 0.1).collect();
+        let x: Vec<f32> = (0..n_in).map(|i| ((i % 7) as f32 - 3.0) * 0.25).collect();
+        let buf = b.upload_f32(&w).unwrap();
+        let y = b.matvec_dev(&buf, &x, n_out, n_in).unwrap();
+        assert_eq!(y.len(), n_out);
+        for o in 0..n_out {
+            let expected: f32 = (0..n_in).map(|i| w[o * n_in + i] * x[i]).sum();
+            assert!((y[o] - expected).abs() < 1e-3, "o={o} got {} expected {expected}", y[o]);
+        }
     }
 }

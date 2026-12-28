@@ -90,6 +90,20 @@ pub fn dequant_q5_0(block: &[u8]) -> [f32; 32] {
     out
 }
 
+/// Standard GGML Q4_1: f16 delta + f16 min + 16 bytes (32 nibbles unsigned), 32 elementos, 20 bytes.
+pub fn dequant_q4_1(block: &[u8]) -> [f32; 32] {
+    assert!(block.len() >= 20, "Q4_1 block too short");
+    let d = f16_to_f32(u16::from_le_bytes([block[0], block[1]]));
+    let m = f16_to_f32(u16::from_le_bytes([block[2], block[3]]));
+    let mut out = [0.0f32; 32];
+    for j in 0..16 {
+        let b = block[4 + j];
+        out[j] = d * (b & 0x0F) as f32 + m;
+        out[j + 16] = d * ((b >> 4) & 0x0F) as f32 + m;
+    }
+    out
+}
+
 /// Standard GGML Q5_1: f16 delta + f16 min + 4 bytes qh + 16 bytes ql, 32 elements, 24 bytes.
 pub fn dequant_q5_1(block: &[u8]) -> [f32; 32] {
     assert!(block.len() >= 24, "Q5_1 block too short");

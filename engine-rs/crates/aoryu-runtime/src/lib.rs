@@ -1,4 +1,4 @@
-﻿//! Minimal CPU inference runtime for GGUF Llama/Qwen2-family models.
+//! Minimal CPU inference runtime for GGUF Llama/Qwen2-family models.
 //! Phase 2 bootstrap: correctness-first, single-sequence, CPU f32.
 //! Supports: F32/F16/Q8_0/Q4_0/Q4_K/Q6_K tensors, BPE tokenizer from GGUF,
 //! GQA, RoPE, RMSNorm, SwiGLU, q/k/v bias (Qwen2), greedy/top-k/top-p sampling.
@@ -146,6 +146,9 @@ fn dequant_block_into(blk: &[u8], ggml_type: GgmlType, out: &mut [f32]) {
     match ggml_type {
         GgmlType::Q8_0 => { let v = aoryu_gguf::dequant_q8_0_raw(blk); out[..32].copy_from_slice(&v); }
         GgmlType::Q4_0 => { let v = aoryu_gguf::dequant_q4_0_raw(blk); out[..32].copy_from_slice(&v); }
+        GgmlType::Q4_1 => { let v = aoryu_gguf::dequant_q4_1(blk); out[..32].copy_from_slice(&v); }
+        GgmlType::Q5_0 => { let v = aoryu_gguf::dequant_q5_0(blk); out[..32].copy_from_slice(&v); }
+        GgmlType::Q5_1 => { let v = aoryu_gguf::dequant_q5_1(blk); out[..32].copy_from_slice(&v); }
         GgmlType::Q4_K => { let v = aoryu_gguf::dequant_q4_k(blk); out[..256].copy_from_slice(&v); }
         GgmlType::Q5_K => { let v = aoryu_gguf::dequant_q5_k(blk); out[..256].copy_from_slice(&v); }
         GgmlType::Q6_K => { let v = aoryu_gguf::dequant_q6_k(blk); out[..256].copy_from_slice(&v); }
@@ -220,6 +223,15 @@ fn dequant_bytes_to_f32(bytes: &[u8], ggml_type: GgmlType, n: usize) -> Result<V
             for (bi, chunk) in data.chunks_mut(be).enumerate() {
                 let blk = &bytes[bi*bb..(bi+1)*bb];
                 let out = aoryu_gguf::dequant_q5_0(blk);
+                let ncopy = chunk.len().min(32);
+                chunk[..ncopy].copy_from_slice(&out[..ncopy]);
+            }
+        }
+        GgmlType::Q4_1 => {
+            let (be, bb) = (32usize, 20usize);
+            for (bi, chunk) in data.chunks_mut(be).enumerate() {
+                let blk = &bytes[bi*bb..(bi+1)*bb];
+                let out = aoryu_gguf::dequant_q4_1(blk);
                 let ncopy = chunk.len().min(32);
                 chunk[..ncopy].copy_from_slice(&out[..ncopy]);
             }
@@ -602,6 +614,26 @@ fn apply_rope_normal_with_freqs(x: &mut [f32], n_heads: usize, head_dim: usize, 
     }
 }
 
+/// NeoX RoPE parcial (qwen35): rotaciona só as primeiras `n_rot` dims de cada head;
+/// theta_i = pos * base^(-2i/n_rot), pares (i, i+n_rot/2). Igual ao llama.cpp (k_attn_prep).
+fn apply_rope_partial_neox(x: &mut [f32], n_heads: usize, head_dim: usize, n_rot: usize, pos: usize, freq_base: f32, rope_scale: f32) {
+    let n_rot = n_rot.min(head_dim);
+    let half = n_rot / 2;
+    if half == 0 { return; }
+    for h in 0..n_heads {
+        let off = h * head_dim;
+        for i in 0..half {
+            let freq = freq_base.powf(-2.0 * i as f32 / n_rot as f32);
+            let angle = (pos as f32 / rope_scale.max(1.0)) * freq;
+            let (s, cs) = angle.sin_cos();
+            let x0 = x[off + i];
+            let x1 = x[off + i + half];
+            x[off + i] = x0 * cs - x1 * s;
+            x[off + i + half] = x0 * s + x1 * cs;
+        }
+    }
+}
+
 fn erf_approx(x: f32) -> f32 {
     // Abramowitz and Stegun approximation
     let sign = if x < 0.0 { -1.0 } else { 1.0 };
@@ -710,6 +742,10 @@ pub struct ModelConfig {
     pub sliding_window: usize,
     pub n_embd_per_layer: usize,
     pub attention_scale: f32,
+    // Qwen3.5 GDN (gated delta net) + partial rope
+    pub ssm_state_size: usize,
+    pub ssm_conv_kernel: usize,
+    pub rope_dimension_count: usize,
 }
 pub struct KvCache {
     // Paged-backed storage: [layer][block][block_tokens * kv_dim].
@@ -891,7 +927,10 @@ impl LlamaModel {
         let sliding_window = get_u(&p("attention.sliding_window"), 0);
         let n_embd_per_layer = get_u(&p("embedding_length_per_layer_input"), 0);
         let attention_scale = if arch == "gemma4" { 1.0 } else { 0.0 }; // 0 => 1/sqrt(head_dim)
-        let mut cfg = ModelConfig { arch: arch.clone(), n_vocab, n_ctx, n_embd, n_head, n_head_kv, n_layer, n_ff, head_dim, rope_base, rope_scale, norm_eps, rope_neox, embd_scale, attn_softcap, final_softcap, use_gelu_tanh, n_experts, n_experts_used, rope_base_swa, head_dim_swa, sliding_window, n_embd_per_layer, attention_scale };
+        let ssm_state_size = get_u(&p("ssm.state_size"), 0);
+        let ssm_conv_kernel = get_u(&p("ssm.conv_kernel"), 0);
+        let rope_dimension_count = get_u(&p("rope.dimension_count"), 0);
+        let mut cfg = ModelConfig { arch: arch.clone(), n_vocab, n_ctx, n_embd, n_head, n_head_kv, n_layer, n_ff, head_dim, rope_base, rope_scale, norm_eps, rope_neox, embd_scale, attn_softcap, final_softcap, use_gelu_tanh, n_experts, n_experts_used, rope_base_swa, head_dim_swa, sliding_window, n_embd_per_layer, attention_scale, ssm_state_size, ssm_conv_kernel, rope_dimension_count };
         if cfg.n_experts == 0 {
             // infer from tensor names when metadata missing (Mixtral-style)
             let probe = "blk.0.ffn_gate_inp.weight";
@@ -1258,8 +1297,103 @@ impl LlamaModel {
             xb.copy_from_slice(&x);
             rms_norm(&mut xb, layer.attn_norm.as_f32().as_ref(), c.norm_eps, add_one);
 
-            // attention (dense GQA path)
-            if let (Some(wq), Some(wk), Some(wv), Some(wo)) = (&layer.wq, &layer.wk, &layer.wv, &layer.wo) {
+            // GDN (qwen35 linear layers): attn_qkv + ssm_* — gated delta-rule recurrent step.
+            // Math follows llama.cpp qwen35 / fused_gdn (conv1d causal + SiLU, L2-norm q/k,
+            // decay exp(softplus(alpha+dt)*A), delta rule, RMSNorm gated by silu(z), out proj).
+            if layer.wq.is_none() && layer.attn_qkv.is_some() && layer.ssm_out.is_some() {
+                if let (Some(wqkv), Some(wgate), Some(walpha), Some(wbeta), Some(wconv), Some(wdtb), Some(wa), Some(wnorm), Some(wout)) =
+                    (&layer.attn_qkv, &layer.attn_gate, &layer.ssm_alpha, &layer.ssm_beta, &layer.ssm_conv1d, &layer.ssm_dt_bias, &layer.ssm_a, &layer.ssm_norm, &layer.ssm_out)
+                {
+                    let d_state = if c.ssm_state_size > 0 { c.ssm_state_size } else { 128 };
+                    let taps = if c.ssm_conv_kernel > 0 { c.ssm_conv_kernel } else { 4 };
+                    let h_v = walpha.dim1();
+                    let v_dim = h_v * d_state;
+                    let qkv_dim = wqkv.dim1();
+                    if h_v > 0 && taps >= 2 && qkv_dim > v_dim && (qkv_dim - v_dim) % (2 * d_state) == 0 {
+                        let h_k = (qkv_dim - v_dim) / 2 / d_state;
+                        let q_dim_g = h_k * d_state;
+                        let mut qkv = vec![0.0f32; qkv_dim];
+                        matvec(&mut qkv, wqkv, &xb);
+                        // causal depthwise conv1d (kernel taps) + SiLU, history em cache.conv[l]
+                        if cache.conv[l].len() != qkv_dim * (taps - 1) { cache.conv[l] = vec![0.0f32; qkv_dim * (taps - 1)]; }
+                        let conv_w = wconv.as_f32();
+                        let mut conv_out = vec![0.0f32; qkv_dim];
+                        for ch in 0..qkv_dim {
+                            let base = ch * (taps - 1);
+                            let mut acc = 0.0f32;
+                            for t in 0..taps - 1 { acc += cache.conv[l][base + t] * conv_w[ch * taps + t]; }
+                            acc += qkv[ch] * conv_w[ch * taps + taps - 1];
+                            for t in 0..taps - 2 { cache.conv[l][base + t] = cache.conv[l][base + t + 1]; }
+                            cache.conv[l][base + taps - 2] = qkv[ch];
+                            conv_out[ch] = silu(acc);
+                        }
+                        // L2 norm q/k heads (canais [0, 2*h_k*d_state))
+                        for head in 0..2 * h_k {
+                            let off = head * d_state;
+                            let mut ss = 0.0f32;
+                            for i in 0..d_state { let vv = conv_out[off + i]; ss += vv * vv; }
+                            let inv = 1.0f32 / (ss + c.norm_eps).sqrt();
+                            for i in 0..d_state { conv_out[off + i] *= inv; }
+                        }
+                        let mut beta_raw = vec![0.0f32; h_v];
+                        matvec(&mut beta_raw, wbeta, &xb);
+                        let mut alpha_raw = vec![0.0f32; h_v];
+                        matvec(&mut alpha_raw, walpha, &xb);
+                        let dt_bias = wdtb.as_f32();
+                        let ssm_a_w = wa.as_f32();
+                        let mut beta = vec![0.0f32; h_v];
+                        let mut decay = vec![0.0f32; h_v];
+                        for h in 0..h_v {
+                            beta[h] = 1.0 / (1.0 + (-beta_raw[h]).exp());
+                            let v = alpha_raw[h] + dt_bias.get(h).copied().unwrap_or(0.0);
+                            let sp = if v > 20.0 { v } else { (1.0 + v.exp()).ln() };
+                            decay[h] = (sp * ssm_a_w.get(h).copied().unwrap_or(0.0)).exp();
+                        }
+                        let mut z = vec![0.0f32; v_dim];
+                        matvec(&mut z, wgate, &xb);
+                        if cache.ssm[l].len() != h_v * d_state * d_state { cache.ssm[l] = vec![0.0f32; h_v * d_state * d_state]; }
+                        let norm_w = wnorm.as_f32();
+                        let inv_sqrt_d = 1.0f32 / (d_state as f32).sqrt();
+                        let mut gdn_out = vec![0.0f32; v_dim];
+                        for h in 0..h_v {
+                            let kh = h % h_k.max(1);
+                            let qh = &conv_out[kh * d_state..(kh + 1) * d_state];
+                            let khv = &conv_out[q_dim_g + kh * d_state..q_dim_g + (kh + 1) * d_state];
+                            let vh = &conv_out[2 * q_dim_g + h * d_state..2 * q_dim_g + (h + 1) * d_state];
+                            let sbase = h * d_state * d_state;
+                            let g = decay[h];
+                            let mut delta = vec![0.0f32; d_state];
+                            for col in 0..d_state {
+                                let mut kv = 0.0f32;
+                                for row in 0..d_state { kv += cache.ssm[l][sbase + row * d_state + col] * khv[row]; }
+                                delta[col] = (vh[col] - g * kv) * beta[h];
+                            }
+                            for row in 0..d_state {
+                                for col in 0..d_state {
+                                    let idx = sbase + row * d_state + col;
+                                    cache.ssm[l][idx] = g * cache.ssm[l][idx] + khv[row] * delta[col];
+                                }
+                            }
+                            let mut o = vec![0.0f32; d_state];
+                            for col in 0..d_state {
+                                let mut acc = 0.0f32;
+                                for row in 0..d_state { acc += cache.ssm[l][sbase + row * d_state + col] * qh[row]; }
+                                o[col] = acc * inv_sqrt_d;
+                            }
+                            let mut ss = 0.0f32;
+                            for vv in &o { ss += vv * vv; }
+                            let inv = 1.0f32 / ((ss / d_state as f32) + c.norm_eps).sqrt();
+                            for col in 0..d_state {
+                                let gw = norm_w.get(col).copied().unwrap_or(1.0);
+                                gdn_out[h * d_state + col] = o[col] * inv * gw * silu(z[h * d_state + col]);
+                            }
+                        }
+                        let mut proj = vec![0.0f32; n_embd];
+                        matvec(&mut proj, wout, &gdn_out);
+                        add_inplace(&mut x, &proj);
+                    }
+                }
+            } else if let (Some(wq), Some(wk), Some(wv), Some(wo)) = (&layer.wq, &layer.wk, &layer.wv, &layer.wo) {
                 let q_dim = wq.dim1();
                 let k_dim = wk.dim1();
                 let v_dim = wv.dim1();
@@ -1275,9 +1409,28 @@ impl LlamaModel {
                 if let Some(b) = &layer.bq { add_inplace(&mut q, b.as_f32().as_ref()); }
                 if let Some(b) = &layer.bk { add_inplace(&mut k, b.as_f32().as_ref()); }
                 if let Some(b) = &layer.bv { add_inplace(&mut v, b.as_f32().as_ref()); }
+                // qwen35 full-attention: attn_q funde pares [q|gate] por head (stride 2*head_dim);
+                // gate vira multiplicador sigmoid da saída da atenção (llama.cpp k_attn_prep/k_attn).
+                let mut attn_gate_q: Option<Vec<f32>> = None;
+                if c.arch == "qwen35" && c.head_dim > 0 && q_dim == c.n_head * 2 * c.head_dim {
+                    let hd = c.head_dim;
+                    let stride = 2 * hd;
+                    let mut q_only = vec![0.0f32; c.n_head * hd];
+                    let mut gate_only = vec![0.0f32; c.n_head * hd];
+                    for h in 0..c.n_head {
+                        q_only[h * hd..(h + 1) * hd].copy_from_slice(&q[h * stride..h * stride + hd]);
+                        gate_only[h * hd..(h + 1) * hd].copy_from_slice(&q[h * stride + hd..h * stride + stride]);
+                    }
+                    q = q_only;
+                    attn_gate_q = Some(gate_only);
+                }
+                let q_head_dim = if attn_gate_q.is_some() { c.head_dim } else { q_head_dim };
                 if let Some(qn) = &layer.q_norm { rms_norm(&mut q, qn.as_f32().as_ref(), c.norm_eps, add_one); }
                 if let Some(kn) = &layer.k_norm { rms_norm(&mut k, kn.as_f32().as_ref(), c.norm_eps, add_one); }
-                if c.rope_neox { apply_rope(&mut q, c.n_head, q_head_dim, pos, c.rope_base, c.rope_scale); apply_rope(&mut k, c.n_head_kv, k_head_dim, pos, c.rope_base, c.rope_scale); }
+                if c.rope_dimension_count > 0 && c.rope_dimension_count < q_head_dim && c.rope_dimension_count < k_head_dim {
+                    apply_rope_partial_neox(&mut q, c.n_head, q_head_dim, c.rope_dimension_count, pos, c.rope_base, c.rope_scale);
+                    apply_rope_partial_neox(&mut k, c.n_head_kv, k_head_dim, c.rope_dimension_count, pos, c.rope_base, c.rope_scale);
+                } else if c.rope_neox { apply_rope(&mut q, c.n_head, q_head_dim, pos, c.rope_base, c.rope_scale); apply_rope(&mut k, c.n_head_kv, k_head_dim, pos, c.rope_base, c.rope_scale); }
                 else { apply_rope_normal(&mut q, c.n_head, q_head_dim, pos, c.rope_base, c.rope_scale); apply_rope_normal(&mut k, c.n_head_kv, k_head_dim, pos, c.rope_base, c.rope_scale); }
                 let kv_dim_store = c.n_head_kv * k_head_dim.max(v_head_dim);
                 let mut k_store = vec![0.0f32; kv_dim_store];
@@ -1312,6 +1465,9 @@ impl LlamaModel {
                         let wgt = scores[t];
                         for i in 0..v_head_dim { attn_out[qout+i] += wgt * v_row[voff+i]; }
                     }
+                }
+                if let Some(gq) = &attn_gate_q {
+                    for i in 0..attn_out.len().min(gq.len()) { attn_out[i] *= 1.0 / (1.0 + (-gq[i]).exp()); }
                 }
                 let mut proj = vec![0.0f32; n_embd];
                 matvec(&mut proj, wo, &attn_out);
@@ -1746,6 +1902,9 @@ impl LlamaModel {
             sliding_window: 0,
             n_embd_per_layer: 0,
             attention_scale: 1.0 / (cfg_hf.head_dim as f32).sqrt(),
+            ssm_state_size: 0,
+            ssm_conv_kernel: 0,
+            rope_dimension_count: 0,
         };
         let tokenizer = load_tokenizer_json(&dir, cfg_hf.bos, cfg_hf.eos, cfg_hf.chat_template.clone()).unwrap_or_else(|_| Tokenizer { tokens: vec![], scores: vec![], token_types: vec![], merges: vec![], bos: cfg_hf.bos, eos: cfg_hf.eos, vocab: HashMap::new(), chat_template: cfg_hf.chat_template.clone() });
         let files = safetensors_files(&dir)?;
@@ -1995,5 +2154,31 @@ mod tests {
         matvec(&mut out, &w, &x);
         assert!((out[0] - 6.0).abs() < 1e-5);
         assert!((out[1] - 15.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn matvec_q5_0_row_block() {
+        // Bloco Q5_0: d=1.0 (f16 0x3C00), qh=0, qs=0x88 x16 -> cada valor = 1.0*(8-16) = -8.
+        let mut bytes = vec![0x00u8, 0x3C];
+        bytes.extend([0u8; 4]);
+        bytes.extend([0x88u8; 16]);
+        let w = Tensor { shape: vec![32, 1], data: TensorData::Raw { ggml_type: GgmlType::Q5_0, bytes: RawBytes::Owned(bytes) }, cuda_dev: std::sync::OnceLock::new() };
+        let x = vec![1.0f32; 32];
+        let mut out = [0.0f32; 1];
+        matvec(&mut out, &w, &x);
+        assert!((out[0] + 256.0).abs() < 1e-4, "got {}", out[0]);
+    }
+
+    #[test]
+    fn matvec_q4_1_row_block() {
+        // Bloco Q4_1: d=1.0, m=10.0 (f16 0x4900), qs[0]=0x21, demais 0x00.
+        // out[0]=11, out[16]=12, resto=10 -> soma com x=1: 323.
+        let mut bytes = vec![0x00u8, 0x3C, 0x00, 0x49, 0x21];
+        bytes.extend([0u8; 15]);
+        let w = Tensor { shape: vec![32, 1], data: TensorData::Raw { ggml_type: GgmlType::Q4_1, bytes: RawBytes::Owned(bytes) }, cuda_dev: std::sync::OnceLock::new() };
+        let x = vec![1.0f32; 32];
+        let mut out = [0.0f32; 1];
+        matvec(&mut out, &w, &x);
+        assert!((out[0] - 323.0).abs() < 1e-4, "got {}", out[0]);
     }
 }
