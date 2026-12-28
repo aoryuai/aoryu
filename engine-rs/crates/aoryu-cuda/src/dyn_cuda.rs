@@ -42,6 +42,7 @@ pub struct DynCuda {
     _cublas: Library,
     scratch_x: std::sync::Mutex<(*mut std::ffi::c_void, usize)>,
     scratch_y: std::sync::Mutex<(*mut std::ffi::c_void, usize)>,
+    scratch_w: std::sync::Mutex<(*mut std::ffi::c_void, usize)>,
     cudaMalloc: unsafe extern "C" fn(*mut *mut std::ffi::c_void, usize) -> cudaError_t,
     cudaFree: unsafe extern "C" fn(*mut std::ffi::c_void) -> cudaError_t,
     cudaMemcpy: unsafe extern "C" fn(*mut std::ffi::c_void, *const std::ffi::c_void, usize, cudaMemcpyKind) -> cudaError_t,
@@ -93,7 +94,7 @@ impl DynCuda {
             let mut handle: cublasHandle_t = std::ptr::null_mut();
             let st = cublasCreate_v2(&mut handle as *mut _);
             if st != 0 { return Err(AoryuError::Backend(format!("cublasCreate_v2 failed: {st}"))); }
-            Ok(Self { _cudart: cudart, _cublas: cublas, scratch_x: std::sync::Mutex::new((std::ptr::null_mut(), 0)), scratch_y: std::sync::Mutex::new((std::ptr::null_mut(), 0)), cudaMalloc, cudaFree, cudaMemcpy, cublasCreate_v2, cublasDestroy_v2, cublasSgemm_v2, cublasSgemv_v2, handle })
+            Ok(Self { _cudart: cudart, _cublas: cublas, scratch_x: std::sync::Mutex::new((std::ptr::null_mut(), 0)), scratch_y: std::sync::Mutex::new((std::ptr::null_mut(), 0)), scratch_w: std::sync::Mutex::new((std::ptr::null_mut(), 0)), cudaMalloc, cudaFree, cudaMemcpy, cublasCreate_v2, cublasDestroy_v2, cublasSgemm_v2, cublasSgemv_v2, handle })
         }
     }
 
@@ -166,6 +167,36 @@ impl DynCuda {
         }
     }
 
+    /// GEMM batched (prefill): Y[T×n_out] = X[T×n_in] · W^T com W quantizado no device.
+    /// Dequantiza W para scratch f32, sobe X, SGEMM cuBLAS (OP_T sobre o buffer row-major
+    /// é o mesmo truque do Sgemv: col-major lê W como W^T), desce Y.
+    pub fn gemm_quant(&self, wq: &CudaF32Buffer, x: &[f32], n_out: usize, n_in: usize, type_id: i32) -> Result<Vec<f32>> {
+        let lib = quant_lib().ok_or_else(|| AoryuError::Backend("aoryu_cuda.dll indisponível".into()))?;
+        let dequant = lib.dequant.ok_or_else(|| AoryuError::Backend("aoryu_cuda_dequant indisponível".into()))?;
+        if n_in == 0 || x.len() % n_in != 0 { return Err(AoryuError::Backend("gemm_quant: x.len() % n_in != 0".into())); }
+        let t = x.len() / n_in;
+        let d_w = wq.ptr;
+        unsafe {
+            let bytes_w = n_out * n_in * 4;
+            let bytes_x = x.len() * 4;
+            let bytes_y = t * n_out * 4;
+            let mut sw = self.scratch_w.lock().unwrap();
+            if sw.1 < bytes_w { if !sw.0.is_null() { (self.cudaFree)(sw.0); } ck((self.cudaMalloc)(&mut sw.0 as *mut _, bytes_w), "cudaMalloc scratch_w")?; sw.1 = bytes_w; }
+            let mut sx = self.scratch_x.lock().unwrap();
+            if sx.1 < bytes_x { if !sx.0.is_null() { (self.cudaFree)(sx.0); } ck((self.cudaMalloc)(&mut sx.0 as *mut _, bytes_x), "cudaMalloc scratch_x")?; sx.1 = bytes_x; }
+            let mut sy = self.scratch_y.lock().unwrap();
+            if sy.1 < bytes_y { if !sy.0.is_null() { (self.cudaFree)(sy.0); } ck((self.cudaMalloc)(&mut sy.0 as *mut _, bytes_y), "cudaMalloc scratch_y")?; sy.1 = bytes_y; }
+            let st = dequant(d_w, sw.0 as *mut f32, (n_out * n_in) as i64, type_id);
+            if st != 0 { return Err(AoryuError::Backend(format!("aoryu_cuda_dequant: {st}"))); }
+            ck((self.cudaMemcpy)(sx.0, x.as_ptr() as *const _, bytes_x, cudaMemcpyHostToDevice), "cudaMemcpy x gemm")?;
+            let alpha: f32 = 1.0; let beta: f32 = 0.0;
+            ck((self.cublasSgemm_v2)(self.handle, 1, 0, n_out as i32, t as i32, n_in as i32, &alpha as *const f32, sw.0 as *const f32, n_in as i32, sx.0 as *const f32, n_in as i32, &beta as *const f32, sy.0 as *mut f32, n_out as i32), "cublasSgemm_v2")?;
+            let mut out = vec![0.0f32; t * n_out];
+            ck((self.cudaMemcpy)(out.as_mut_ptr() as *mut _, sy.0 as *const _, bytes_y, cudaMemcpyDeviceToHost), "cudaMemcpy y gemm")?;
+            Ok(out)
+        }
+    }
+
     pub fn matvec(&self, w: &[f32], x: &[f32], n_out: usize, n_in: usize) -> Result<Vec<f32>> {
         let d_w = self.upload_f32(w)?;
         self.matvec_dev(&d_w, x, n_out, n_in)
@@ -187,10 +218,12 @@ impl DynCuda {
 }
 
 type GemvQuantFn = unsafe extern "C" fn(*const std::ffi::c_void, *const f32, *mut f32, i32, i32, i32) -> i32;
+type DequantFn = unsafe extern "C" fn(*const std::ffi::c_void, *mut f32, i64, i32) -> i32;
 
 pub struct QuantLib {
     _lib: Library,
     gemv_quant: GemvQuantFn,
+    dequant: Option<DequantFn>,
 }
 
 static QUANT_LIB: std::sync::OnceLock<Option<QuantLib>> = std::sync::OnceLock::new();
@@ -217,7 +250,8 @@ fn load_quant_lib() -> Option<QuantLib> {
         if let Ok(lib) = unsafe { Library::new(&c) } {
             let f_opt = unsafe { lib.get::<GemvQuantFn>(b"aoryu_cuda_gemv_quant\0") }.ok().map(|s| *s);
             if let Some(f) = f_opt {
-                return Some(QuantLib { _lib: lib, gemv_quant: f });
+                let dq = unsafe { lib.get::<DequantFn>(b"aoryu_cuda_dequant\0") }.ok().map(|s| *s);
+                return Some(QuantLib { _lib: lib, gemv_quant: f, dequant: dq });
             }
         }
     }

@@ -1,3 +1,16 @@
+## 2026-12-28 - engine-rs: prefill batched (GEMM por camada) para Qwen3.5 GPU
+- ngine-rs/crates/aoryu-runtime/src/lib.rs: adicionado orward_batch(tokens,start_pos,cache) - embeddings em lote; por camada faz RMSNorm por token, projeções em gemm_rows (GEMM quantizada CUDA quando disponível, fallback CPU paralelo) e mantém sequencial apenas estado GDN/KV/atenção; FFN gate/up/down batched. generate_stream e InferenceSession fazem prefill em chunks de 64 tokens via orward_batch (decode inalterado).
+- ngine-rs/crates/aoryu-cuda/src/dyn_cuda.rs / ngine-rs/cuda/aoryu_cuda.cu: kernel oryu_cuda_dequant + gemm_quant/scratch GEMM (prefill GEMM quantizado) adicionados; DLL local recompilada (
+vcc -O3 -arch=sm_86).
+- Validação: cargo check -p aoryu-runtime -p aoryu-cli; cargo test -p aoryu-runtime (5 passed, inclui matvec_quant_gpu_matches_cpu); cargo build -p aoryu-cli --release.
+- Bench (RTX 3060 12GB, Qwen3.5-9B-abliterated-Q4_K_M, --device cuda --n-gpu-layers 99 --ctx 2048 --temp 0):
+  - pp64/tg32: prefill 11.74 tok/s (5624ms), decode 7.47 tok/s (antes 8.01/8.06 tok/s, 8240ms prefill).
+  - pp512/tg8: prefill 14.14 tok/s (36342ms), decode 7.94 tok/s (antes 7.17/6.28 tok/s, 71717ms prefill). ~2x no prefill grande.
+- Paridade: saída greedy CPU==CUDA idêntica em prompt curto (Explain what 2+2 is in one short sentence., max 16, temp 0) => "- **Addition**: Comb".
+- Chat real via /v1/chat/completions (serve 8095, cuda/ngl99): prompt 759 toks + 49 gerados em 70.1s (coerente).
+- Limitações: atenção ainda O(n^2) por token no loop sequencial (projeções batched, score/softmax por token); gemma4 cai para forward sequencial; MoE pré-decode mantém caminho por token; sem kernel atenção batched/Flash.
+- Referência llama.cpp (mesmo modelo/GPU, ngl99, build 5595b906d): pp64 ~1001 tok/s, pp512 ~1459 tok/s, tg32 ~41.35 tok/s. engine-rs ainda bem atrás; gap: atenção/FFN kernels fused, flash attention, KV layout/GEMM batched real.
+
 ## 2026-12-27 - engine-rs: restauracao da integracao aoryu-cuda (backend cudarc) no runtime
 
 - `crates/aoryu-runtime/src/lib.rs`: `LlamaModel` ganhou campos `cuda` e `gpu_layers`; `RuntimeConfig` ganhou `device`; `load_with_config` inicializa `CudaBackend` (cudarc/NVRTC) quando `device` e `cuda`/`auto` e `n_gpu_layers > 0`, fazendo upload dos pesos das primeiras `n` camadas (`blk.{l}.*`).

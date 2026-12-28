@@ -299,6 +299,31 @@ __global__ void gemv_q6k_kernel(const uint8_t* w, const float* x, float* y, int 
     if (lane == 0) y[warp] = acc;
 }
 
+template<int TID, int BE, int BB>
+__global__ void dequant_matrix_kernel(const uint8_t* w, float* out, int64_t n_elems) {
+    int64_t e = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= n_elems) return;
+    out[e] = dequant_elem<TID>(w + (size_t)(e / BE) * BB, (int)(e % BE));
+}
+
+API int aoryu_cuda_dequant(const void* w, float* out, int64_t n_elems, int type_id) {
+    if (!w || !out || n_elems <= 0) return -1;
+    int blocks = (int)((n_elems + 255) / 256);
+    const uint8_t* wp = (const uint8_t*)w;
+    switch (type_id) {
+        case 12: dequant_matrix_kernel<12, 256, 144><<<blocks, 256>>>(wp, out, n_elems); break;
+        case 13: dequant_matrix_kernel<13, 256, 176><<<blocks, 256>>>(wp, out, n_elems); break;
+        case 14: dequant_matrix_kernel<14, 256, 210><<<blocks, 256>>>(wp, out, n_elems); break;
+        case 8:  dequant_matrix_kernel<8, 32, 34><<<blocks, 256>>>(wp, out, n_elems); break;
+        case 2:  dequant_matrix_kernel<2, 32, 18><<<blocks, 256>>>(wp, out, n_elems); break;
+        case 3:  dequant_matrix_kernel<3, 32, 20><<<blocks, 256>>>(wp, out, n_elems); break;
+        case 6:  dequant_matrix_kernel<6, 32, 22><<<blocks, 256>>>(wp, out, n_elems); break;
+        case 7:  dequant_matrix_kernel<7, 32, 24><<<blocks, 256>>>(wp, out, n_elems); break;
+        default: return -2;
+    }
+    return (int)cudaGetLastError();
+}
+
 API int aoryu_cuda_gemv_quant(const void* w, const float* x, float* y, int n_out, int n_in, int type_id) {
     if (!w || !x || !y || n_out <= 0 || n_in <= 0) return -1;
     const int grid = (n_out + 7) / 8;

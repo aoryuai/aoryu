@@ -651,6 +651,59 @@ fn row_dot(w: &Tensor, o: usize, x: &[f32]) -> f32 {
     }
 }
 
+/// Projeta todas as linhas de x [rows×n_in] por W [n_out×n_in] → [rows×n_out].
+/// Usa GEMM quantizada na GPU quando disponível (gate por camada já setado pelo chamador
+/// via CUDA_CURRENT_LAYER); senão row_dot por linha (paralelo).
+fn gemm_rows(w: &Tensor, x: &[f32], rows: usize) -> Vec<f32> {
+    let n_in = w.dim0();
+    let n_out = w.dim1();
+    if cuda_enabled_here() {
+        if let Some(Some(b)) = CUDA_BACKEND.get() {
+            if let Some(tid) = w.quant_type_id() {
+                if aoryu_cuda::dyn_cuda::quant_available() {
+                    if let Some(qb) = w.quant_buf(b.as_ref()) {
+                        if let Ok(y) = b.gemm_quant(&qb, x, n_out, n_in, tid) {
+                            return y;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut out = vec![0.0f32; rows * n_out];
+    let total = rows.saturating_mul(n_out).saturating_mul(n_in);
+    let n_threads = if total >= 1_048_576 {
+        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(rows.max(1))
+    } else { 1 };
+    if n_threads > 1 {
+        let chunk_rows = (rows + n_threads - 1) / n_threads;
+        std::thread::scope(|scope| {
+            let mut start = 0usize;
+            for chunk in out.chunks_mut(chunk_rows * n_out) {
+                let s0 = start;
+                start += chunk.len() / n_out;
+                let wref = w;
+                let xref = x;
+                scope.spawn(move || {
+                    for (i, dst) in chunk.chunks_mut(n_out).enumerate() {
+                        let r = s0 + i;
+                        let xrow = &xref[r * n_in..(r + 1) * n_in];
+                        for (j, v) in dst.iter_mut().enumerate() {
+                            *v = row_dot(wref, j, xrow);
+                        }
+                    }
+                });
+            }
+        });
+    } else {
+        for r in 0..rows {
+            let xrow = &x[r * n_in..(r + 1) * n_in];
+            for j in 0..n_out { out[r * n_out + j] = row_dot(w, j, xrow); }
+        }
+    }
+    out
+}
+
 fn add_inplace(a: &mut [f32], b: &[f32]) { for (x,y) in a.iter_mut().zip(b.iter()) { *x += *y; } }
 fn silu(x: f32) -> f32 { x / (1.0 + (-x).exp()) }
 
@@ -1366,6 +1419,247 @@ impl LlamaModel {
     }
 
 
+    /// Passo recorrente GDN de um token: conv1d causal + SiLU, L2 q/k, delta rule com estado, RMSNorm×silu(z).
+    /// Entradas são as linhas já projetadas (qkv, z, alpha, beta); retorno é a linha de saída v_dim (pré ssm_out).
+    fn gdn_step_rows(layer: &Layer, qkv_row: &[f32], z_row: &[f32], alpha_row: &[f32], beta_row: &[f32], cache: &mut KvCache, l: usize, c: &ModelConfig) -> Vec<f32> {
+        let d_state = if c.ssm_state_size > 0 { c.ssm_state_size } else { 128 };
+        let taps = if c.ssm_conv_kernel > 0 { c.ssm_conv_kernel } else { 4 };
+        let wconv = layer.ssm_conv1d.as_ref().expect("gdn conv1d");
+        let wdtb = layer.ssm_dt_bias.as_ref().expect("gdn dt bias");
+        let wa = layer.ssm_a.as_ref().expect("gdn a");
+        let wnorm = layer.ssm_norm.as_ref().expect("gdn norm");
+        let walpha = layer.ssm_alpha.as_ref().expect("gdn alpha");
+        let wqkv = layer.attn_qkv.as_ref().expect("gdn qkv");
+        let h_v = walpha.dim1();
+        let v_dim = h_v * d_state;
+        let qkv_dim = wqkv.dim1();
+        let h_k = (qkv_dim - v_dim) / 2 / d_state;
+        let q_dim_g = h_k * d_state;
+        if cache.conv[l].len() != qkv_dim * (taps - 1) { cache.conv[l] = vec![0.0f32; qkv_dim * (taps - 1)]; }
+        let conv_w = wconv.as_f32();
+        let mut conv_out = vec![0.0f32; qkv_dim];
+        for ch in 0..qkv_dim {
+            let base = ch * (taps - 1);
+            let mut acc = 0.0f32;
+            for t in 0..taps - 1 { acc += cache.conv[l][base + t] * conv_w[ch * taps + t]; }
+            acc += qkv_row[ch] * conv_w[ch * taps + taps - 1];
+            for t in 0..taps - 2 { cache.conv[l][base + t] = cache.conv[l][base + t + 1]; }
+            cache.conv[l][base + taps - 2] = qkv_row[ch];
+            conv_out[ch] = silu(acc);
+        }
+        for head in 0..2 * h_k {
+            let off = head * d_state;
+            let mut ss = 0.0f32;
+            for i in 0..d_state { let vv = conv_out[off + i]; ss += vv * vv; }
+            let inv = 1.0f32 / (ss + c.norm_eps).sqrt();
+            for i in 0..d_state { conv_out[off + i] *= inv; }
+        }
+        let dt_bias = wdtb.as_f32();
+        let ssm_a_w = wa.as_f32();
+        let mut beta = vec![0.0f32; h_v];
+        let mut decay = vec![0.0f32; h_v];
+        for h in 0..h_v {
+            beta[h] = 1.0 / (1.0 + (-beta_row[h]).exp());
+            let v = alpha_row[h] + dt_bias.get(h).copied().unwrap_or(0.0);
+            let sp = if v > 20.0 { v } else { (1.0 + v.exp()).ln() };
+            decay[h] = (sp * ssm_a_w.get(h).copied().unwrap_or(0.0)).exp();
+        }
+        if cache.ssm[l].len() != h_v * d_state * d_state { cache.ssm[l] = vec![0.0f32; h_v * d_state * d_state]; }
+        let norm_w = wnorm.as_f32();
+        let inv_sqrt_d = 1.0f32 / (d_state as f32).sqrt();
+        let mut gdn_out = vec![0.0f32; v_dim];
+        for h in 0..h_v {
+            let kh = h % h_k.max(1);
+            let qh = &conv_out[kh * d_state..(kh + 1) * d_state];
+            let khv = &conv_out[q_dim_g + kh * d_state..q_dim_g + (kh + 1) * d_state];
+            let vh = &conv_out[2 * q_dim_g + h * d_state..2 * q_dim_g + (h + 1) * d_state];
+            let sbase = h * d_state * d_state;
+            let g = decay[h];
+            let mut delta = vec![0.0f32; d_state];
+            for col in 0..d_state {
+                let mut kv = 0.0f32;
+                for row in 0..d_state { kv += cache.ssm[l][sbase + row * d_state + col] * khv[row]; }
+                delta[col] = (vh[col] - g * kv) * beta[h];
+            }
+            for row in 0..d_state {
+                for col in 0..d_state {
+                    let idx = sbase + row * d_state + col;
+                    cache.ssm[l][idx] = g * cache.ssm[l][idx] + khv[row] * delta[col];
+                }
+            }
+            let mut o = vec![0.0f32; d_state];
+            for col in 0..d_state {
+                let mut acc = 0.0f32;
+                for row in 0..d_state { acc += cache.ssm[l][sbase + row * d_state + col] * qh[row]; }
+                o[col] = acc * inv_sqrt_d;
+            }
+            let mut ss = 0.0f32;
+            for vv in &o { ss += vv * vv; }
+            let inv = 1.0f32 / ((ss / d_state as f32) + c.norm_eps).sqrt();
+            for col in 0..d_state {
+                let gw = norm_w.get(col).copied().unwrap_or(1.0);
+                gdn_out[h * d_state + col] = o[col] * inv * gw * silu(z_row[h * d_state + col]);
+            }
+        }
+        gdn_out
+    }
+
+    /// Prefill em lote: projeções em GEMM por camada; estado (GDN/KV/attn) sequencial. Retorna logits do último token.
+    pub fn forward_batch(&self, tokens: &[u32], start_pos: usize, cache: &mut KvCache) -> Vec<f32> {
+        if tokens.is_empty() { return vec![0.0; self.cfg.n_vocab]; }
+        if self.cfg.arch == "gemma4" || tokens.len() == 1 {
+            let mut logits = Vec::new();
+            for (i,&tok) in tokens.iter().enumerate() { logits = self.forward(tok, start_pos + i, cache); }
+            return logits;
+        }
+        let c = &self.cfg;
+        let n_embd = c.n_embd;
+        let n_tok = tokens.len();
+        let mut x = vec![0.0f32; n_tok * n_embd];
+        for (t,&tok) in tokens.iter().enumerate() {
+            let off = (tok as usize) * n_embd;
+            let dst = &mut x[t*n_embd..(t+1)*n_embd];
+            match &self.tok_embd.data {
+                TensorData::F32(v) => dst.copy_from_slice(&v[off..off+n_embd]),
+                TensorData::Raw { ggml_type, bytes } => { let row = dequant_row(bytes, *ggml_type, n_embd, off); dst.copy_from_slice(&row); }
+            }
+            if c.embd_scale != 1.0 { for v in dst.iter_mut() { *v *= c.embd_scale; } }
+        }
+        let add_one = c.arch == "gemma";
+        for (l, layer) in self.layers.iter().enumerate() {
+            CUDA_CURRENT_LAYER.store(l as i32, std::sync::atomic::Ordering::Relaxed);
+            let mut xb = x.clone();
+            for t in 0..n_tok { rms_norm(&mut xb[t*n_embd..(t+1)*n_embd], layer.attn_norm.as_f32().as_ref(), c.norm_eps, add_one); }
+
+            if layer.wq.is_none() && layer.attn_qkv.is_some() && layer.ssm_out.is_some() {
+                if let (Some(wqkv), Some(wgate), Some(walpha), Some(wbeta), Some(wout)) = (&layer.attn_qkv, &layer.attn_gate, &layer.ssm_alpha, &layer.ssm_beta, &layer.ssm_out) {
+                    let qkv_all = gemm_rows(wqkv, &xb, n_tok);
+                    let z_all = gemm_rows(wgate, &xb, n_tok);
+                    let alpha_all = gemm_rows(walpha, &xb, n_tok);
+                    let beta_all = gemm_rows(wbeta, &xb, n_tok);
+                    let qkv_dim = wqkv.dim1(); let v_dim = wgate.dim1(); let h_v = walpha.dim1();
+                    let mut gdn_all = vec![0.0f32; n_tok * v_dim];
+                    for t in 0..n_tok {
+                        let qkv_row = &qkv_all[t*qkv_dim..(t+1)*qkv_dim];
+                        let z_row = &z_all[t*v_dim..(t+1)*v_dim];
+                        let a_row = &alpha_all[t*h_v..(t+1)*h_v];
+                        let b_row = &beta_all[t*h_v..(t+1)*h_v];
+                        let out = Self::gdn_step_rows(layer, qkv_row, z_row, a_row, b_row, cache, l, c);
+                        gdn_all[t*v_dim..(t+1)*v_dim].copy_from_slice(&out);
+                    }
+                    let proj_all = gemm_rows(wout, &gdn_all, n_tok);
+                    for i in 0..x.len() { x[i] += proj_all[i]; }
+                }
+            } else if let (Some(wq), Some(wk), Some(wv), Some(wo)) = (&layer.wq, &layer.wk, &layer.wv, &layer.wo) {
+                let q_dim = wq.dim1(); let k_dim = wk.dim1(); let v_dim = wv.dim1();
+                let q_all = gemm_rows(wq, &xb, n_tok);
+                let k_all = gemm_rows(wk, &xb, n_tok);
+                let v_all = gemm_rows(wv, &xb, n_tok);
+                let q_head_dim = q_dim / c.n_head.max(1);
+                let k_head_dim = k_dim / c.n_head_kv.max(1);
+                let v_head_dim = v_dim / c.n_head_kv.max(1);
+                let out_dim = c.n_head * v_head_dim;
+                let mut attn_out_all = vec![0.0f32; n_tok * out_dim];
+                let n_rep = c.n_head / c.n_head_kv.max(1);
+                let scale = if c.attention_scale > 0.0 { c.attention_scale } else { 1.0f32 / (q_head_dim as f32).sqrt() };
+                let kv_dim_store = c.n_head_kv * k_head_dim.max(v_head_dim);
+                let q_is_gated = c.arch == "qwen35" && c.head_dim > 0 && q_dim == c.n_head * 2 * c.head_dim;
+                let q_head_dim_eff = if q_is_gated { c.head_dim } else { q_head_dim };
+                for t in 0..n_tok {
+                    let pos = start_pos + t;
+                    let mut q = q_all[t*q_dim..(t+1)*q_dim].to_vec();
+                    let mut k = k_all[t*k_dim..(t+1)*k_dim].to_vec();
+                    let mut vrow = v_all[t*v_dim..(t+1)*v_dim].to_vec();
+                    if let Some(b) = &layer.bq { add_inplace(&mut q, b.as_f32().as_ref()); }
+                    if let Some(b) = &layer.bk { add_inplace(&mut k, b.as_f32().as_ref()); }
+                    if let Some(b) = &layer.bv { add_inplace(&mut vrow, b.as_f32().as_ref()); }
+                    let mut attn_gate_q: Option<Vec<f32>> = None;
+                    if q_is_gated {
+                        let hd = c.head_dim; let stride = 2 * hd;
+                        let mut q_only = vec![0.0f32; c.n_head * hd]; let mut gate_only = vec![0.0f32; c.n_head * hd];
+                        for h in 0..c.n_head { q_only[h*hd..(h+1)*hd].copy_from_slice(&q[h*stride..h*stride+hd]); gate_only[h*hd..(h+1)*hd].copy_from_slice(&q[h*stride+hd..h*stride+stride]); }
+                        q = q_only; attn_gate_q = Some(gate_only);
+                    }
+                    if let Some(qn) = &layer.q_norm { rms_norm(&mut q, qn.as_f32().as_ref(), c.norm_eps, add_one); }
+                    if let Some(kn) = &layer.k_norm { rms_norm(&mut k, kn.as_f32().as_ref(), c.norm_eps, add_one); }
+                    if c.rope_dimension_count > 0 && c.rope_dimension_count < q_head_dim_eff && c.rope_dimension_count < k_head_dim {
+                        apply_rope_partial_neox(&mut q, c.n_head, q_head_dim_eff, c.rope_dimension_count, pos, c.rope_base, c.rope_scale);
+                        apply_rope_partial_neox(&mut k, c.n_head_kv, k_head_dim, c.rope_dimension_count, pos, c.rope_base, c.rope_scale);
+                    } else if c.rope_neox { apply_rope(&mut q, c.n_head, q_head_dim_eff, pos, c.rope_base, c.rope_scale); apply_rope(&mut k, c.n_head_kv, k_head_dim, pos, c.rope_base, c.rope_scale); }
+                    else { apply_rope_normal(&mut q, c.n_head, q_head_dim_eff, pos, c.rope_base, c.rope_scale); apply_rope_normal(&mut k, c.n_head_kv, k_head_dim, pos, c.rope_base, c.rope_scale); }
+                    let mut k_store = vec![0.0f32; kv_dim_store]; let mut v_store = vec![0.0f32; kv_dim_store];
+                    k_store[..k_dim].copy_from_slice(&k); v_store[..v_dim].copy_from_slice(&vrow);
+                    cache.write(l, pos, &k_store, &v_store);
+                    let mut attn_out = vec![0.0f32; out_dim];
+                    for h in 0..c.n_head {
+                        let kvh = h / n_rep.max(1);
+                        let mut scores = vec![0.0f32; pos + 1];
+                        for ttok in 0..=pos {
+                            let mut dot = 0.0f32; let qoff = h * q_head_dim_eff; let k_row = cache.read_k_at(l, ttok, kv_dim_store); let koff = kvh * k_head_dim;
+                            let d = q_head_dim_eff.min(k_head_dim);
+                            for i in 0..d { dot += q[qoff+i] * k_row[koff+i]; }
+                            let mut sc = dot * scale; if let Some(cap) = c.attn_softcap { sc = cap * (sc / cap).tanh(); }
+                            scores[ttok] = sc;
+                        }
+                        softmax(&mut scores);
+                        let qout = h * v_head_dim;
+                        for ttok in 0..=pos { let v_row = cache.read_v_at(l, ttok, kv_dim_store); let voff = kvh * v_head_dim; let wgt = scores[ttok]; for i in 0..v_head_dim { attn_out[qout+i] += wgt * v_row[voff+i]; } }
+                    }
+                    if let Some(gq) = &attn_gate_q { for i in 0..attn_out.len().min(gq.len()) { attn_out[i] *= 1.0 / (1.0 + (-gq[i]).exp()); } }
+                    attn_out_all[t*out_dim..(t+1)*out_dim].copy_from_slice(&attn_out);
+                }
+                let proj_all = gemm_rows(wo, &attn_out_all, n_tok);
+                for t in 0..n_tok {
+                    let dst = &mut x[t*n_embd..(t+1)*n_embd]; let src = &proj_all[t*n_embd..(t+1)*n_embd];
+                    if let Some(pn) = &layer.post_attn_norm { let mut tmp = src.to_vec(); rms_norm(&mut tmp, pn.as_f32().as_ref(), c.norm_eps, add_one); add_inplace(dst, &tmp); }
+                    else { add_inplace(dst, src); }
+                }
+            }
+
+            let mut xb2 = x.clone();
+            for t in 0..n_tok { rms_norm(&mut xb2[t*n_embd..(t+1)*n_embd], layer.ffn_norm.as_f32().as_ref(), c.norm_eps, add_one); }
+            if let (Some(w_gate), Some(w_up), Some(w_down)) = (&layer.w_gate, &layer.w_up, &layer.w_down) {
+                let gate_all = gemm_rows(w_gate, &xb2, n_tok);
+                let up_all = gemm_rows(w_up, &xb2, n_tok);
+                let mut hidden = vec![0.0f32; n_tok * c.n_ff];
+                if c.use_gelu_tanh { for i in 0..hidden.len() { hidden[i] = gelu_tanh(gate_all[i]) * up_all[i]; } }
+                else { for i in 0..hidden.len() { hidden[i] = silu(gate_all[i]) * up_all[i]; } }
+                let down_all = gemm_rows(w_down, &hidden, n_tok);
+                for t in 0..n_tok {
+                    let dst = &mut x[t*n_embd..(t+1)*n_embd]; let src = &down_all[t*n_embd..(t+1)*n_embd];
+                    if let Some(pn) = &layer.post_ffn_norm { let mut tmp = src.to_vec(); rms_norm(&mut tmp, pn.as_f32().as_ref(), c.norm_eps, add_one); add_inplace(dst, &tmp); }
+                    else { add_inplace(dst, src); }
+                }
+            } else if let (Some(router), Some(gate_exps), Some(up_exps), Some(down_exps)) = (&layer.ffn_gate_inp, &layer.ffn_gate_exps, &layer.ffn_up_exps, &layer.ffn_down_exps) {
+                let n_experts = router.dim1().max(c.n_experts).max(1); let n_used = c.n_experts_used.max(2).min(n_experts); let ff = c.n_ff;
+                for t in 0..n_tok {
+                    let xb_row = &xb2[t*n_embd..(t+1)*n_embd];
+                    let mut rlogits = vec![0.0f32; n_experts]; matvec(&mut rlogits, router, xb_row);
+                    let mut idxs: Vec<usize> = (0..n_experts).collect(); idxs.sort_by(|&a,&b| rlogits[b].partial_cmp(&rlogits[a]).unwrap_or(std::cmp::Ordering::Equal)); idxs.truncate(n_used);
+                    let maxv = idxs.iter().map(|&i| rlogits[i]).fold(f32::NEG_INFINITY, f32::max);
+                    let mut wts = vec![0.0f32; idxs.len()]; let mut ssum=0.0f32; for (j,&i) in idxs.iter().enumerate() { wts[j]=(rlogits[i]-maxv).exp(); ssum+=wts[j]; }
+                    if ssum>0.0 { for w in wts.iter_mut() { *w/=ssum; } }
+                    let mut moe_out = vec![0.0f32; n_embd];
+                    for (j,&eidx) in idxs.iter().enumerate() {
+                        let wt=wts[j]; let mut gate=vec![0.0f32; ff]; let mut upv=vec![0.0f32; ff];
+                        matvec_expert(&mut gate, gate_exps, xb_row, eidx, n_experts, ff); matvec_expert(&mut upv, up_exps, xb_row, eidx, n_experts, ff);
+                        for i in 0..ff { gate[i]=silu(gate[i])*upv[i]; }
+                        let mut down=vec![0.0f32; n_embd]; matvec_expert_down(&mut down, down_exps, &gate, eidx, n_experts, ff, n_embd);
+                        for i in 0..n_embd { moe_out[i]+=down[i]*wt; }
+                    }
+                    let dst=&mut x[t*n_embd..(t+1)*n_embd];
+                    if let Some(pn)=&layer.post_ffn_norm { let mut tmp=moe_out.clone(); rms_norm(&mut tmp, pn.as_f32().as_ref(), c.norm_eps, add_one); add_inplace(dst,&tmp); } else { add_inplace(dst,&moe_out); }
+                }
+            }
+        }
+        CUDA_CURRENT_LAYER.store(-1, std::sync::atomic::Ordering::Relaxed);
+        let mut lastv = x[(n_tok-1)*n_embd..n_tok*n_embd].to_vec();
+        rms_norm(&mut lastv, self.output_norm.as_f32().as_ref(), c.norm_eps, add_one);
+        let mut logits = vec![0.0f32; c.n_vocab];
+        matvec(&mut logits, &self.output, &lastv);
+        if let Some(cap) = c.final_softcap { for v in logits.iter_mut() { *v = cap * (*v / cap).tanh(); } }
+        logits
+    }
     pub fn forward(&self, token: u32, pos: usize, cache: &mut KvCache) -> Vec<f32> {
         if self.cfg.arch == "gemma4" {
             return self.forward_gemma4(token, pos, cache);
@@ -1417,80 +1711,13 @@ impl LlamaModel {
                         let q_dim_g = h_k * d_state;
                         let mut qkv = vec![0.0f32; qkv_dim];
                         matvec(&mut qkv, wqkv, &xb);
-                        // causal depthwise conv1d (kernel taps) + SiLU, history em cache.conv[l]
-                        if cache.conv[l].len() != qkv_dim * (taps - 1) { cache.conv[l] = vec![0.0f32; qkv_dim * (taps - 1)]; }
-                        let conv_w = wconv.as_f32();
-                        let mut conv_out = vec![0.0f32; qkv_dim];
-                        for ch in 0..qkv_dim {
-                            let base = ch * (taps - 1);
-                            let mut acc = 0.0f32;
-                            for t in 0..taps - 1 { acc += cache.conv[l][base + t] * conv_w[ch * taps + t]; }
-                            acc += qkv[ch] * conv_w[ch * taps + taps - 1];
-                            for t in 0..taps - 2 { cache.conv[l][base + t] = cache.conv[l][base + t + 1]; }
-                            cache.conv[l][base + taps - 2] = qkv[ch];
-                            conv_out[ch] = silu(acc);
-                        }
-                        // L2 norm q/k heads (canais [0, 2*h_k*d_state))
-                        for head in 0..2 * h_k {
-                            let off = head * d_state;
-                            let mut ss = 0.0f32;
-                            for i in 0..d_state { let vv = conv_out[off + i]; ss += vv * vv; }
-                            let inv = 1.0f32 / (ss + c.norm_eps).sqrt();
-                            for i in 0..d_state { conv_out[off + i] *= inv; }
-                        }
                         let mut beta_raw = vec![0.0f32; h_v];
                         matvec(&mut beta_raw, wbeta, &xb);
                         let mut alpha_raw = vec![0.0f32; h_v];
                         matvec(&mut alpha_raw, walpha, &xb);
-                        let dt_bias = wdtb.as_f32();
-                        let ssm_a_w = wa.as_f32();
-                        let mut beta = vec![0.0f32; h_v];
-                        let mut decay = vec![0.0f32; h_v];
-                        for h in 0..h_v {
-                            beta[h] = 1.0 / (1.0 + (-beta_raw[h]).exp());
-                            let v = alpha_raw[h] + dt_bias.get(h).copied().unwrap_or(0.0);
-                            let sp = if v > 20.0 { v } else { (1.0 + v.exp()).ln() };
-                            decay[h] = (sp * ssm_a_w.get(h).copied().unwrap_or(0.0)).exp();
-                        }
                         let mut z = vec![0.0f32; v_dim];
                         matvec(&mut z, wgate, &xb);
-                        if cache.ssm[l].len() != h_v * d_state * d_state { cache.ssm[l] = vec![0.0f32; h_v * d_state * d_state]; }
-                        let norm_w = wnorm.as_f32();
-                        let inv_sqrt_d = 1.0f32 / (d_state as f32).sqrt();
-                        let mut gdn_out = vec![0.0f32; v_dim];
-                        for h in 0..h_v {
-                            let kh = h % h_k.max(1);
-                            let qh = &conv_out[kh * d_state..(kh + 1) * d_state];
-                            let khv = &conv_out[q_dim_g + kh * d_state..q_dim_g + (kh + 1) * d_state];
-                            let vh = &conv_out[2 * q_dim_g + h * d_state..2 * q_dim_g + (h + 1) * d_state];
-                            let sbase = h * d_state * d_state;
-                            let g = decay[h];
-                            let mut delta = vec![0.0f32; d_state];
-                            for col in 0..d_state {
-                                let mut kv = 0.0f32;
-                                for row in 0..d_state { kv += cache.ssm[l][sbase + row * d_state + col] * khv[row]; }
-                                delta[col] = (vh[col] - g * kv) * beta[h];
-                            }
-                            for row in 0..d_state {
-                                for col in 0..d_state {
-                                    let idx = sbase + row * d_state + col;
-                                    cache.ssm[l][idx] = g * cache.ssm[l][idx] + khv[row] * delta[col];
-                                }
-                            }
-                            let mut o = vec![0.0f32; d_state];
-                            for col in 0..d_state {
-                                let mut acc = 0.0f32;
-                                for row in 0..d_state { acc += cache.ssm[l][sbase + row * d_state + col] * qh[row]; }
-                                o[col] = acc * inv_sqrt_d;
-                            }
-                            let mut ss = 0.0f32;
-                            for vv in &o { ss += vv * vv; }
-                            let inv = 1.0f32 / ((ss / d_state as f32) + c.norm_eps).sqrt();
-                            for col in 0..d_state {
-                                let gw = norm_w.get(col).copied().unwrap_or(1.0);
-                                gdn_out[h * d_state + col] = o[col] * inv * gw * silu(z[h * d_state + col]);
-                            }
-                        }
+                        let gdn_out = Self::gdn_step_rows(layer, &qkv, &z, &alpha_raw, &beta_raw, cache, l, c);
                         let mut proj = vec![0.0f32; n_embd];
                         matvec(&mut proj, wout, &gdn_out);
                         add_inplace(&mut x, &proj);
@@ -1778,11 +2005,15 @@ impl InferenceSession {
         if self.generated.len() >= self.params.max_tokens { self.done = true; return Ok(None); }
         if !self.prefill_done {
             let max_pos = self.model.cfg.n_ctx.saturating_sub(1);
-            for (i,&tok) in self.prompt_tokens.iter().enumerate() {
-                if i >= max_pos { break; }
-                self.logits = self.model.forward(tok, i, &mut self.cache);
+            let prompt_n = self.prompt_tokens.len().min(max_pos);
+            let chunk = 64usize;
+            let mut i = 0usize;
+            while i < prompt_n {
+                let end = (i + chunk).min(prompt_n);
+                self.logits = self.model.forward_batch(&self.prompt_tokens[i..end], i, &mut self.cache);
+                i = end;
             }
-            self.pos = self.prompt_tokens.len().min(max_pos);
+            self.pos = prompt_n;
             self.prefill_done = true;
         }
         let mut history = self.prompt_tokens.clone();
@@ -1879,9 +2110,13 @@ where
     let mut logits = Vec::new();
     let max_pos = model.cfg.n_ctx.saturating_sub(1);
     let t_prefill0 = std::time::Instant::now();
-    for (i, &tok) in prompt_ids.iter().enumerate() {
-        if i >= max_pos { break; }
-        logits = model.forward(tok, i, &mut cache);
+    let prompt_n = prompt_ids.len().min(max_pos);
+    let chunk = 64usize;
+    let mut i = 0usize;
+    while i < prompt_n {
+        let end = (i + chunk).min(prompt_n);
+        logits = model.forward_batch(&prompt_ids[i..end], i, &mut cache);
+        i = end;
     }
     let prefill_ms = t_prefill0.elapsed().as_millis();
     let mut out_ids: Vec<u32> = Vec::new();
