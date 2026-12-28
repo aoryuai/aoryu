@@ -1577,30 +1577,42 @@ impl LlamaModel {
                     k_store[..k_dim].copy_from_slice(&k); v_store[..v_dim].copy_from_slice(&vrow);
                     cache.write(l, pos, &k_store, &v_store);
                     attn_out.fill(0.0);
+                    let block_tokens = cache.block_tokens;
+                    let last_block = pos / block_tokens;
                     for h in 0..c.n_head {
                         let kvh = h / n_rep.max(1);
                         let qoff = h * q_head_dim_eff;
                         let koff = kvh * k_head_dim;
                         let d = q_head_dim_eff.min(k_head_dim);
                         let qh = &q[qoff..qoff+d];
-                        for ttok in 0..=pos {
-                            let k_row = cache.read_k_at(l, ttok, kv_dim_store);
-                            let mut dot = 0.0f32;
-                            let ks = &k_row[koff..koff+d];
-                            for i in 0..d { dot += qh[i] * ks[i]; }
-                            let mut sc = dot * scale;
-                            if let Some(cap) = c.attn_softcap { sc = cap * (sc / cap).tanh(); }
-                            scores_buf[ttok] = sc;
+                        for bi in 0..=last_block {
+                            let t0 = bi * block_tokens;
+                            let t1 = ((bi + 1) * block_tokens - 1).min(pos);
+                            let kblk = &cache.k_pages[l][bi];
+                            for ttok in t0..=t1 {
+                                let off = ((ttok % block_tokens) * kv_dim_store) + koff;
+                                let ks = &kblk[off..off+d];
+                                let mut dot = 0.0f32;
+                                for i in 0..d { dot += qh[i] * ks[i]; }
+                                let mut sc = dot * scale;
+                                if let Some(cap) = c.attn_softcap { sc = cap * (sc / cap).tanh(); }
+                                scores_buf[ttok] = sc;
+                            }
                         }
                         softmax(&mut scores_buf[..=pos]);
                         let qout = h * v_head_dim;
                         let voff = kvh * v_head_dim;
-                        for ttok in 0..=pos {
-                            let wgt = scores_buf[ttok];
-                            let v_row = cache.read_v_at(l, ttok, kv_dim_store);
-                            let vs = &v_row[voff..voff+v_head_dim];
-                            let outsl = &mut attn_out[qout..qout+v_head_dim];
-                            for i in 0..v_head_dim { outsl[i] += wgt * vs[i]; }
+                        let outsl = &mut attn_out[qout..qout+v_head_dim];
+                        for bi in 0..=last_block {
+                            let t0 = bi * block_tokens;
+                            let t1 = ((bi + 1) * block_tokens - 1).min(pos);
+                            let vblk = &cache.v_pages[l][bi];
+                            for ttok in t0..=t1 {
+                                let wgt = scores_buf[ttok];
+                                let off = ((ttok % block_tokens) * kv_dim_store) + voff;
+                                let vs = &vblk[off..off+v_head_dim];
+                                for i in 0..v_head_dim { outsl[i] += wgt * vs[i]; }
+                            }
                         }
                     }
                     if let Some(gq) = &attn_gate_q { for i in 0..attn_out.len().min(gq.len()) { attn_out[i] *= 1.0 / (1.0 + (-gq[i]).exp()); } }
@@ -1772,30 +1784,42 @@ impl LlamaModel {
                 if attn_out.len() != out_dim { attn_out = vec![0.0; out_dim]; }
                 attn_out.fill(0.0);
                 let mut scores = vec![0.0f32; pos + 1];
+                let block_tokens = cache.block_tokens;
+                let last_block = pos / block_tokens;
                 for h in 0..c.n_head {
                     let kvh = h / n_rep.max(1);
                     let qoff = h * q_head_dim;
                     let koff = kvh * k_head_dim;
                     let d = q_head_dim.min(k_head_dim);
                     let qh = &q[qoff..qoff+d];
-                    for t in 0..=pos {
-                        let k_row = cache.read_k_at(l, t, kv_dim_store);
-                        let ks = &k_row[koff..koff+d];
-                        let mut dot = 0.0f32;
-                        for i in 0..d { dot += qh[i] * ks[i]; }
-                        let mut sc = dot * scale;
-                        if let Some(cap) = c.attn_softcap { sc = cap * (sc / cap).tanh(); }
-                        scores[t] = sc;
+                    for bi in 0..=last_block {
+                        let t0 = bi * block_tokens;
+                        let t1 = ((bi + 1) * block_tokens - 1).min(pos);
+                        let kblk = &cache.k_pages[l][bi];
+                        for t in t0..=t1 {
+                            let off = ((t % block_tokens) * kv_dim_store) + koff;
+                            let ks = &kblk[off..off+d];
+                            let mut dot = 0.0f32;
+                            for i in 0..d { dot += qh[i] * ks[i]; }
+                            let mut sc = dot * scale;
+                            if let Some(cap) = c.attn_softcap { sc = cap * (sc / cap).tanh(); }
+                            scores[t] = sc;
+                        }
                     }
                     softmax(&mut scores[..=pos]);
                     let qout = h * v_head_dim;
                     let voff = kvh * v_head_dim;
                     let outsl = &mut attn_out[qout..qout+v_head_dim];
-                    for t in 0..=pos {
-                        let wgt = scores[t];
-                        let v_row = cache.read_v_at(l, t, kv_dim_store);
-                        let vs = &v_row[voff..voff+v_head_dim];
-                        for i in 0..v_head_dim { outsl[i] += wgt * vs[i]; }
+                    for bi in 0..=last_block {
+                        let t0 = bi * block_tokens;
+                        let t1 = ((bi + 1) * block_tokens - 1).min(pos);
+                        let vblk = &cache.v_pages[l][bi];
+                        for t in t0..=t1 {
+                            let wgt = scores[t];
+                            let off = ((t % block_tokens) * kv_dim_store) + voff;
+                            let vs = &vblk[off..off+v_head_dim];
+                            for i in 0..v_head_dim { outsl[i] += wgt * vs[i]; }
+                        }
                     }
                 }
                 if let Some(gq) = &attn_gate_q {
