@@ -37,12 +37,27 @@ impl Drop for CudaF32Buffer {
     }
 }
 
+pub struct GpuScratch {
+    pub x: *mut std::ffi::c_void,
+    pub xb: *mut std::ffi::c_void,
+    pub q: *mut std::ffi::c_void,
+    pub k: *mut std::ffi::c_void,
+    pub v: *mut std::ffi::c_void,
+    pub gate: *mut std::ffi::c_void,
+    pub up: *mut std::ffi::c_void,
+    pub out: *mut std::ffi::c_void,
+    pub bytes: usize,
+}
+unsafe impl Send for GpuScratch {}
+unsafe impl Sync for GpuScratch {}
+
 pub struct DynCuda {
     _cudart: Library,
     _cublas: Library,
     scratch_x: std::sync::Mutex<(*mut std::ffi::c_void, usize)>,
     scratch_y: std::sync::Mutex<(*mut std::ffi::c_void, usize)>,
     scratch_w: std::sync::Mutex<(*mut std::ffi::c_void, usize)>,
+    gpu_scratch: std::sync::Mutex<Option<GpuScratch>>,
     cudaMalloc: unsafe extern "C" fn(*mut *mut std::ffi::c_void, usize) -> cudaError_t,
     cudaFree: unsafe extern "C" fn(*mut std::ffi::c_void) -> cudaError_t,
     cudaMemcpy: unsafe extern "C" fn(*mut std::ffi::c_void, *const std::ffi::c_void, usize, cudaMemcpyKind) -> cudaError_t,
@@ -94,7 +109,7 @@ impl DynCuda {
             let mut handle: cublasHandle_t = std::ptr::null_mut();
             let st = cublasCreate_v2(&mut handle as *mut _);
             if st != 0 { return Err(AoryuError::Backend(format!("cublasCreate_v2 failed: {st}"))); }
-            Ok(Self { _cudart: cudart, _cublas: cublas, scratch_x: std::sync::Mutex::new((std::ptr::null_mut(), 0)), scratch_y: std::sync::Mutex::new((std::ptr::null_mut(), 0)), scratch_w: std::sync::Mutex::new((std::ptr::null_mut(), 0)), cudaMalloc, cudaFree, cudaMemcpy, cublasCreate_v2, cublasDestroy_v2, cublasSgemm_v2, cublasSgemv_v2, handle })
+            Ok(Self { _cudart: cudart, _cublas: cublas, scratch_x: std::sync::Mutex::new((std::ptr::null_mut(), 0)), scratch_y: std::sync::Mutex::new((std::ptr::null_mut(), 0)), scratch_w: std::sync::Mutex::new((std::ptr::null_mut(), 0)), gpu_scratch: std::sync::Mutex::new(None), cudaMalloc, cudaFree, cudaMemcpy, cublasCreate_v2, cublasDestroy_v2, cublasSgemm_v2, cublasSgemv_v2, handle })
         }
     }
 
@@ -215,15 +230,85 @@ impl DynCuda {
     pub unsafe fn free_ptr(&self, p: *mut std::ffi::c_void) { if !p.is_null() { (self.cudaFree)(p); } }
     pub unsafe fn copy_h2d(&self, dst: *mut std::ffi::c_void, src: *const std::ffi::c_void, bytes: usize) -> Result<()> { ck((self.cudaMemcpy)(dst, src, bytes, cudaMemcpyHostToDevice), "cudaMemcpy H2D") }
     pub unsafe fn copy_d2h(&self, dst: *mut std::ffi::c_void, src: *const std::ffi::c_void, bytes: usize) -> Result<()> { ck((self.cudaMemcpy)(dst, src, bytes, cudaMemcpyDeviceToHost), "cudaMemcpy D2H") }
+
+    pub fn ensure_scratch(&self, max_elems: usize) -> Result<()> {
+        let bytes = max_elems * 4;
+        let mut g = self.gpu_scratch.lock().unwrap();
+        let need = match g.as_ref() { Some(s) => s.bytes < bytes, None => true };
+        if !need { return Ok(()); }
+        unsafe {
+            if let Some(s) = g.take() {
+                for p in [s.x,s.xb,s.q,s.k,s.v,s.gate,s.up,s.out] { if !p.is_null() { (self.cudaFree)(p); } }
+            }
+            let mut mk = || -> Result<*mut std::ffi::c_void> { let mut p: *mut std::ffi::c_void = std::ptr::null_mut(); ck((self.cudaMalloc)(&mut p as *mut _, bytes), "cudaMalloc scratch")?; Ok(p) };
+            *g = Some(GpuScratch { x: mk()?, xb: mk()?, q: mk()?, k: mk()?, v: mk()?, gate: mk()?, up: mk()?, out: mk()?, bytes });
+        }
+        Ok(())
+    }
+
+    pub fn with_scratch<F, R>(&self, f: F) -> Result<R> where F: FnOnce(&GpuScratch) -> Result<R> {
+        let g = self.gpu_scratch.lock().unwrap();
+        let s = g.as_ref().ok_or_else(|| AoryuError::Backend("gpu scratch not initialized".into()))?;
+        f(s)
+    }
+
+    /// Matvec quantizado: w device quant, x device f32, y device f32.
+    pub fn matvec_quant_devptr(&self, w: &CudaF32Buffer, x_d: *const std::ffi::c_void, y_d: *mut std::ffi::c_void, n_out: usize, n_in: usize, type_id: i32) -> Result<()> {
+        let lib = quant_lib().ok_or_else(|| AoryuError::Backend("aoryu_cuda.dll (gemv_quant) indisponível".into()))?;
+        let st = unsafe { (lib.gemv_quant)(w.ptr, x_d as *const f32, y_d as *mut f32, n_out as i32, n_in as i32, type_id) };
+        if st != 0 { return Err(AoryuError::Backend(format!("aoryu_cuda_gemv_quant: {st}"))); }
+        Ok(())
+    }
+
+    pub fn rmsnorm_dev(&self, x: *mut std::ffi::c_void, w: *const std::ffi::c_void, n: usize, eps: f32, add_one: bool) -> Result<()> {
+        let lib = quant_lib().ok_or_else(|| AoryuError::Backend("aoryu_cuda.dll indisponível".into()))?;
+        let f = lib.rmsnorm.ok_or_else(|| AoryuError::Backend("aoryu_cuda_rmsnorm indisponível".into()))?;
+        let st = unsafe { f(x as *mut f32, w as *const f32, n as i32, eps, if add_one {1} else {0}) };
+        if st != 0 { return Err(AoryuError::Backend(format!("aoryu_cuda_rmsnorm: {st}"))); } Ok(())
+    }
+    pub fn rope_dev(&self, x: *mut std::ffi::c_void, n_heads: usize, head_dim: usize, pos: usize, base: f32, scale: f32) -> Result<()> {
+        let lib = quant_lib().ok_or_else(|| AoryuError::Backend("aoryu_cuda.dll indisponível".into()))?;
+        let f = lib.rope.ok_or_else(|| AoryuError::Backend("aoryu_cuda_rope indisponível".into()))?;
+        let st = unsafe { f(x as *mut f32, n_heads as i32, head_dim as i32, pos as i32, base, scale) };
+        if st != 0 { return Err(AoryuError::Backend(format!("aoryu_cuda_rope: {st}"))); } Ok(())
+    }
+    pub fn silu_mul_dev(&self, gate: *mut std::ffi::c_void, up: *const std::ffi::c_void, n: usize) -> Result<()> {
+        let lib = quant_lib().ok_or_else(|| AoryuError::Backend("aoryu_cuda.dll indisponível".into()))?;
+        let f = lib.silu_mul.ok_or_else(|| AoryuError::Backend("aoryu_cuda_silu_mul indisponível".into()))?;
+        let st = unsafe { f(gate as *mut f32, up as *const f32, n as i32) };
+        if st != 0 { return Err(AoryuError::Backend(format!("aoryu_cuda_silu_mul: {st}"))); } Ok(())
+    }
+    pub fn add_dev(&self, a: *mut std::ffi::c_void, b: *const std::ffi::c_void, n: usize) -> Result<()> {
+        let lib = quant_lib().ok_or_else(|| AoryuError::Backend("aoryu_cuda.dll indisponível".into()))?;
+        let f = lib.add.ok_or_else(|| AoryuError::Backend("aoryu_cuda_add indisponível".into()))?;
+        let st = unsafe { f(a as *mut f32, b as *const f32, n as i32) };
+        if st != 0 { return Err(AoryuError::Backend(format!("aoryu_cuda_add: {st}"))); } Ok(())
+    }
+    pub fn scale_dev(&self, x: *mut std::ffi::c_void, n: usize, s: f32) -> Result<()> {
+        let lib = quant_lib().ok_or_else(|| AoryuError::Backend("aoryu_cuda.dll indisponível".into()))?;
+        let f = lib.scale.ok_or_else(|| AoryuError::Backend("aoryu_cuda_scale indisponível".into()))?;
+        let st = unsafe { f(x as *mut f32, n as i32, s) };
+        if st != 0 { return Err(AoryuError::Backend(format!("aoryu_cuda_scale: {st}"))); } Ok(())
+    }
 }
 
 type GemvQuantFn = unsafe extern "C" fn(*const std::ffi::c_void, *const f32, *mut f32, i32, i32, i32) -> i32;
 type DequantFn = unsafe extern "C" fn(*const std::ffi::c_void, *mut f32, i64, i32) -> i32;
+type RmsnormFn = unsafe extern "C" fn(*mut f32, *const f32, i32, f32, i32) -> i32;
+type RopeFn = unsafe extern "C" fn(*mut f32, i32, i32, i32, f32, f32) -> i32;
+type SiluMulFn = unsafe extern "C" fn(*mut f32, *const f32, i32) -> i32;
+type AddFn = unsafe extern "C" fn(*mut f32, *const f32, i32) -> i32;
+type ScaleFn = unsafe extern "C" fn(*mut f32, i32, f32) -> i32;
 
 pub struct QuantLib {
     _lib: Library,
     gemv_quant: GemvQuantFn,
     dequant: Option<DequantFn>,
+    rmsnorm: Option<RmsnormFn>,
+    rope: Option<RopeFn>,
+    silu_mul: Option<SiluMulFn>,
+    add: Option<AddFn>,
+    scale: Option<ScaleFn>,
 }
 
 static QUANT_LIB: std::sync::OnceLock<Option<QuantLib>> = std::sync::OnceLock::new();
@@ -251,7 +336,12 @@ fn load_quant_lib() -> Option<QuantLib> {
             let f_opt = unsafe { lib.get::<GemvQuantFn>(b"aoryu_cuda_gemv_quant\0") }.ok().map(|s| *s);
             if let Some(f) = f_opt {
                 let dq = unsafe { lib.get::<DequantFn>(b"aoryu_cuda_dequant\0") }.ok().map(|s| *s);
-                return Some(QuantLib { _lib: lib, gemv_quant: f, dequant: dq });
+                let rmsnorm = unsafe { lib.get::<RmsnormFn>(b"aoryu_cuda_rmsnorm\0") }.ok().map(|s| *s);
+                let rope = unsafe { lib.get::<RopeFn>(b"aoryu_cuda_rope\0") }.ok().map(|s| *s);
+                let silu_mul = unsafe { lib.get::<SiluMulFn>(b"aoryu_cuda_silu_mul\0") }.ok().map(|s| *s);
+                let add = unsafe { lib.get::<AddFn>(b"aoryu_cuda_add\0") }.ok().map(|s| *s);
+                let scale = unsafe { lib.get::<ScaleFn>(b"aoryu_cuda_scale\0") }.ok().map(|s| *s);
+                return Some(QuantLib { _lib: lib, gemv_quant: f, dequant: dq, rmsnorm, rope, silu_mul, add, scale });
             }
         }
     }
