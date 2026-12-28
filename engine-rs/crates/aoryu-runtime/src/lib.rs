@@ -2032,7 +2032,7 @@ impl InferenceSession {
         if !self.prefill_done {
             let max_pos = self.model.cfg.n_ctx.saturating_sub(1);
             let prompt_n = self.prompt_tokens.len().min(max_pos);
-            let chunk = std::env::var("AORYU_PREFILL_CHUNK").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&v| v>0).unwrap_or(64);
+            let chunk = std::env::var("AORYU_PREFILL_CHUNK").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&v| v>0).unwrap_or(256);
             let mut i = 0usize;
             while i < prompt_n {
                 let end = (i + chunk).min(prompt_n);
@@ -2137,7 +2137,7 @@ where
     let max_pos = model.cfg.n_ctx.saturating_sub(1);
     let t_prefill0 = std::time::Instant::now();
     let prompt_n = prompt_ids.len().min(max_pos);
-    let chunk = std::env::var("AORYU_PREFILL_CHUNK").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&v| v>0).unwrap_or(64);
+    let chunk = std::env::var("AORYU_PREFILL_CHUNK").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&v| v>0).unwrap_or(256);
     let mut i = 0usize;
     while i < prompt_n {
         let end = (i + chunk).min(prompt_n);
