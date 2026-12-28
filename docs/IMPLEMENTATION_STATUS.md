@@ -11,6 +11,13 @@ vcc -O3 -arch=sm_86).
 - Limitações: atenção ainda O(n^2) por token no loop sequencial (projeções batched, score/softmax por token); gemma4 cai para forward sequencial; MoE pré-decode mantém caminho por token; sem kernel atenção batched/Flash.
 - Referência llama.cpp (mesmo modelo/GPU, ngl99, build 5595b906d): pp64 ~1001 tok/s, pp512 ~1459 tok/s, tg32 ~41.35 tok/s. engine-rs ainda bem atrás; gap: atenção/FFN kernels fused, flash attention, KV layout/GEMM batched real.
 
+## 2026-12-28 - engine-rs: continuidade perf/capacidade (kernels + atenção por blocos)
+- ngine-rs/crates/aoryu-runtime/src/lib.rs: atenção por blocos KV no forward/forward_batch; reuso buffers score/out; AORYU_PREFILL_CHUNK env.
+- ngine-rs/cuda/aoryu_cuda.cu: kernels adicionados (fonte) oryu_cuda_attn_decode, oryu_cuda_rmsnorm, oryu_cuda_rope, oryu_cuda_silu_mul/add/scale já presentes; DLL recompilada localmente (sm_86).
+- crates/aoryu-cli/src/tui_runner.rs: fallback de resolução de modelo (default -> AORYU_MODEL -> /v1/models).
+- Bench (mesmo setup): pp64 **14.67 tok/s** prefill / **6.60 tok/s** decode; pp512 **13.54 tok/s** / **6.67 tok/s**. Paridade/correção curta ok.
+- Pendente real p/ teto llama.cpp: forward GPU-resident (ativação/KV no device), ligar kernels sem roundtrip CPU, KV contíguo/gather p/ atenção CUDA, KV f16/q8, pool scratch completo.
+
 ## 2026-12-27 - engine-rs: restauracao da integracao aoryu-cuda (backend cudarc) no runtime
 
 - `crates/aoryu-runtime/src/lib.rs`: `LlamaModel` ganhou campos `cuda` e `gpu_layers`; `RuntimeConfig` ganhou `device`; `load_with_config` inicializa `CudaBackend` (cudarc/NVRTC) quando `device` e `cuda`/`auto` e `n_gpu_layers > 0`, fazendo upload dos pesos das primeiras `n` camadas (`blk.{l}.*`).
