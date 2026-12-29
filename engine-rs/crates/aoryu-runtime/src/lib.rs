@@ -1009,6 +1009,27 @@ impl KvCache {
     fn read_v_at(&self, l: usize, pos: usize, dim: usize) -> &[f32] {
         self.v_slice(l, pos, dim)
     }
+
+    /// Gather KV paginado para buffers contíguos [n_pos * dim] (passo 3: KV contíguo p/ kernel CUDA).
+    fn gather_kv_contiguous(&self, l: usize, n_pos: usize, dim: usize) -> (Vec<f32>, Vec<f32>) {
+        let mut k = vec![0.0f32; n_pos * dim];
+        let mut v = vec![0.0f32; n_pos * dim];
+        let block_tokens = self.block_tokens;
+        let last_block = if n_pos == 0 { 0 } else { (n_pos - 1) / block_tokens };
+        for bi in 0..=last_block {
+            let t0 = bi * block_tokens;
+            let t1 = ((bi + 1) * block_tokens).min(n_pos);
+            let src_k = &self.k_pages[l][bi];
+            let src_v = &self.v_pages[l][bi];
+            for t in t0..t1 {
+                let off_src = ((t % block_tokens) * dim);
+                let off_dst = t * dim;
+                k[off_dst..off_dst+dim].copy_from_slice(&src_k[off_src..off_src+dim]);
+                v[off_dst..off_dst+dim].copy_from_slice(&src_v[off_src..off_src+dim]);
+            }
+        }
+        (k, v)
+    }
 }
 
 impl LlamaModel {
@@ -1846,6 +1867,22 @@ impl LlamaModel {
                 matvec(&mut ffn_up, w_up, &xb);
                 if c.use_gelu_tanh {
                     for i in 0..c.n_ff { ffn_gate[i] = gelu_tanh(ffn_gate[i]) * ffn_up[i]; }
+                } else if std::env::var("AORYU_GPU_RESIDENT").ok().as_deref() == Some("1") && cuda_enabled_here() {
+                    let mut done = false;
+                    if let Some(Some(b)) = CUDA_BACKEND.get() {
+                        let n = c.n_ff;
+                        if b.ensure_scratch(n.max(n_embd)).is_ok() {
+                            let ok = b.with_scratch(|s| unsafe {
+                                b.copy_h2d(s.gate, ffn_gate.as_ptr() as *const _, n*4)?;
+                                b.copy_h2d(s.up, ffn_up.as_ptr() as *const _, n*4)?;
+                                b.silu_mul_dev(s.gate, s.up, n)?;
+                                b.copy_d2h(ffn_gate.as_mut_ptr() as *mut _, s.gate as *const _, n*4)?;
+                                Ok(())
+                            }).is_ok();
+                            done = ok;
+                        }
+                    }
+                    if !done { for i in 0..c.n_ff { ffn_gate[i] = silu(ffn_gate[i]) * ffn_up[i]; } }
                 } else {
                     for i in 0..c.n_ff { ffn_gate[i] = silu(ffn_gate[i]) * ffn_up[i]; }
                 }
