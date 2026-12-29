@@ -448,6 +448,16 @@ fn main() {
             let app_handle = app.handle().clone();
             start_mdns_discovery(app_handle.clone());
 
+            // Create and show main window
+            let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("AORYU")
+                .inner_size(1280.0, 820.0)
+                .min_inner_size(960.0, 640.0)
+                .resizable(true)
+                .center()
+                .visible(true)
+                .build()?;
+
             // Create main window with dashboard
             let parsed: tauri::Url = url
                 .parse()
