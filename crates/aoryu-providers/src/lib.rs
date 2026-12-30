@@ -16,9 +16,9 @@ pub mod gateway;
 pub mod registry;
 pub mod router;
 
-pub use adapter::{ProviderAdapter, ProviderContext, ConnectionReport, ProviderHealth};
+pub use adapter::{ConnectionReport, ProviderAdapter, ProviderContext, ProviderHealth};
 pub use catalog::ModelCatalog;
-pub use credentials::{CredentialManager, CredentialEntry};
+pub use credentials::{CredentialEntry, CredentialManager};
 pub use gateway::ApiGateway;
 pub use registry::{ProviderDescriptor, ProviderRegistry, RegistryLoadReport};
 pub use router::{ModelRouter, RoutingPolicy, UsageRecord};

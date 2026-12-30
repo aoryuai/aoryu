@@ -29,8 +29,12 @@ pub struct InputController {
 
 impl InputController {
     pub fn new() -> Result<Self> {
-        let enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("falha ao iniciar controle de input: {e}"))?;
-        Ok(Self { enigo, delay_ms: 30 })
+        let enigo = Enigo::new(&Settings::default())
+            .map_err(|e| anyhow!("falha ao iniciar controle de input: {e}"))?;
+        Ok(Self {
+            enigo,
+            delay_ms: 30,
+        })
     }
 
     pub fn set_delay_ms(&mut self, ms: u64) {
@@ -88,10 +92,14 @@ impl InputController {
         let k = parse_key(key);
         match k {
             ParsedKey::Key(k) => {
-                self.enigo.key(k, Direction::Click).map_err(|e| anyhow!("falha ao pressionar tecla '{key}': {e}"))?;
+                self.enigo
+                    .key(k, Direction::Click)
+                    .map_err(|e| anyhow!("falha ao pressionar tecla '{key}': {e}"))?;
             }
             ParsedKey::Text(ch) => {
-                self.enigo.text(&ch.to_string()).map_err(|e| anyhow!("falha ao pressionar tecla '{key}': {e}"))?;
+                self.enigo
+                    .text(&ch.to_string())
+                    .map_err(|e| anyhow!("falha ao pressionar tecla '{key}': {e}"))?;
             }
         }
         self.pause();

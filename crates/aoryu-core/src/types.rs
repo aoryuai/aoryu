@@ -139,13 +139,34 @@ pub struct ChatMessage {
 
 impl ChatMessage {
     pub fn user(content: impl Into<String>) -> Self {
-        Self { role: Role::User, content: content.into(), tool_call_id: None, tool_calls: None, parts: None, images: Vec::new() }
+        Self {
+            role: Role::User,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: None,
+            parts: None,
+            images: Vec::new(),
+        }
     }
     pub fn system(content: impl Into<String>) -> Self {
-        Self { role: Role::System, content: content.into(), tool_call_id: None, tool_calls: None, parts: None, images: Vec::new() }
+        Self {
+            role: Role::System,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: None,
+            parts: None,
+            images: Vec::new(),
+        }
     }
     pub fn assistant(content: impl Into<String>) -> Self {
-        Self { role: Role::Assistant, content: content.into(), tool_call_id: None, tool_calls: None, parts: None, images: Vec::new() }
+        Self {
+            role: Role::Assistant,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: None,
+            parts: None,
+            images: Vec::new(),
+        }
     }
 }
 
@@ -230,15 +251,30 @@ pub struct ChatResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StreamEvent {
-    TextDelta { text: String },
+    TextDelta {
+        text: String,
+    },
     /// Raciocínio do modelo em tempo real (reasoning_content ou bloco </think>`).
-    ThinkingDelta { text: String },
-    ToolCallDelta { delta: serde_json::Value },
-    Usage { usage: Usage },
-    Done { finish_reason: Option<String> },
-    Error { message: String },
+    ThinkingDelta {
+        text: String,
+    },
+    ToolCallDelta {
+        delta: serde_json::Value,
+    },
+    Usage {
+        usage: Usage,
+    },
+    Done {
+        finish_reason: Option<String>,
+    },
+    Error {
+        message: String,
+    },
     /// Evento estruturado para UI: status, progresso, cancelamento etc.
-    Event { kind: EventKind, message: String },
+    Event {
+        kind: EventKind,
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -248,13 +284,22 @@ pub enum EventKind {
     None,
     StartTask,
     EndTask,
-    StartTool { tool: String },
-    EndTool { tool: String, ok: bool },
-    Progress { percentage: u8 },
+    StartTool {
+        tool: String,
+    },
+    EndTool {
+        tool: String,
+        ok: bool,
+    },
+    Progress {
+        percentage: u8,
+    },
     Cancelled,
     ThinkingStart,
     ThinkingEnd,
-    Token { delta: usize },
+    Token {
+        delta: usize,
+    },
     Done,
 }
 
@@ -443,7 +488,11 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
-    pub fn new(id: impl Into<String>, provider_id: impl Into<String>, source: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        provider_id: impl Into<String>,
+        source: impl Into<String>,
+    ) -> Self {
         let id = id.into();
         Self {
             id: id.clone(),

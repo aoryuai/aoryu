@@ -130,7 +130,7 @@ impl GgmlType {
             Self::Q5_1 => (32, 24),
             Self::Q8_0 => (32, 34),
             Self::Q8_1 => (32, 36),
-            Self::Q2_K => (256, 82),
+            Self::Q2_K => (256, 84), // 16 scales + 64 qs + d + dmin (ggml block_q2_K)
             Self::Q3_K => (256, 110),
             Self::Q4_K => (256, 144),
             Self::Q5_K => (256, 176),
@@ -145,7 +145,7 @@ impl GgmlType {
             Self::IQ2_S => (256, 82),
             Self::IQ4_XS => (256, 136),
             Self::IQ1_M => (256, 56),
-            Self::TQ1_0 => (256, 48),
+            Self::TQ1_0 => (256, 54), // 48 qs + 4 qh + f16 d (ggml block_tq1_0)
             Self::TQ2_0 => (256, 66),
             Self::Unknown(_) => return None,
         })

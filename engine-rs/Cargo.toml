@@ -8,6 +8,7 @@ members = [
   "crates/aoryu-serve",
   "crates/aoryu-cuda",
   "crates/aoryu-backend-cuda",
+  "crates/aoryu-ops",
 ]
 
 [workspace.package]
@@ -23,6 +24,7 @@ aoryu-runtime = { path = "crates/aoryu-runtime" }
 aoryu-serve = { path = "crates/aoryu-serve" }
 aoryu-cuda = { path = "crates/aoryu-cuda" }
 aoryu-backend-cuda = { path = "crates/aoryu-backend-cuda" }
+aoryu-ops = { path = "crates/aoryu-ops" }
 thiserror = "2"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

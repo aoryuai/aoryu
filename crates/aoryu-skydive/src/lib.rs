@@ -70,7 +70,8 @@ impl SkydiveSession {
         let mut s = self.inner.lock();
         s.safety.ensure_not_stopped()?;
         let frame = s.capture.capture_frame()?;
-        s.safety.log(ActionKind::ScreenCapture, "captured frame", true, None);
+        s.safety
+            .log(ActionKind::ScreenCapture, "captured frame", true, None);
         Ok(frame)
     }
 
@@ -81,7 +82,12 @@ impl SkydiveSession {
         s.input.move_mouse(x, y)?;
         s.cursor.x = x;
         s.cursor.y = y;
-        s.safety.log(ActionKind::MouseMove, &format!("move_to({x},{y})"), true, None);
+        s.safety.log(
+            ActionKind::MouseMove,
+            &format!("move_to({x},{y})"),
+            true,
+            None,
+        );
         Ok(())
     }
 
@@ -90,7 +96,12 @@ impl SkydiveSession {
         s.safety.ensure_not_stopped()?;
         s.safety.check_permission(ActionKind::MouseClick)?;
         s.input.click(button)?;
-        s.safety.log(ActionKind::MouseClick, &format!("click({button:?})"), true, None);
+        s.safety.log(
+            ActionKind::MouseClick,
+            &format!("click({button:?})"),
+            true,
+            None,
+        );
         Ok(())
     }
 
@@ -99,7 +110,8 @@ impl SkydiveSession {
         s.safety.ensure_not_stopped()?;
         s.safety.check_permission(ActionKind::MouseClick)?;
         s.input.double_click()?;
-        s.safety.log(ActionKind::MouseClick, "double_click", true, None);
+        s.safety
+            .log(ActionKind::MouseClick, "double_click", true, None);
         Ok(())
     }
 
@@ -108,7 +120,12 @@ impl SkydiveSession {
         s.safety.ensure_not_stopped()?;
         s.safety.check_permission(ActionKind::KeyboardType)?;
         s.input.type_text(text)?;
-        s.safety.log(ActionKind::KeyboardType, &format!("type_text({} chars)", text.chars().count()), true, None);
+        s.safety.log(
+            ActionKind::KeyboardType,
+            &format!("type_text({} chars)", text.chars().count()),
+            true,
+            None,
+        );
         Ok(())
     }
 
@@ -117,7 +134,12 @@ impl SkydiveSession {
         s.safety.ensure_not_stopped()?;
         s.safety.check_permission(ActionKind::KeyboardPress)?;
         s.input.press_key(key)?;
-        s.safety.log(ActionKind::KeyboardPress, &format!("press_key({key})"), true, None);
+        s.safety.log(
+            ActionKind::KeyboardPress,
+            &format!("press_key({key})"),
+            true,
+            None,
+        );
         Ok(())
     }
 
@@ -126,7 +148,8 @@ impl SkydiveSession {
         s.safety.ensure_not_stopped()?;
         s.safety.check_permission(ActionKind::Scroll)?;
         s.input.scroll(amount)?;
-        s.safety.log(ActionKind::Scroll, &format!("scroll({amount})"), true, None);
+        s.safety
+            .log(ActionKind::Scroll, &format!("scroll({amount})"), true, None);
         Ok(())
     }
 
@@ -137,7 +160,12 @@ impl SkydiveSession {
         s.input.drag((from_x, from_y), (to_x, to_y))?;
         s.cursor.x = to_x;
         s.cursor.y = to_y;
-        s.safety.log(ActionKind::Drag, &format!("drag({from_x},{from_y})->({to_x},{to_y})"), true, None);
+        s.safety.log(
+            ActionKind::Drag,
+            &format!("drag({from_x},{from_y})->({to_x},{to_y})"),
+            true,
+            None,
+        );
         Ok(())
     }
 

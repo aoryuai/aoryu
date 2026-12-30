@@ -117,7 +117,10 @@ impl ModelRouter {
                     policy: RoutingPolicy::Manual,
                     reason: "modelo padrão configurado".to_string(),
                     fallbacks: self.fallbacks(available, None),
-                    requires_confirmation: self.config.routing.require_confirmation_for_provider_switch,
+                    requires_confirmation: self
+                        .config
+                        .routing
+                        .require_confirmation_for_provider_switch,
                 });
             }
         }
@@ -147,7 +150,8 @@ impl ModelRouter {
                 candidates.sort_by_key(|m| m.is_local);
             }
             RoutingPolicy::BestReasoning => {
-                candidates.sort_by_key(|m| std::cmp::Reverse(m.supports_reasoning.unwrap_or(false)));
+                candidates
+                    .sort_by_key(|m| std::cmp::Reverse(m.supports_reasoning.unwrap_or(false)));
             }
             RoutingPolicy::BestCoding => {
                 // Heurística honesta: prioriza ferramentas + contexto grande.
@@ -236,7 +240,9 @@ impl UsageTracker {
     /// Carrega registros persistidos anteriores (best effort).
     pub fn load_persisted(&mut self) -> usize {
         let path = Self::persist_path();
-        let Ok(text) = std::fs::read_to_string(&path) else { return 0 };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return 0;
+        };
         let mut n = 0;
         for line in text.lines() {
             if let Ok(rec) = serde_json::from_str::<UsageRecord>(line) {
@@ -255,7 +261,11 @@ impl UsageTracker {
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
                 let _ = writeln!(f, "{line}");
             }
         }
@@ -273,10 +283,16 @@ impl UsageTracker {
         let mut latency_n = 0u64;
         for r in &self.records {
             s.total_requests += 1;
-            if r.success { s.successful += 1; } else { s.failed += 1; }
+            if r.success {
+                s.successful += 1;
+            } else {
+                s.failed += 1;
+            }
             s.input_tokens += r.input_tokens.unwrap_or(0);
             s.output_tokens += r.output_tokens.unwrap_or(0);
-            if let Some(c) = r.estimated_cost_usd { s.estimated_cost_usd += c; }
+            if let Some(c) = r.estimated_cost_usd {
+                s.estimated_cost_usd += c;
+            }
             if let Some(l) = r.latency_ms {
                 latency_sum += l;
                 latency_n += 1;
@@ -334,7 +350,9 @@ mod tests {
     #[test]
     fn task_rule_overrides() {
         let mut cfg = AoryuConfig::default();
-        cfg.routing.rules.insert("coding".into(), "local/qwen".into());
+        cfg.routing
+            .rules
+            .insert("coding".into(), "local/qwen".into());
         let router = ModelRouter::new(cfg);
         let d = router.decide(Some("coding"), &[]).unwrap();
         assert_eq!(d.provider_id, "local");

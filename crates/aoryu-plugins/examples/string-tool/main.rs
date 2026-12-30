@@ -38,9 +38,14 @@ fn main() {
             json!({"result": parts})
         }
         "join" => {
-            let parts: Vec<String> = req.get("parts")
+            let parts: Vec<String> = req
+                .get("parts")
                 .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default();
             let delim = req.get("delim").and_then(|v| v.as_str()).unwrap_or("");
             json!({"result": parts.join(delim)})

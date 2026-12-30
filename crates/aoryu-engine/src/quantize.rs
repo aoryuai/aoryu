@@ -37,7 +37,11 @@ pub fn f32_to_f16_bits(v: f32) -> u16 {
             return sign;
         }
         let mut r = m >> shift;
-        let rem = if shift >= 32 { m } else { m & ((1u32 << shift) - 1) };
+        let rem = if shift >= 32 {
+            m
+        } else {
+            m & ((1u32 << shift) - 1)
+        };
         let half = 1u32 << (shift - 1);
         if rem > half || (rem == half && r & 1 == 1) {
             r += 1;
@@ -105,8 +109,16 @@ fn quant_block_q4k(vals: &[f32], out: &mut Vec<u8>) {
         let mut codes = [0u8; 256];
         let mut mse = 0f32;
         for j in 0..8 {
-            sc_i[j] = if d > 0.0 { ((sc_f[j] / d).round() as i32).clamp(0, 63) as u8 } else { 0 };
-            mn_i[j] = if dmin > 0.0 { ((mn_f[j] / dmin).round() as i32).clamp(0, 63) as u8 } else { 0 };
+            sc_i[j] = if d > 0.0 {
+                ((sc_f[j] / d).round() as i32).clamp(0, 63) as u8
+            } else {
+                0
+            };
+            mn_i[j] = if dmin > 0.0 {
+                ((mn_f[j] / dmin).round() as i32).clamp(0, 63) as u8
+            } else {
+                0
+            };
             let scale = d * sc_i[j] as f32;
             let off = dmin * mn_i[j] as f32;
             for l in 0..32 {
@@ -212,7 +224,11 @@ fn quant_block_q8_0(vals: &[f32], out: &mut Vec<u8>) {
     let d = if amax > 0.0 { amax / 127.0 } else { 0.0 };
     w_f16(out, d);
     for &v in vals {
-        let c = if d > 0.0 { ((v / d).round() as i32).clamp(-127, 127) } else { 0 };
+        let c = if d > 0.0 {
+            ((v / d).round() as i32).clamp(-127, 127)
+        } else {
+            0
+        };
         out.push(c as i8 as u8);
     }
 }
@@ -223,8 +239,16 @@ fn quant_block_q4_0(vals: &[f32], out: &mut Vec<u8>) {
     let d = if amax > 0.0 { amax / 8.0 } else { 0.0 };
     w_f16(out, d);
     for i in 0..16 {
-        let c0 = if d > 0.0 { (((vals[i] / d).round() as i32) + 8).clamp(0, 15) as u8 } else { 8 };
-        let c1 = if d > 0.0 { (((vals[i + 16] / d).round() as i32) + 8).clamp(0, 15) as u8 } else { 8 };
+        let c0 = if d > 0.0 {
+            (((vals[i] / d).round() as i32) + 8).clamp(0, 15) as u8
+        } else {
+            8
+        };
+        let c1 = if d > 0.0 {
+            (((vals[i + 16] / d).round() as i32) + 8).clamp(0, 15) as u8
+        } else {
+            8
+        };
         out.push(c0 | (c1 << 4));
     }
 }
@@ -234,7 +258,10 @@ pub fn quantize_row(ty: TensorType, vals: &[f32], out: &mut Vec<u8>) -> Result<(
     match ty {
         TensorType::Q4_K => {
             if vals.len() % 256 != 0 {
-                return Err(AoryuError::other(format!("Q4_K exige linha múltipla de 256 (veio {})", vals.len())));
+                return Err(AoryuError::other(format!(
+                    "Q4_K exige linha múltipla de 256 (veio {})",
+                    vals.len()
+                )));
             }
             for blk in vals.chunks(256) {
                 quant_block_q4k(blk, out);
@@ -242,7 +269,10 @@ pub fn quantize_row(ty: TensorType, vals: &[f32], out: &mut Vec<u8>) -> Result<(
         }
         TensorType::Q6_K => {
             if vals.len() % 256 != 0 {
-                return Err(AoryuError::other(format!("Q6_K exige linha múltipla de 256 (veio {})", vals.len())));
+                return Err(AoryuError::other(format!(
+                    "Q6_K exige linha múltipla de 256 (veio {})",
+                    vals.len()
+                )));
             }
             for blk in vals.chunks(256) {
                 quant_block_q6k(blk, out);
@@ -250,7 +280,10 @@ pub fn quantize_row(ty: TensorType, vals: &[f32], out: &mut Vec<u8>) -> Result<(
         }
         TensorType::Q8_0 => {
             if vals.len() % 32 != 0 {
-                return Err(AoryuError::other(format!("Q8_0 exige linha múltipla de 32 (veio {})", vals.len())));
+                return Err(AoryuError::other(format!(
+                    "Q8_0 exige linha múltipla de 32 (veio {})",
+                    vals.len()
+                )));
             }
             for blk in vals.chunks(32) {
                 quant_block_q8_0(blk, out);
@@ -258,7 +291,10 @@ pub fn quantize_row(ty: TensorType, vals: &[f32], out: &mut Vec<u8>) -> Result<(
         }
         TensorType::Q4_0 => {
             if vals.len() % 32 != 0 {
-                return Err(AoryuError::other(format!("Q4_0 exige linha múltipla de 32 (veio {})", vals.len())));
+                return Err(AoryuError::other(format!(
+                    "Q4_0 exige linha múltipla de 32 (veio {})",
+                    vals.len()
+                )));
             }
             for blk in vals.chunks(32) {
                 quant_block_q4_0(blk, out);
@@ -412,7 +448,11 @@ fn align_up(pos: usize, align: usize) -> usize {
 }
 
 /// Serializa um GGUF v3 completo em memória.
-pub fn gguf_to_bytes(metadata: &HashMap<String, MetaValue>, tensors: &[OutTensor], alignment: usize) -> Vec<u8> {
+pub fn gguf_to_bytes(
+    metadata: &HashMap<String, MetaValue>,
+    tensors: &[OutTensor],
+    alignment: usize,
+) -> Vec<u8> {
     // offsets relativos de dados (alinhados), calculados antes do header
     let mut rel_offsets = Vec::with_capacity(tensors.len());
     let mut blob: Vec<u8> = Vec::new();
@@ -538,20 +578,32 @@ pub struct QuantizeReport {
 }
 
 fn tensor_values_f32(g: &GgufFile, t: &TensorInfo) -> Result<Vec<f32>> {
-    let cols = if t.dims.len() >= 2 { t.cols() } else { t.n_elements as usize };
+    let cols = if t.dims.len() >= 2 {
+        t.cols()
+    } else {
+        t.n_elements as usize
+    };
     let rows = if t.dims.len() >= 2 { t.rows() } else { 1 };
     if cols == 0 || rows == 0 {
         return Ok(Vec::new());
     }
-    let row_bytes = t
-        .ty
-        .row_byte_len(cols)
-        .ok_or_else(|| AoryuError::other(format!("tensor '{}': {} não alinha em {cols} colunas", t.name, t.ty.name())))?;
+    let row_bytes = t.ty.row_byte_len(cols).ok_or_else(|| {
+        AoryuError::other(format!(
+            "tensor '{}': {} não alinha em {cols} colunas",
+            t.name,
+            t.ty.name()
+        ))
+    })?;
     let data = &g.data[t.offset..t.offset + t.byte_size];
     let mut vals = vec![0f32; cols * rows];
     for r in 0..rows {
-        crate::quant::dequant_row(t.ty, &data[r * row_bytes..(r + 1) * row_bytes], cols, &mut vals[r * cols..(r + 1) * cols])
-            .map_err(|e| AoryuError::other(format!("tensor '{}': {e}", t.name)))?;
+        crate::quant::dequant_row(
+            t.ty,
+            &data[r * row_bytes..(r + 1) * row_bytes],
+            cols,
+            &mut vals[r * cols..(r + 1) * cols],
+        )
+        .map_err(|e| AoryuError::other(format!("tensor '{}': {e}", t.name)))?;
     }
     Ok(vals)
 }
@@ -568,15 +620,24 @@ pub fn quantize_gguf(input: &Path, output: &Path, kind: QuantizeKind) -> Result<
         .filter(|&v| v > 0 && v <= 1 << 20)
         .unwrap_or(DEFAULT_ALIGNMENT);
     let mut metadata = g.metadata.clone();
-    metadata.insert("general.file_type".into(), MetaValue::Uint(kind.file_type()));
+    metadata.insert(
+        "general.file_type".into(),
+        MetaValue::Uint(kind.file_type()),
+    );
     metadata.insert(
         "aoryu.quantization".into(),
         MetaValue::String(format!("{} (aoryu-engine quantize)", kind.label())),
     );
-    metadata.insert("general.quantized_by".into(), MetaValue::String("AORYU".into()));
+    metadata.insert(
+        "general.quantized_by".into(),
+        MetaValue::String("AORYU".into()),
+    );
     metadata.retain(|k, _| !k.starts_with("quantize.imatrix."));
 
-    let mut report = QuantizeReport { input_bytes: g.data.len(), ..Default::default() };
+    let mut report = QuantizeReport {
+        input_bytes: g.data.len(),
+        ..Default::default()
+    };
     let mut out_tensors: Vec<OutTensor> = Vec::with_capacity(g.tensors.len());
     for t in &g.tensors {
         report.total_params += t.n_elements;
@@ -604,7 +665,12 @@ pub fn quantize_gguf(input: &Path, output: &Path, kind: QuantizeKind) -> Result<
         let e = report.by_out_type.entry(out_ty.name()).or_insert((0, 0));
         e.0 += 1;
         e.1 += t.n_elements;
-        out_tensors.push(OutTensor { name: t.name.clone(), dims: t.dims.clone(), ty: out_ty, data });
+        out_tensors.push(OutTensor {
+            name: t.name.clone(),
+            dims: t.dims.clone(),
+            ty: out_ty,
+            data,
+        });
     }
     let bytes = gguf_to_bytes(&metadata, &out_tensors, alignment);
     std::fs::write(output, &bytes)
@@ -633,7 +699,11 @@ mod tests {
         quantize_row(ty, vals, &mut enc).unwrap();
         let mut dec = vec![0f32; vals.len()];
         dequant_row(ty, &enc, vals.len(), &mut dec).unwrap();
-        vals.iter().zip(&dec).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() / vals.len() as f32
+        vals.iter()
+            .zip(&dec)
+            .map(|(a, b)| (a - b) * (a - b))
+            .sum::<f32>()
+            / vals.len() as f32
     }
 
     #[test]
@@ -656,7 +726,9 @@ mod tests {
     #[test]
     fn small_scale_subnormal_d() {
         // pesos pequenos: d/dmin caem na faixa subnormal do f16
-        let v: Vec<f32> = (0..256).map(|i| (((i as u32).wrapping_mul(2654435761) >> 8) as f32 / 16777216.0 - 0.5) * 0.01).collect();
+        let v: Vec<f32> = (0..256)
+            .map(|i| (((i as u32).wrapping_mul(2654435761) >> 8) as f32 / 16777216.0 - 0.5) * 0.01)
+            .collect();
         let var = v.iter().map(|x| x * x).sum::<f32>() / 256.0;
         let rel4 = roundtrip_mse(TensorType::Q4_K, &v) / var;
         let rel6 = roundtrip_mse(TensorType::Q6_K, &v) / var;
@@ -674,18 +746,43 @@ mod tests {
     #[test]
     fn writer_roundtrip_parses_back() {
         let mut meta = HashMap::new();
-        meta.insert("general.architecture".into(), MetaValue::String("qwen2".into()));
+        meta.insert(
+            "general.architecture".into(),
+            MetaValue::String("qwen2".into()),
+        );
         meta.insert("qwen2.block_count".into(), MetaValue::Uint(2));
         meta.insert("general.file_type".into(), MetaValue::Uint(15));
-        meta.insert("tokenizer.ggml.tokens".into(), MetaValue::Array(vec![MetaValue::String("a".into()), MetaValue::String("b".into())]));
-        meta.insert("tokenizer.ggml.scores".into(), MetaValue::Array(vec![MetaValue::Float(0.5), MetaValue::Float(-1.25)]));
-        meta.insert("tokenizer.ggml.token_type".into(), MetaValue::Array(vec![MetaValue::Uint(1), MetaValue::Uint(2)]));
+        meta.insert(
+            "tokenizer.ggml.tokens".into(),
+            MetaValue::Array(vec![
+                MetaValue::String("a".into()),
+                MetaValue::String("b".into()),
+            ]),
+        );
+        meta.insert(
+            "tokenizer.ggml.scores".into(),
+            MetaValue::Array(vec![MetaValue::Float(0.5), MetaValue::Float(-1.25)]),
+        );
+        meta.insert(
+            "tokenizer.ggml.token_type".into(),
+            MetaValue::Array(vec![MetaValue::Uint(1), MetaValue::Uint(2)]),
+        );
         let vals = test_vals(256);
         let mut enc = Vec::new();
         quantize_row(TensorType::Q4_K, &vals, &mut enc).unwrap();
         let tensors = vec![
-            OutTensor { name: "token_embd.weight".into(), dims: vec![256, 4], ty: TensorType::Q4_K, data: enc },
-            OutTensor { name: "blk.0.attn_norm.weight".into(), dims: vec![256], ty: TensorType::F32, data: vals.iter().flat_map(|v| v.to_le_bytes()).collect() },
+            OutTensor {
+                name: "token_embd.weight".into(),
+                dims: vec![256, 4],
+                ty: TensorType::Q4_K,
+                data: enc,
+            },
+            OutTensor {
+                name: "blk.0.attn_norm.weight".into(),
+                dims: vec![256],
+                ty: TensorType::F32,
+                data: vals.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            },
         ];
         let bytes = gguf_to_bytes(&meta, &tensors, 32);
         let g = GgufFile::from_bytes(bytes).unwrap();
@@ -695,7 +792,13 @@ mod tests {
             MetaValue::Array(v) => assert_eq!(v[0].as_f64(), Some(0.5)),
             other => panic!("scores deveria ser Array, veio {other:?}"),
         }
-        assert_eq!(g.metadata["tokenizer.ggml.tokens"].as_strings().unwrap().len(), 2);
+        assert_eq!(
+            g.metadata["tokenizer.ggml.tokens"]
+                .as_strings()
+                .unwrap()
+                .len(),
+            2
+        );
         let t = g.tensor("token_embd.weight").unwrap();
         assert_eq!(t.ty, TensorType::Q4_K);
         assert_eq!(t.dims, vec![256, 4]);
@@ -717,10 +820,20 @@ mod tests {
         let mut dec = vec![0f32; 256];
         dequant_row(TensorType::Q4_K, &enc, 256, &mut dec).unwrap();
         for i in 0..32 {
-            assert!((dec[i] - vals[i]).abs() < 0.08, "sub0 i={i} dec={} v={}", dec[i], vals[i]);
+            assert!(
+                (dec[i] - vals[i]).abs() < 0.08,
+                "sub0 i={i} dec={} v={}",
+                dec[i],
+                vals[i]
+            );
         }
         for i in 128..160 {
-            assert!((dec[i] - vals[i]).abs() < 0.12, "sub4 i={i} dec={} v={}", dec[i], vals[i]);
+            assert!(
+                (dec[i] - vals[i]).abs() < 0.12,
+                "sub4 i={i} dec={} v={}",
+                dec[i],
+                vals[i]
+            );
         }
     }
 }

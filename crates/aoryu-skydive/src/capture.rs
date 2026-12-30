@@ -39,17 +39,26 @@ pub struct ScreenCapture {
 
 impl ScreenCapture {
     pub fn new() -> Result<Self> {
-        let screens = screenshots::Screen::all().map_err(|e| anyhow!("falha ao listar monitores: {e}"))?;
+        let screens =
+            screenshots::Screen::all().map_err(|e| anyhow!("falha ao listar monitores: {e}"))?;
         if screens.is_empty() {
             return Err(anyhow!("nenhum monitor detectado para captura"));
         }
-        Ok(Self { monitor_index: 0, last_width: 0, last_height: 0 })
+        Ok(Self {
+            monitor_index: 0,
+            last_width: 0,
+            last_height: 0,
+        })
     }
 
     pub fn set_monitor(&mut self, index: usize) -> Result<()> {
-        let screens = screenshots::Screen::all().map_err(|e| anyhow!("falha ao listar monitores: {e}"))?;
+        let screens =
+            screenshots::Screen::all().map_err(|e| anyhow!("falha ao listar monitores: {e}"))?;
         if index >= screens.len() {
-            return Err(anyhow!("monitor {index} não existe (total: {})", screens.len()));
+            return Err(anyhow!(
+                "monitor {index} não existe (total: {})",
+                screens.len()
+            ));
         }
         self.monitor_index = index;
         Ok(())
@@ -68,12 +77,15 @@ impl ScreenCapture {
     }
 
     pub fn capture_frame(&mut self) -> Result<CaptureFrame> {
-        let screens = screenshots::Screen::all().map_err(|e| anyhow!("falha ao listar monitores: {e}"))?;
+        let screens =
+            screenshots::Screen::all().map_err(|e| anyhow!("falha ao listar monitores: {e}"))?;
         let screen = screens
             .get(self.monitor_index)
             .ok_or_else(|| anyhow!("monitor {} não encontrado", self.monitor_index))?;
 
-        let image = screen.capture().map_err(|e| anyhow!("falha ao capturar tela: {e}"))?;
+        let image = screen
+            .capture()
+            .map_err(|e| anyhow!("falha ao capturar tela: {e}"))?;
         let width = image.width();
         let height = image.height();
 

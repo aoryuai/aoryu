@@ -8,7 +8,7 @@
 //!
 //! Regra: modelos documentados publicamente != modelos acessíveis pela conta.
 
-use aoryu_core::{data_dir, Confidence, ModelInfo, Modality, Result};
+use aoryu_core::{data_dir, Confidence, Modality, ModelInfo, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -66,8 +66,8 @@ impl ModelCatalog {
         if let Some(parent) = self.cache_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let text = serde_json::to_string_pretty(&self.models)
-            .map_err(aoryu_core::AoryuError::Json)?;
+        let text =
+            serde_json::to_string_pretty(&self.models).map_err(aoryu_core::AoryuError::Json)?;
         std::fs::write(&self.cache_path, text)?;
         Ok(())
     }
@@ -94,9 +94,11 @@ impl ModelCatalog {
         if info.canonical_id.is_empty() {
             info.canonical_id = info.id.clone();
         }
-        if let Some(existing) = self.models.iter_mut().find(|m| {
-            m.id == info.id && m.provider_id == info.provider_id
-        }) {
+        if let Some(existing) = self
+            .models
+            .iter_mut()
+            .find(|m| m.id == info.id && m.provider_id == info.provider_id)
+        {
             // Preserva acessibilidade conhecida se a nova fonte não informar.
             if info.accessible == false && existing.accessible {
                 info.accessible = true;
@@ -130,7 +132,10 @@ impl ModelCatalog {
                         return false;
                     }
                 }
-                if q.vision && m.supports_vision != Some(true) && !m.input_modalities.contains(&Modality::Image) {
+                if q.vision
+                    && m.supports_vision != Some(true)
+                    && !m.input_modalities.contains(&Modality::Image)
+                {
                     return false;
                 }
                 if q.tools && m.supports_tools != Some(true) {
@@ -166,16 +171,29 @@ impl ModelCatalog {
         let mut free = 0;
         for m in &self.models {
             providers.insert(m.provider_id.clone());
-            if m.is_local { local += 1; }
-            if m.is_free == Some(true) { free += 1; }
+            if m.is_local {
+                local += 1;
+            }
+            if m.is_free == Some(true) {
+                free += 1;
+            }
         }
         CatalogStats {
             total_models: self.models.len(),
             providers: providers.len(),
             local_models: local,
             free_models: free,
-            last_refresh: self.models.iter().filter_map(|m| m.updated_at.clone()).max(),
-            sources: vec!["models.dev".to_string(), "openrouter".to_string(), "provider-direct".to_string(), "user".to_string()],
+            last_refresh: self
+                .models
+                .iter()
+                .filter_map(|m| m.updated_at.clone())
+                .max(),
+            sources: vec![
+                "models.dev".to_string(),
+                "openrouter".to_string(),
+                "provider-direct".to_string(),
+                "user".to_string(),
+            ],
         }
     }
 
@@ -250,8 +268,13 @@ impl ModelCatalog {
                 let models_obj = pval.get("models").and_then(|m| m.as_object());
                 if let Some(models) = models_obj {
                     for (model_id, m) in models {
-                        let mut info = ModelInfo::new(model_id.clone(), provider_key.clone(), "models.dev");
-                        info.name = m.get("name").and_then(|x| x.as_str()).unwrap_or(model_id).to_string();
+                        let mut info =
+                            ModelInfo::new(model_id.clone(), provider_key.clone(), "models.dev");
+                        info.name = m
+                            .get("name")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or(model_id)
+                            .to_string();
                         info.confidence = Confidence::CommunityReported;
                         info.updated_at = Some(now.clone());
                         if let Some(lim) = m.get("limit") {
@@ -261,15 +284,22 @@ impl ModelCatalog {
                         if let Some(cost) = m.get("cost") {
                             info.price_input_per_1m = cost.get("input").and_then(|x| x.as_f64());
                             info.price_output_per_1m = cost.get("output").and_then(|x| x.as_f64());
-                            info.price_cached_input_per_1m = cost.get("cache_read").and_then(|x| x.as_f64());
+                            info.price_cached_input_per_1m =
+                                cost.get("cache_read").and_then(|x| x.as_f64());
                         }
                         // Modalidades/capacidades quando presentes no payload.
                         if let Some(mods) = m.get("modalities") {
                             if let Some(inp) = mods.get("input").and_then(|x| x.as_array()) {
-                                info.input_modalities = inp.iter().filter_map(|x| parse_modality(x.as_str()?)).collect();
+                                info.input_modalities = inp
+                                    .iter()
+                                    .filter_map(|x| parse_modality(x.as_str()?))
+                                    .collect();
                             }
                             if let Some(out) = mods.get("output").and_then(|x| x.as_array()) {
-                                info.output_modalities = out.iter().filter_map(|x| parse_modality(x.as_str()?)).collect();
+                                info.output_modalities = out
+                                    .iter()
+                                    .filter_map(|x| parse_modality(x.as_str()?))
+                                    .collect();
                             }
                         }
                         if let Some(att) = m.get("attachment").and_then(|x| x.as_bool()) {
@@ -289,9 +319,17 @@ impl ModelCatalog {
         } else if let Some(arr) = v.as_array() {
             for m in arr {
                 if let Some(id) = m.get("id").and_then(|x| x.as_str()) {
-                    let prov = m.get("provider").and_then(|x| x.as_str()).unwrap_or("unknown").to_string();
+                    let prov = m
+                        .get("provider")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("unknown")
+                        .to_string();
                     let mut info = ModelInfo::new(id, prov, "models.dev");
-                    info.name = m.get("name").and_then(|x| x.as_str()).unwrap_or(id).to_string();
+                    info.name = m
+                        .get("name")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or(id)
+                        .to_string();
                     info.updated_at = Some(now.clone());
                     self.add_or_update(info);
                     count += 1;
@@ -307,9 +345,15 @@ impl ModelCatalog {
         let arr = v.get("data").and_then(|d| d.as_array());
         if let Some(arr) = arr {
             for m in arr {
-                let Some(id) = m.get("id").and_then(|x| x.as_str()) else { continue };
+                let Some(id) = m.get("id").and_then(|x| x.as_str()) else {
+                    continue;
+                };
                 let mut info = ModelInfo::new(id.to_string(), "openrouter", "openrouter");
-                info.name = m.get("name").and_then(|x| x.as_str()).unwrap_or(id).to_string();
+                info.name = m
+                    .get("name")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or(id)
+                    .to_string();
                 info.confidence = Confidence::ProviderReported;
                 info.updated_at = Some(now.clone());
                 // canonical_id do OpenRouter já é "autor/modelo"
@@ -319,10 +363,16 @@ impl ModelCatalog {
                 }
                 if let Some(arch) = m.get("architecture") {
                     if let Some(inp) = arch.get("input_modalities").and_then(|x| x.as_array()) {
-                        info.input_modalities = inp.iter().filter_map(|x| parse_modality(x.as_str()?)).collect();
+                        info.input_modalities = inp
+                            .iter()
+                            .filter_map(|x| parse_modality(x.as_str()?))
+                            .collect();
                     }
                     if let Some(out) = arch.get("output_modalities").and_then(|x| x.as_array()) {
-                        info.output_modalities = out.iter().filter_map(|x| parse_modality(x.as_str()?)).collect();
+                        info.output_modalities = out
+                            .iter()
+                            .filter_map(|x| parse_modality(x.as_str()?))
+                            .collect();
                     }
                     if let Some(modality) = arch.get("modality").and_then(|x| x.as_str()) {
                         if modality.contains("image") {
@@ -332,18 +382,32 @@ impl ModelCatalog {
                 }
                 if let Some(pricing) = m.get("pricing") {
                     // OpenRouter: preço por token (string). Convertemos para USD/1M.
-                    let pin = pricing.get("prompt").and_then(|x| x.as_str()).and_then(|s| s.parse::<f64>().ok());
-                    let pout = pricing.get("completion").and_then(|x| x.as_str()).and_then(|s| s.parse::<f64>().ok());
-                    if let Some(p) = pin { info.price_input_per_1m = Some(p * 1_000_000.0); }
-                    if let Some(p) = pout { info.price_output_per_1m = Some(p * 1_000_000.0); }
+                    let pin = pricing
+                        .get("prompt")
+                        .and_then(|x| x.as_str())
+                        .and_then(|s| s.parse::<f64>().ok());
+                    let pout = pricing
+                        .get("completion")
+                        .and_then(|x| x.as_str())
+                        .and_then(|s| s.parse::<f64>().ok());
+                    if let Some(p) = pin {
+                        info.price_input_per_1m = Some(p * 1_000_000.0);
+                    }
+                    if let Some(p) = pout {
+                        info.price_output_per_1m = Some(p * 1_000_000.0);
+                    }
                     if pin == Some(0.0) && pout == Some(0.0) {
                         info.is_free = Some(true);
                     }
                 }
                 if let Some(supported) = m.get("supported_parameters").and_then(|x| x.as_array()) {
                     let params: Vec<&str> = supported.iter().filter_map(|x| x.as_str()).collect();
-                    if params.contains(&"tools") { info.supports_tools = Some(true); }
-                    if params.contains(&"structured_outputs") { info.supports_structured_output = Some(true); }
+                    if params.contains(&"tools") {
+                        info.supports_tools = Some(true);
+                    }
+                    if params.contains(&"structured_outputs") {
+                        info.supports_structured_output = Some(true);
+                    }
                 }
                 // Autor como criador quando o id tem prefixo "autor/modelo".
                 if let Some((author, _)) = id.split_once('/') {
@@ -383,7 +447,10 @@ pub struct SyncReport {
 
 impl ModelCatalog {
     pub fn snapshot_ids(&self) -> std::collections::HashSet<String> {
-        self.models.iter().map(|m| format!("{}:{}", m.provider_id, m.id)).collect()
+        self.models
+            .iter()
+            .map(|m| format!("{}:{}", m.provider_id, m.id))
+            .collect()
     }
 }
 
@@ -434,9 +501,16 @@ mod tests {
         a.is_local = true;
         a.supports_tools = Some(true);
         cat.add_or_update(a);
-        let q = ModelQuery { text: "llama".into(), local_only: true, ..Default::default() };
+        let q = ModelQuery {
+            text: "llama".into(),
+            local_only: true,
+            ..Default::default()
+        };
         assert_eq!(cat.search(&q).len(), 1);
-        let q2 = ModelQuery { text: "gpt".into(), ..Default::default() };
+        let q2 = ModelQuery {
+            text: "gpt".into(),
+            ..Default::default()
+        };
         assert_eq!(cat.search(&q2).len(), 0);
     }
 

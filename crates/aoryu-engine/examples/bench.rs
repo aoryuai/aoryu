@@ -7,14 +7,26 @@ use std::time::Instant;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let model = args.first().map(|s| s.as_str()).unwrap_or(r"C:\Users\Admin\models\qwen2.5-1.5b-instruct-q4_k_m.gguf");
+    let model = args
+        .first()
+        .map(|s| s.as_str())
+        .unwrap_or(r"C:\Users\Admin\models\qwen2.5-1.5b-instruct-q4_k_m.gguf");
     let max_tokens = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(12usize);
     let ctx = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(256usize);
     let threads = args.get(3).and_then(|s| s.parse().ok());
-    let device = args.get(4).and_then(|s| DevicePreference::parse(s)).unwrap_or(DevicePreference::Cpu);
+    let device = args
+        .get(4)
+        .and_then(|s| DevicePreference::parse(s))
+        .unwrap_or(DevicePreference::Cpu);
 
     let t0 = Instant::now();
-    let mut engine = match Engine::new_with_options(std::path::Path::new(model), ctx, threads, device, &ResourcesConfig::default()) {
+    let mut engine = match Engine::new_with_options(
+        std::path::Path::new(model),
+        ctx,
+        threads,
+        device,
+        &ResourcesConfig::default(),
+    ) {
         Ok(e) => e,
         Err(e) => {
             eprintln!("erro: {e}");
@@ -22,10 +34,16 @@ fn main() {
         }
     };
     let load_s = t0.elapsed().as_secs_f32();
-    let prompt_tokens = engine
-        .tokenizer
-        .chatml_encode(Some("Você é um assistente útil."), "Explique em uma frase o que é a fotossíntese.");
-    let opts = GenerateOptions { max_tokens, temperature: 0.0, top_p: 0.9, seed: 42 };
+    let prompt_tokens = engine.tokenizer.chatml_encode(
+        Some("Você é um assistente útil."),
+        "Explique em uma frase o que é a fotossíntese.",
+    );
+    let opts = GenerateOptions {
+        max_tokens,
+        temperature: 0.0,
+        top_p: 0.9,
+        seed: 42,
+    };
     let mut count = 0usize;
     let t1 = Instant::now();
     let res = engine.generate(&prompt_tokens, &opts, &mut |_| {

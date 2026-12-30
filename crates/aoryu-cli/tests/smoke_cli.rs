@@ -47,7 +47,17 @@ fn version_and_help() {
     assert!(ok && text.contains("aoryu"), "version: {text}");
     let (ok, text) = env.run(&["--help"]);
     assert!(ok, "help falhou: {text}");
-    for cmd in ["providers", "models", "catalog", "agent", "daemon", "sessions", "usage", "plugins", "mcp"] {
+    for cmd in [
+        "providers",
+        "models",
+        "catalog",
+        "agent",
+        "daemon",
+        "sessions",
+        "usage",
+        "plugins",
+        "mcp",
+    ] {
         assert!(text.contains(cmd), "help sem '{cmd}':\n{text}");
     }
 }
@@ -60,9 +70,15 @@ fn init_status_and_lists() {
     let (ok, text) = env.run(&["status"]);
     assert!(ok && text.contains("ONLINE"), "status: {text}");
     let (ok, text) = env.run(&["agent", "list"]);
-    assert!(ok && text.contains("developer") && text.contains("master-orchestrator"), "agent list: {text}");
+    assert!(
+        ok && text.contains("developer") && text.contains("master-orchestrator"),
+        "agent list: {text}"
+    );
     let (ok, text) = env.run(&["tools", "list"]);
-    assert!(ok && text.contains("undo_file") && text.contains("http_get"), "tools list: {text}");
+    assert!(
+        ok && text.contains("undo_file") && text.contains("http_get"),
+        "tools list: {text}"
+    );
     let (ok, text) = env.run(&["providers", "list"]);
     assert!(ok && text.contains("openrouter"), "providers list: {text}");
     let (ok, text) = env.run(&["usage"]);
@@ -77,9 +93,15 @@ fn sessions_roundtrip() {
     let (ok, text) = env.run(&["sessions", "new", "--title", "teste-integracao"]);
     assert!(ok, "sessions new: {text}");
     let (ok, text) = env.run(&["sessions", "list"]);
-    assert!(ok && text.contains("teste-integracao"), "sessions list: {text}");
+    assert!(
+        ok && text.contains("teste-integracao"),
+        "sessions list: {text}"
+    );
     let (ok, text) = env.run(&["sessions", "show", "teste-integracao"]);
-    assert!(ok && text.contains("teste-integracao"), "sessions show: {text}");
+    assert!(
+        ok && text.contains("teste-integracao"),
+        "sessions show: {text}"
+    );
     let (ok, _) = env.run(&["sessions", "delete", "teste-integracao"]);
     assert!(ok);
     let (ok, text) = env.run(&["sessions", "show", "teste-integracao"]);
@@ -93,7 +115,10 @@ fn chat_without_account_fails_cleanly() {
     assert!(ok);
     let (ok, text) = env.run(&["chat", "olá"]);
     assert!(!ok, "chat sem conta deveria falhar");
-    assert!(text.contains("accounts add"), "erro deveria orientar: {text}");
+    assert!(
+        text.contains("accounts add"),
+        "erro deveria orientar: {text}"
+    );
 }
 
 #[test]
@@ -119,6 +144,9 @@ fn custom_provider_registry_loads() {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        assert!(out.status.success() && text.contains("Meu Provedor"), "custom provider: {text}");
+        assert!(
+            out.status.success() && text.contains("Meu Provedor"),
+            "custom provider: {text}"
+        );
     }
 }

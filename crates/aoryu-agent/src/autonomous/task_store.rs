@@ -42,14 +42,20 @@ pub fn load(id: &str) -> Result<MissionTask> {
 pub fn list() -> Result<Vec<MissionTask>> {
     let dir = tasks_dir();
     let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(out); };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(out);
+    };
     for e in entries.flatten() {
         let p = e.path();
-        if p.extension().and_then(|x| x.to_str()) != Some("json") { continue; }
+        if p.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
         if let Ok(text) = std::fs::read_to_string(&p) {
-            if let Ok(task) = serde_json::from_str::<MissionTask>(&text) { out.push(task); }
+            if let Ok(task) = serde_json::from_str::<MissionTask>(&text) {
+                out.push(task);
+            }
         }
     }
-    out.sort_by(|a,b| b.updated_at.cmp(&a.updated_at));
+    out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     Ok(out)
 }

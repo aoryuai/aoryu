@@ -37,7 +37,13 @@ impl TaskState {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum CriterionStatus { Pending, Passed, Failed, Skipped, ManualRequired }
+pub enum CriterionStatus {
+    Pending,
+    Passed,
+    Failed,
+    Skipped,
+    ManualRequired,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AcceptanceCriterion {
@@ -50,7 +56,13 @@ pub struct AcceptanceCriterion {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum SubtaskStatus { Pending, InProgress, Done, Failed, Skipped }
+pub enum SubtaskStatus {
+    Pending,
+    InProgress,
+    Done,
+    Failed,
+    Skipped,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Subtask {
@@ -102,7 +114,12 @@ pub struct MissionTask {
 }
 
 impl MissionTask {
-    pub fn new(mission: impl Into<String>, mode: impl Into<String>, agent_id: impl Into<String>, model_id: impl Into<String>) -> Self {
+    pub fn new(
+        mission: impl Into<String>,
+        mode: impl Into<String>,
+        agent_id: impl Into<String>,
+        model_id: impl Into<String>,
+    ) -> Self {
         let now = chrono::Utc::now().to_rfc3339();
         let mission = mission.into();
         Self {
@@ -118,7 +135,12 @@ impl MissionTask {
                 status: CriterionStatus::Pending,
                 evidence: String::new(),
             }],
-            subtasks: vec![Subtask { id: "s1".into(), title: mission.chars().take(120).collect(), status: SubtaskStatus::Pending, notes: String::new() }],
+            subtasks: vec![Subtask {
+                id: "s1".into(),
+                title: mission.chars().take(120).collect(),
+                status: SubtaskStatus::Pending,
+                notes: String::new(),
+            }],
             history_refs: vec![],
             tool_log: vec![],
             checkpoints: vec![],
@@ -139,46 +161,63 @@ impl MissionTask {
     }
 
     pub fn push_event(&mut self, kind: impl Into<String>, message: impl Into<String>) {
-        let ev = TaskEvent { ts: chrono::Utc::now().to_rfc3339(), kind: kind.into(), message: message.into() };
+        let ev = TaskEvent {
+            ts: chrono::Utc::now().to_rfc3339(),
+            kind: kind.into(),
+            message: message.into(),
+        };
         self.events.push(ev.clone());
         // keep bounded
-        if self.events.len() > 500 { let drop = self.events.len() - 500; self.events.drain(0..drop); }
+        if self.events.len() > 500 {
+            let drop = self.events.len() - 500;
+            self.events.drain(0..drop);
+        }
         self.checkpoints.push(format!("{}:{}", ev.ts, ev.kind));
-        if self.checkpoints.len() > 200 { let drop = self.checkpoints.len()-200; self.checkpoints.drain(0..drop); }
+        if self.checkpoints.len() > 200 {
+            let drop = self.checkpoints.len() - 200;
+            self.checkpoints.drain(0..drop);
+        }
         self.touch();
     }
 
     pub fn transition(&mut self, next: TaskState, reason: impl Into<String>) -> Result<(), String> {
-        let ok = matches!((self.state, next),
+        let ok = matches!(
+            (self.state, next),
             (TaskState::Queued, TaskState::Planning)
-            | (TaskState::Queued, TaskState::Cancelled)
-            | (TaskState::Planning, TaskState::Executing)
-            | (TaskState::Planning, TaskState::Failed)
-            | (TaskState::Planning, TaskState::Blocked)
-            | (TaskState::Planning, TaskState::Cancelled)
-            | (TaskState::Executing, TaskState::Verifying)
-            | (TaskState::Executing, TaskState::Recovering)
-            | (TaskState::Executing, TaskState::Paused)
-            | (TaskState::Executing, TaskState::Blocked)
-            | (TaskState::Executing, TaskState::Failed)
-            | (TaskState::Executing, TaskState::Cancelled)
-            | (TaskState::Verifying, TaskState::Completed)
-            | (TaskState::Verifying, TaskState::Recovering)
-            | (TaskState::Verifying, TaskState::Executing)
-            | (TaskState::Verifying, TaskState::Failed)
-            | (TaskState::Recovering, TaskState::Executing)
-            | (TaskState::Recovering, TaskState::Verifying)
-            | (TaskState::Recovering, TaskState::Blocked)
-            | (TaskState::Recovering, TaskState::Failed)
-            | (TaskState::Paused, TaskState::Executing)
-            | (TaskState::Paused, TaskState::Queued)
-            | (TaskState::Paused, TaskState::Cancelled)
-            | (TaskState::Blocked, TaskState::Queued)
-            | (TaskState::Blocked, TaskState::Planning)
-            | (TaskState::Blocked, TaskState::Cancelled)
-            | (TaskState::Failed, TaskState::Queued)
+                | (TaskState::Queued, TaskState::Cancelled)
+                | (TaskState::Planning, TaskState::Executing)
+                | (TaskState::Planning, TaskState::Failed)
+                | (TaskState::Planning, TaskState::Blocked)
+                | (TaskState::Planning, TaskState::Cancelled)
+                | (TaskState::Executing, TaskState::Verifying)
+                | (TaskState::Executing, TaskState::Recovering)
+                | (TaskState::Executing, TaskState::Paused)
+                | (TaskState::Executing, TaskState::Blocked)
+                | (TaskState::Executing, TaskState::Failed)
+                | (TaskState::Executing, TaskState::Cancelled)
+                | (TaskState::Verifying, TaskState::Completed)
+                | (TaskState::Verifying, TaskState::Recovering)
+                | (TaskState::Verifying, TaskState::Executing)
+                | (TaskState::Verifying, TaskState::Failed)
+                | (TaskState::Recovering, TaskState::Executing)
+                | (TaskState::Recovering, TaskState::Verifying)
+                | (TaskState::Recovering, TaskState::Blocked)
+                | (TaskState::Recovering, TaskState::Failed)
+                | (TaskState::Paused, TaskState::Executing)
+                | (TaskState::Paused, TaskState::Queued)
+                | (TaskState::Paused, TaskState::Cancelled)
+                | (TaskState::Blocked, TaskState::Queued)
+                | (TaskState::Blocked, TaskState::Planning)
+                | (TaskState::Blocked, TaskState::Cancelled)
+                | (TaskState::Failed, TaskState::Queued)
         );
-        if !ok { return Err(format!("invalid transition {} -> {}", self.state.as_str(), next.as_str())); }
+        if !ok {
+            return Err(format!(
+                "invalid transition {} -> {}",
+                self.state.as_str(),
+                next.as_str()
+            ));
+        }
         let reason = reason.into();
         self.state = next;
         self.push_event("state", format!("{} ({})", next.as_str(), reason));

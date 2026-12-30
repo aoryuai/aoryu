@@ -28,7 +28,9 @@ pub struct Annotation {
     pub color: String,
 }
 
-fn default_color() -> String { "#00A3FF".to_string() }
+fn default_color() -> String {
+    "#00A3FF".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct OverlayState {

@@ -19,10 +19,18 @@ pub struct SystemInfo {
 
 pub fn collect() -> SystemInfo {
     SystemInfo {
-        os: format!("{} {}", std::env::consts::OS, os_release_name().unwrap_or_default()).trim().to_string(),
+        os: format!(
+            "{} {}",
+            std::env::consts::OS,
+            os_release_name().unwrap_or_default()
+        )
+        .trim()
+        .to_string(),
         arch: std::env::consts::ARCH.to_string(),
         cpu_name: cpu_name(),
-        cpu_cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
+        cpu_cores: std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(0),
         ram_total_mb: total_ram_mb(),
         ram_used_mb: used_ram_mb(),
         gpu_name: gpu_name(),
@@ -106,7 +114,11 @@ fn total_ram_mb() -> u64 {
         if let Ok(text) = std::fs::read_to_string("/proc/meminfo") {
             for line in text.lines() {
                 if let Some(rest) = line.strip_prefix("MemTotal:") {
-                    if let Some(kb) = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()) {
+                    if let Some(kb) = rest
+                        .split_whitespace()
+                        .next()
+                        .and_then(|s| s.parse::<u64>().ok())
+                    {
                         return kb / 1024;
                     }
                 }
@@ -130,7 +142,11 @@ fn total_ram_mb() -> u64 {
         // Win32_OperatingSystem.TotalVisibleMemorySize (KB) via CIM.
         // Coleta é pontual (doctor/status/boot), não está no caminho quente da TUI.
         if let Ok(out) = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize"])
+            .args([
+                "-NoProfile",
+                "-Command",
+                "(Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize",
+            ])
             .output()
         {
             if out.status.success() {
@@ -171,7 +187,11 @@ fn used_ram_mb() -> Option<u64> {
     {
         // FreePhysicalMemory (KB) via CIM, mesma coleta pontual acima.
         if let Ok(out) = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"])
+            .args([
+                "-NoProfile",
+                "-Command",
+                "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory",
+            ])
             .output()
         {
             if out.status.success() {
@@ -202,7 +222,11 @@ fn gpu_name() -> Option<String> {
         return None;
     }
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if s.is_empty() { None } else { Some(s.lines().next().unwrap_or(&s).to_string()) }
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.lines().next().unwrap_or(&s).to_string())
+    }
 }
 
 fn vram_mb() -> Option<u64> {
@@ -213,7 +237,13 @@ fn vram_mb() -> Option<u64> {
     if !out.status.success() {
         return None;
     }
-    String::from_utf8_lossy(&out.stdout).trim().lines().next()?.trim().parse::<u64>().ok()
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .lines()
+        .next()?
+        .trim()
+        .parse::<u64>()
+        .ok()
 }
 
 fn hostname() -> String {
@@ -225,7 +255,11 @@ fn hostname() -> String {
 impl SystemInfo {
     pub fn ram_label(&self) -> String {
         match self.ram_used_mb {
-            Some(used) if self.ram_total_mb > 0 => format!("{:.1} / {:.1} GB", mb_to_gb(used), mb_to_gb(self.ram_total_mb)),
+            Some(used) if self.ram_total_mb > 0 => format!(
+                "{:.1} / {:.1} GB",
+                mb_to_gb(used),
+                mb_to_gb(self.ram_total_mb)
+            ),
             _ if self.ram_total_mb > 0 => format!("{:.1} GB", mb_to_gb(self.ram_total_mb)),
             _ => "—".to_string(),
         }

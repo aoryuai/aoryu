@@ -25,7 +25,11 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(title: impl Into<String>, provider_id: impl Into<String>, model_id: impl Into<String>) -> Self {
+    pub fn new(
+        title: impl Into<String>,
+        provider_id: impl Into<String>,
+        model_id: impl Into<String>,
+    ) -> Self {
         let now = chrono::Utc::now().to_rfc3339();
         Self {
             id: uuid::Uuid::new_v4().to_string(),
@@ -53,17 +57,27 @@ impl Session {
 pub fn sessions_dir() -> PathBuf {
     // preferencial: ~/.config/aoryu/sessions
     let preferred = crate::global_dir().join("sessions");
-    if preferred.exists() { return preferred; }
+    if preferred.exists() {
+        return preferred;
+    }
     let legacy = data_dir().join("sessions");
-    if legacy.exists() { return legacy; }
+    if legacy.exists() {
+        return legacy;
+    }
     preferred
 }
 
 pub fn session_dirs() -> Vec<PathBuf> {
-    let mut dirs = vec![crate::global_dir().join("sessions"), data_dir().join("sessions")];
+    let mut dirs = vec![
+        crate::global_dir().join("sessions"),
+        data_dir().join("sessions"),
+    ];
     // legado extra
-    for d in crate::legacy_data_dirs() { dirs.push(d.join("sessions")); }
-    dirs.sort(); dirs.dedup();
+    for d in crate::legacy_data_dirs() {
+        dirs.push(d.join("sessions"));
+    }
+    dirs.sort();
+    dirs.dedup();
     dirs
 }
 
@@ -71,7 +85,9 @@ fn session_path(id: &str) -> Result<PathBuf> {
     // IDs são UUIDs gerados aqui ou título slug informado pelo usuário:
     // bloqueamos separadores de caminho para nunca sair de sessions/.
     if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
-        return Err(AoryuError::BadRequest(format!("id de sessão inválido: {id}")));
+        return Err(AoryuError::BadRequest(format!(
+            "id de sessão inválido: {id}"
+        )));
     }
     Ok(sessions_dir().join(format!("{id}.json")))
 }
@@ -119,13 +135,17 @@ pub fn list() -> Result<Vec<SessionSummary>> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for dir in session_dirs() {
-        if !dir.exists() { continue; }
+        if !dir.exists() {
+            continue;
+        }
         for entry in std::fs::read_dir(&dir)?.flatten() {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) == Some("json") {
                 if let Ok(text) = std::fs::read_to_string(&path) {
                     if let Ok(s) = serde_json::from_str::<Session>(&text) {
-                        if !seen.insert(s.id.clone()) { continue; }
+                        if !seen.insert(s.id.clone()) {
+                            continue;
+                        }
                         out.push(SessionSummary {
                             id: s.id.clone(),
                             title: s.title.clone(),
@@ -147,7 +167,9 @@ pub fn list() -> Result<Vec<SessionSummary>> {
 pub fn delete(id: &str) -> Result<()> {
     let s = load(id)?;
     let path = sessions_dir().join(format!("{}.json", sanitize_id(&s.id)));
-    if path.exists() { std::fs::remove_file(path)?; }
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
     Ok(())
 }
 
@@ -158,7 +180,9 @@ pub fn export_json(id: &str) -> Result<String> {
 
 pub fn import_json(text: &str) -> Result<Session> {
     let mut s: Session = serde_json::from_str(text)?;
-    if s.id.trim().is_empty() { s.id = uuid::Uuid::new_v4().to_string(); }
+    if s.id.trim().is_empty() {
+        s.id = uuid::Uuid::new_v4().to_string();
+    }
     s.id = sanitize_id(&s.id);
     s.updated_at = chrono::Utc::now().to_rfc3339();
     save(&s)?;
@@ -169,7 +193,8 @@ pub fn fork(id: &str, new_title: Option<String>) -> Result<Session> {
     let mut s = load(id)?;
     let old = s.id.clone();
     s.id = uuid::Uuid::new_v4().to_string();
-    s.title = new_title.unwrap_or_else(|| format!("Fork de {}: {}", &old[..8.min(old.len())], s.title));
+    s.title =
+        new_title.unwrap_or_else(|| format!("Fork de {}: {}", &old[..8.min(old.len())], s.title));
     s.created_at = chrono::Utc::now().to_rfc3339();
     s.updated_at = s.created_at.clone();
     save(&s)?;
@@ -177,9 +202,16 @@ pub fn fork(id: &str, new_title: Option<String>) -> Result<Session> {
 }
 
 fn sanitize_id(id: &str) -> String {
-    id.chars().map(|c| if c.is_ascii_alphanumeric() || c=='-' || c=='_' || c=='.' { c } else { '_' }).collect()
+    id.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
-
 
 /// Compacta o histórico para caber em ~`max_chars` caracteres (aproximação
 /// antes da contagem real de tokens pelo provedor). Preserva mensagens de
@@ -228,10 +260,14 @@ mod tests {
     fn compact_preserves_system_and_tail() {
         let mut msgs = vec![ChatMessage::system("sys")];
         for i in 0..20 {
-            msgs.push(ChatMessage::user(format!("mensagem número {i} com algum texto repetido para ocupar espaço xxxxx")));
+            msgs.push(ChatMessage::user(format!(
+                "mensagem número {i} com algum texto repetido para ocupar espaço xxxxx"
+            )));
         }
         let out = compact(&msgs, 300);
-        assert!(out.iter().any(|m| m.role == Role::System && m.content == "sys"));
+        assert!(out
+            .iter()
+            .any(|m| m.role == Role::System && m.content == "sys"));
         assert!(out.iter().any(|m| m.content.contains("compactado")));
         let total: usize = out.iter().map(|m| m.content.len()).sum();
         assert!(total <= 300 + 200, "compactado={total}");
@@ -249,4 +285,3 @@ mod tests {
         assert!(session_path("a/b").is_err());
     }
 }
-

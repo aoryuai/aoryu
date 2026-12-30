@@ -80,7 +80,10 @@ impl AgentMemory {
         let q = query.to_lowercase();
         self.entries
             .iter()
-            .filter(|e| e.content.to_lowercase().contains(&q) || e.tags.iter().any(|t| t.to_lowercase().contains(&q)))
+            .filter(|e| {
+                e.content.to_lowercase().contains(&q)
+                    || e.tags.iter().any(|t| t.to_lowercase().contains(&q))
+            })
             .take(limit)
             .collect()
     }
@@ -90,7 +93,10 @@ impl AgentMemory {
     }
 
     pub fn important(&self, threshold: f32) -> Vec<&MemoryEntry> {
-        self.entries.iter().filter(|e| e.importance >= threshold).collect()
+        self.entries
+            .iter()
+            .filter(|e| e.importance >= threshold)
+            .collect()
     }
 
     pub fn prompt_section(&self, max_entries: usize) -> String {
@@ -124,7 +130,9 @@ impl MemoryHub {
     }
 
     pub fn agent_memory(&mut self, agent_id: &str) -> &mut AgentMemory {
-        self.agents.entry(agent_id.to_string()).or_insert_with(|| AgentMemory::new(agent_id))
+        self.agents
+            .entry(agent_id.to_string())
+            .or_insert_with(|| AgentMemory::new(agent_id))
     }
 
     pub fn publish_shared(&mut self, entry: MemoryEntry) {
@@ -134,7 +142,14 @@ impl MemoryHub {
         }
     }
 
-    pub fn broadcast(&mut self, from_agent: &str, kind: MemoryKind, content: &str, tags: Vec<String>, importance: f32) {
+    pub fn broadcast(
+        &mut self,
+        from_agent: &str,
+        kind: MemoryKind,
+        content: &str,
+        tags: Vec<String>,
+        importance: f32,
+    ) {
         let entry = MemoryEntry {
             id: uuid::Uuid::new_v4().to_string(),
             agent_id: from_agent.to_string(),
@@ -165,7 +180,8 @@ impl MemoryHub {
     }
 
     pub fn save_to_disk(&self, path: &PathBuf) -> Result<(), std::io::Error> {
-        let json = serde_json::to_string_pretty(self).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         std::fs::write(path, json)
     }
 
@@ -174,6 +190,7 @@ impl MemoryHub {
             return Ok(Self::new());
         }
         let content = std::fs::read_to_string(path)?;
-        serde_json::from_str(&content).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
+        serde_json::from_str(&content)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
     }
 }

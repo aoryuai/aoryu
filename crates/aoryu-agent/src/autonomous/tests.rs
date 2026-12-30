@@ -1,10 +1,12 @@
 #[cfg(test)]
 mod tests {
-    use crate::autonomous::task::{MissionTask, TaskState, CriterionStatus};
-    use crate::autonomous::{task_store, completion, orchestrator};
+    use crate::autonomous::task::{CriterionStatus, MissionTask, TaskState};
+    use crate::autonomous::{completion, orchestrator, task_store};
     use std::sync::{Mutex, OnceLock};
 
-    pub(crate) fn env_lock() -> &'static std::sync::Mutex<()> { crate::autonomous::test_env_lock() }
+    pub(crate) fn env_lock() -> &'static std::sync::Mutex<()> {
+        crate::autonomous::test_env_lock()
+    }
 
     #[test]
     fn task_persists_and_loads() {
@@ -56,14 +58,29 @@ mod tests {
         assert!(orchestrator::looks_incomplete("vou implementar depois"));
     }
 
-
-    struct FakeExec { replies: std::sync::Mutex<Vec<String>> }
+    struct FakeExec {
+        replies: std::sync::Mutex<Vec<String>>,
+    }
     #[async_trait::async_trait]
     impl crate::r#loop::ChatExecutor for FakeExec {
-        async fn chat(&self, _req: &aoryu_core::ChatRequest) -> aoryu_core::Result<aoryu_core::ChatResponse> {
+        async fn chat(
+            &self,
+            _req: &aoryu_core::ChatRequest,
+        ) -> aoryu_core::Result<aoryu_core::ChatResponse> {
             let mut g = self.replies.lock().unwrap();
-            let text = if g.is_empty() { "feito".into() } else { g.remove(0) };
-            Ok(aoryu_core::ChatResponse { text, tool_calls: None, usage: aoryu_core::Usage::default(), model: None, request_id: None, raw: None })
+            let text = if g.is_empty() {
+                "feito".into()
+            } else {
+                g.remove(0)
+            };
+            Ok(aoryu_core::ChatResponse {
+                text,
+                tool_calls: None,
+                usage: aoryu_core::Usage::default(),
+                model: None,
+                request_id: None,
+                raw: None,
+            })
         }
     }
 
@@ -74,16 +91,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::env::set_var("AORYU_CONFIG_DIR", &dir);
-        let exec = FakeExec { replies: std::sync::Mutex::new(vec!["implementado e validado".into()]) };
-        let profile = crate::agents::builtin_agents().into_iter().find(|a| a.id=="developer").unwrap();
+        let exec = FakeExec {
+            replies: std::sync::Mutex::new(vec!["implementado e validado".into()]),
+        };
+        let profile = crate::agents::builtin_agents()
+            .into_iter()
+            .find(|a| a.id == "developer")
+            .unwrap();
         let ctx = crate::tools::ToolContext::new(dir.clone());
         let task = MissionTask::new("missão teste", "plan", "developer", "fake/model");
-        let out = orchestrator::run_task(&exec, &profile, &ctx, task, orchestrator::RunOptions::default(), None, None).await.unwrap();
+        let out = orchestrator::run_task(
+            &exec,
+            &profile,
+            &ctx,
+            task,
+            orchestrator::RunOptions::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(out.state, TaskState::Completed);
         std::env::remove_var("AORYU_CONFIG_DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 
     #[test]
     fn cancel_and_pause_transitions() {
@@ -106,7 +137,6 @@ mod tests {
         assert!(!ok);
         assert!(issues.iter().any(|i| i.contains("limite")));
     }
-
 
     #[test]
     fn failed_can_be_requeued() {

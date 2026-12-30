@@ -88,7 +88,11 @@ impl ApiGateway {
     }
 
     /// Executa chat com retry simples (backoff exponencial, apenas erros retryable).
-    pub async fn chat(&self, instance: &ProviderInstance, req: &ChatRequest) -> Result<ChatResponse> {
+    pub async fn chat(
+        &self,
+        instance: &ProviderInstance,
+        req: &ChatRequest,
+    ) -> Result<ChatResponse> {
         let ctx = self.build_context(instance).await?;
         let adapter = self.adapter_for(instance);
         let start = Instant::now();
@@ -118,7 +122,10 @@ impl ApiGateway {
                 Err(e) => {
                     if e.is_retryable() && attempt < 2 {
                         last_err = Some(e);
-                        tokio::time::sleep(std::time::Duration::from_millis(300 * (attempt as u64 + 1))).await;
+                        tokio::time::sleep(std::time::Duration::from_millis(
+                            300 * (attempt as u64 + 1),
+                        ))
+                        .await;
                         continue;
                     }
                     let latency = start.elapsed().as_millis() as u64;
@@ -143,7 +150,11 @@ impl ApiGateway {
         Err(last_err.unwrap_or_else(|| aoryu_core::AoryuError::other("falha desconhecida")))
     }
 
-    pub async fn chat_stream(&self, instance: &ProviderInstance, req: &mut ChatRequest) -> Result<Vec<StreamEvent>> {
+    pub async fn chat_stream(
+        &self,
+        instance: &ProviderInstance,
+        req: &mut ChatRequest,
+    ) -> Result<Vec<StreamEvent>> {
         req.stream = true;
         let ctx = self.build_context(instance).await?;
         let adapter = self.adapter_for(instance);
@@ -205,28 +216,45 @@ impl ApiGateway {
         }
     }
 
-    pub async fn embeddings(&self, instance: &ProviderInstance, input: &[String], model: &str) -> Result<Vec<Vec<f32>>> {
+    pub async fn embeddings(
+        &self,
+        instance: &ProviderInstance,
+        input: &[String],
+        model: &str,
+    ) -> Result<Vec<Vec<f32>>> {
         let ctx = self.build_context(instance).await?;
         let adapter = self.adapter_for(instance);
         adapter.execute_embeddings(input, model, &ctx).await
     }
 
     /// Gera??o de imagem (modelos de imagem: DALL-E, gpt-image, etc.).
-    pub async fn generate_image(&self, instance: &ProviderInstance, req: &ImageGenerationRequest) -> Result<ImageGenerationResponse> {
+    pub async fn generate_image(
+        &self,
+        instance: &ProviderInstance,
+        req: &ImageGenerationRequest,
+    ) -> Result<ImageGenerationResponse> {
         let ctx = self.build_context(instance).await?;
         let adapter = self.adapter_for(instance);
         adapter.generate_image(req, &ctx).await
     }
 
     /// Gera??o de fala/?udio TTS (modelos de ?udio).
-    pub async fn generate_speech(&self, instance: &ProviderInstance, req: &AudioSpeechRequest) -> Result<AudioSpeechResponse> {
+    pub async fn generate_speech(
+        &self,
+        instance: &ProviderInstance,
+        req: &AudioSpeechRequest,
+    ) -> Result<AudioSpeechResponse> {
         let ctx = self.build_context(instance).await?;
         let adapter = self.adapter_for(instance);
         adapter.generate_speech(req, &ctx).await
     }
 
     /// Transcri??o de ?udio STT (modelos de ?udio).
-    pub async fn transcribe_audio(&self, instance: &ProviderInstance, req: &AudioTranscriptionRequest) -> Result<AudioTranscriptionResponse> {
+    pub async fn transcribe_audio(
+        &self,
+        instance: &ProviderInstance,
+        req: &AudioTranscriptionRequest,
+    ) -> Result<AudioTranscriptionResponse> {
         let ctx = self.build_context(instance).await?;
         let adapter = self.adapter_for(instance);
         adapter.transcribe_audio(req, &ctx).await
@@ -234,7 +262,12 @@ impl ApiGateway {
 
     /// Custo estimado a partir dos preços do catálogo quando disponíveis.
     /// Retorna None quando não há preço confiável (nunca inventar custo).
-    async fn estimate_cost(&self, instance: &ProviderInstance, req: &ChatRequest, resp: &ChatResponse) -> Option<f64> {
+    async fn estimate_cost(
+        &self,
+        instance: &ProviderInstance,
+        req: &ChatRequest,
+        resp: &ChatResponse,
+    ) -> Option<f64> {
         let catalog = self.catalog.as_ref()?;
         let cat = catalog.lock().await;
         let info = cat
@@ -257,7 +290,12 @@ impl ApiGateway {
 }
 
 /// Teste puro da fórmula de custo (tokens × preço/1M).
-pub fn estimate_cost_from_prices(pin_per_1m: f64, pout_per_1m: f64, input_tokens: u64, output_tokens: u64) -> f64 {
+pub fn estimate_cost_from_prices(
+    pin_per_1m: f64,
+    pout_per_1m: f64,
+    input_tokens: u64,
+    output_tokens: u64,
+) -> f64 {
     (input_tokens as f64 * pin_per_1m + output_tokens as f64 * pout_per_1m) / 1_000_000.0
 }
 

@@ -95,10 +95,14 @@ fn dequant_q6_k_block(b: &[u8], out: &mut [f32]) {
     for _ in 0..2 {
         for l in 0..32 {
             let is = l / 16;
-            let q1 = (((ql[ql_off + l] & 0x0F) | ((qh[qh_off + l] & 0x03) << 4)) as i32 - 32) as f32;
-            let q2 = (((ql[ql_off + l + 32] & 0x0F) | (((qh[qh_off + l] >> 2) & 0x03) << 4)) as i32 - 32) as f32;
-            let q3 = (((ql[ql_off + l] >> 4) | (((qh[qh_off + l] >> 4) & 0x03) << 4)) as i32 - 32) as f32;
-            let q4 = (((ql[ql_off + l + 32] >> 4) | (((qh[qh_off + l] >> 6) & 0x03) << 4)) as i32 - 32) as f32;
+            let q1 =
+                (((ql[ql_off + l] & 0x0F) | ((qh[qh_off + l] & 0x03) << 4)) as i32 - 32) as f32;
+            let q2 = (((ql[ql_off + l + 32] & 0x0F) | (((qh[qh_off + l] >> 2) & 0x03) << 4)) as i32
+                - 32) as f32;
+            let q3 = (((ql[ql_off + l] >> 4) | (((qh[qh_off + l] >> 4) & 0x03) << 4)) as i32 - 32)
+                as f32;
+            let q4 = (((ql[ql_off + l + 32] >> 4) | (((qh[qh_off + l] >> 6) & 0x03) << 4)) as i32
+                - 32) as f32;
             let s0 = sc[sc_off + is] as i8 as f32;
             let s2 = sc[sc_off + is + 2] as i8 as f32;
             let s4 = sc[sc_off + is + 4] as i8 as f32;
@@ -134,7 +138,9 @@ pub fn is_supported(ty: TensorType) -> bool {
 /// Decodifica uma linha completa (`n` elementos) para `out`.
 pub fn dequant_row(ty: TensorType, row: &[u8], n: usize, out: &mut [f32]) -> Result<()> {
     if out.len() < n {
-        return Err(AoryuError::other(format!("dequant_row: saída menor que {n}")));
+        return Err(AoryuError::other(format!(
+            "dequant_row: saída menor que {n}"
+        )));
     }
     match ty {
         TensorType::F32 => {
@@ -317,10 +323,14 @@ fn dot_q6_k_block_scalar(b: &[u8], xb: &[f32]) -> f32 {
     for _ in 0..2 {
         for l in 0..32 {
             let is = l / 16;
-            let q1 = (((ql[ql_off + l] & 0x0F) | ((qh[qh_off + l] & 0x03) << 4)) as i32 - 32) as f32;
-            let q2 = (((ql[ql_off + l + 32] & 0x0F) | (((qh[qh_off + l] >> 2) & 0x03) << 4)) as i32 - 32) as f32;
-            let q3 = (((ql[ql_off + l] >> 4) | (((qh[qh_off + l] >> 4) & 0x03) << 4)) as i32 - 32) as f32;
-            let q4 = (((ql[ql_off + l + 32] >> 4) | (((qh[qh_off + l] >> 6) & 0x03) << 4)) as i32 - 32) as f32;
+            let q1 =
+                (((ql[ql_off + l] & 0x0F) | ((qh[qh_off + l] & 0x03) << 4)) as i32 - 32) as f32;
+            let q2 = (((ql[ql_off + l + 32] & 0x0F) | (((qh[qh_off + l] >> 2) & 0x03) << 4)) as i32
+                - 32) as f32;
+            let q3 = (((ql[ql_off + l] >> 4) | (((qh[qh_off + l] >> 4) & 0x03) << 4)) as i32 - 32)
+                as f32;
+            let q4 = (((ql[ql_off + l + 32] >> 4) | (((qh[qh_off + l] >> 6) & 0x03) << 4)) as i32
+                - 32) as f32;
             let s0 = sc[sc_off + is] as i8 as f32;
             let s2 = sc[sc_off + is + 2] as i8 as f32;
             let s4 = sc[sc_off + is + 4] as i8 as f32;
@@ -428,10 +438,26 @@ unsafe fn dot_q6_k_block_avx2(b: &[u8], xb: &[f32]) -> f32 {
             let s2 = _mm256_set1_ps(d * sc[sc_off + is + 2] as i8 as f32);
             let s4 = _mm256_set1_ps(d * sc[sc_off + is + 4] as i8 as f32);
             let s6 = _mm256_set1_ps(d * sc[sc_off + is + 6] as i8 as f32);
-            acc = _mm256_fmadd_ps(_mm256_mul_ps(s0, f1), _mm256_loadu_ps(xb.as_ptr().add(y + l)), acc);
-            acc = _mm256_fmadd_ps(_mm256_mul_ps(s2, f2), _mm256_loadu_ps(xb.as_ptr().add(y + l + 32)), acc);
-            acc = _mm256_fmadd_ps(_mm256_mul_ps(s4, f3), _mm256_loadu_ps(xb.as_ptr().add(y + l + 64)), acc);
-            acc = _mm256_fmadd_ps(_mm256_mul_ps(s6, f4), _mm256_loadu_ps(xb.as_ptr().add(y + l + 96)), acc);
+            acc = _mm256_fmadd_ps(
+                _mm256_mul_ps(s0, f1),
+                _mm256_loadu_ps(xb.as_ptr().add(y + l)),
+                acc,
+            );
+            acc = _mm256_fmadd_ps(
+                _mm256_mul_ps(s2, f2),
+                _mm256_loadu_ps(xb.as_ptr().add(y + l + 32)),
+                acc,
+            );
+            acc = _mm256_fmadd_ps(
+                _mm256_mul_ps(s4, f3),
+                _mm256_loadu_ps(xb.as_ptr().add(y + l + 64)),
+                acc,
+            );
+            acc = _mm256_fmadd_ps(
+                _mm256_mul_ps(s6, f4),
+                _mm256_loadu_ps(xb.as_ptr().add(y + l + 96)),
+                acc,
+            );
         }
     }
     let mut tmp = [0f32; 8];
@@ -504,12 +530,18 @@ fn dot_row_supported(ty: TensorType, row: &[u8], x: &[f32]) -> f32 {
             #[cfg(target_arch = "x86_64")]
             if use_avx2() {
                 for b in 0..blocks {
-                    s += unsafe { dot_q4_k_block_avx2(&row[b * 144..(b + 1) * 144], &x[b * 256..(b + 1) * 256]) };
+                    s += unsafe {
+                        dot_q4_k_block_avx2(
+                            &row[b * 144..(b + 1) * 144],
+                            &x[b * 256..(b + 1) * 256],
+                        )
+                    };
                 }
                 return s;
             }
             for b in 0..blocks {
-                s += dot_q4_k_block_scalar(&row[b * 144..(b + 1) * 144], &x[b * 256..(b + 1) * 256]);
+                s +=
+                    dot_q4_k_block_scalar(&row[b * 144..(b + 1) * 144], &x[b * 256..(b + 1) * 256]);
             }
             s
         }
@@ -519,12 +551,18 @@ fn dot_row_supported(ty: TensorType, row: &[u8], x: &[f32]) -> f32 {
             #[cfg(target_arch = "x86_64")]
             if use_avx2() {
                 for b in 0..blocks {
-                    s += unsafe { dot_q6_k_block_avx2(&row[b * 210..(b + 1) * 210], &x[b * 256..(b + 1) * 256]) };
+                    s += unsafe {
+                        dot_q6_k_block_avx2(
+                            &row[b * 210..(b + 1) * 210],
+                            &x[b * 256..(b + 1) * 256],
+                        )
+                    };
                 }
                 return s;
             }
             for b in 0..blocks {
-                s += dot_q6_k_block_scalar(&row[b * 210..(b + 1) * 210], &x[b * 256..(b + 1) * 256]);
+                s +=
+                    dot_q6_k_block_scalar(&row[b * 210..(b + 1) * 210], &x[b * 256..(b + 1) * 256]);
             }
             s
         }
@@ -558,11 +596,16 @@ pub fn matvec(
             cols
         )));
     }
-    let row_bytes = ty
-        .row_byte_len(cols)
-        .ok_or_else(|| AoryuError::other(format!("matvec: {} não alinha com {cols} colunas", ty.name())))?;
+    let row_bytes = ty.row_byte_len(cols).ok_or_else(|| {
+        AoryuError::other(format!(
+            "matvec: {} não alinha com {cols} colunas",
+            ty.name()
+        ))
+    })?;
     if data.len() < row_bytes * rows {
-        return Err(AoryuError::other("matvec: dados do tensor menores que o esperado"));
+        return Err(AoryuError::other(
+            "matvec: dados do tensor menores que o esperado",
+        ));
     }
     let threads = threads.max(1).min(rows.max(1));
     // Matrizes pequenas não compensam o custo de criar threads (Q/K/V/O).
@@ -633,7 +676,7 @@ mod tests {
         let qs = 16;
         blk[qs] = 3; // nibble baixo = 3 -> peso 0 = 3 (sub-bloco 0)
         blk[qs + 1] = 0xF0; // nibble alto = 15 -> peso 32 = 15 (sub-bloco 1, escala 1)
-        // chunk 2 (sub-blocos 4 e 5): qs[64..96]
+                            // chunk 2 (sub-blocos 4 e 5): qs[64..96]
         blk[qs + 64] = 5; // peso 128 = 1 * 5 = 5 (sub-bloco 4, escala 1)
         let mut out = [0.0f32; 256];
         dequant_row(TensorType::Q4_K, &blk, 256, &mut out).unwrap();
@@ -689,7 +732,9 @@ mod tests {
 
     #[test]
     fn matvec_f32_and_parallel_match() {
-        let data: Vec<u8> = (0..64).flat_map(|i| (i as f32 * 0.5).to_le_bytes()).collect();
+        let data: Vec<u8> = (0..64)
+            .flat_map(|i| (i as f32 * 0.5).to_le_bytes())
+            .collect();
         let x: Vec<f32> = (0..8).map(|i| i as f32).collect();
         let mut y1 = vec![0.0f32; 8];
         let mut y2 = vec![0.0f32; 8];

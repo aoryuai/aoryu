@@ -1,156 +1,38 @@
-﻿use std::collections::VecDeque;
+﻿
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SeqId(pub u64);
-
+/// Página KV comprimida independente do caminho F32 legado.
+/// A escala é por página e por matriz (K/V), preservando zero e evitando alocação F32.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BlockId(pub usize);
+pub enum KvQuant { Int8, Int4 }
 
 #[derive(Debug, Clone)]
-pub struct KvPage {
-    pub k: Vec<f32>,
-    pub v: Vec<f32>,
+pub struct CompressedKvPage {
+    pub k: Vec<u8>,
+    pub v: Vec<u8>,
+    pub k_scale: f32,
+    pub v_scale: f32,
     pub used: usize,
+    pub quant: KvQuant,
 }
 
-impl KvPage {
-    pub fn new(block_tokens: usize, kv_dim: usize) -> Self {
-        Self { k: vec![0.0; block_tokens * kv_dim], v: vec![0.0; block_tokens * kv_dim], used: 0 }
+impl CompressedKvPage {
+    pub fn from_f32(k: &[f32], v: &[f32], quant: KvQuant) -> Self {
+        assert_eq!(k.len(), v.len());
+        let scale = |x: &[f32]| x.iter().fold(0.0f32, |m, z| m.max(z.abs())).max(1e-12) / match quant { KvQuant::Int8=>127.0, KvQuant::Int4=>7.0 };
+        let k_scale=scale(k); let v_scale=scale(v);
+        let pack = |x: &[f32], s: f32| -> Vec<u8> { match quant { KvQuant::Int8 => x.iter().map(|z| (z/s).round().clamp(-127.0,127.0) as i8 as u8).collect(), KvQuant::Int4 => { let mut out=Vec::with_capacity((x.len()+1)/2); for pair in x.chunks(2) { let a=(pair[0]/s).round().clamp(-8.0,7.0) as i8 as u8 & 0x0f; let b=if pair.len()>1 {(pair[1]/s).round().clamp(-8.0,7.0) as i8 as u8 & 0x0f} else {0}; out.push(a | (b<<4)); } out } } };
+        Self { k:pack(k,k_scale), v:pack(v,v_scale), k_scale, v_scale, used:k.len(), quant }
     }
+    pub fn decode_k(&self) -> Vec<f32> { self.decode(&self.k,self.k_scale) }
+    pub fn decode_v(&self) -> Vec<f32> { self.decode(&self.v,self.v_scale) }
+    fn decode(&self, data:&[u8], scale:f32) -> Vec<f32> { match self.quant { KvQuant::Int8=>data.iter().map(|x| (*x as i8) as f32*scale).collect(), KvQuant::Int4=>data.iter().flat_map(|x| { let a=(x&15) as i8; let b=((x>>4)&15) as i8; let a=if a>=8 {a-16}else{a}; let b=if b>=8 {b-16}else{b}; [a as f32*scale,b as f32*scale] }).take(self.used).collect() } }
+    pub fn bytes(&self) -> usize { self.k.len()+self.v.len()+8 }
 }
 
-#[derive(Debug)]
-pub struct BlockAllocator {
-    block_tokens: usize,
-    kv_dim: usize,
-    free: Vec<BlockId>,
-    pages: Vec<Option<KvPage>>,
-}
-
-impl BlockAllocator {
-    pub fn new(capacity_blocks: usize, block_tokens: usize, kv_dim: usize) -> Self {
-        let mut pages = Vec::with_capacity(capacity_blocks);
-        let mut free = Vec::with_capacity(capacity_blocks);
-        for i in 0..capacity_blocks {
-            pages.push(Some(KvPage::new(block_tokens, kv_dim)));
-            free.push(BlockId(i));
-        }
-        Self { block_tokens, kv_dim, free, pages }
-    }
-    pub fn alloc(&mut self) -> Option<BlockId> { self.free.pop() }
-    pub fn free(&mut self, id: BlockId) {
-        if let Some(p) = self.pages.get_mut(id.0).and_then(|p| p.as_mut()) {
-            p.used = 0;
-            p.k.fill(0.0);
-            p.v.fill(0.0);
-        }
-        self.free.push(id);
-    }
-    pub fn page_mut(&mut self, id: BlockId) -> Option<&mut KvPage> { self.pages.get_mut(id.0).and_then(|p| p.as_mut()) }
-    pub fn page(&self, id: BlockId) -> Option<&KvPage> { self.pages.get(id.0).and_then(|p| p.as_ref()) }
-    pub fn block_tokens(&self) -> usize { self.block_tokens }
-    pub fn kv_dim(&self) -> usize { self.kv_dim }
-    pub fn free_count(&self) -> usize { self.free.len() }
-}
-
-#[derive(Debug, Clone)]
-pub struct SeqState {
-    pub id: SeqId,
-    pub prompt_tokens: Vec<u32>,
-    pub generated: Vec<u32>,
-    pub pos: usize,
-    pub blocks: Vec<BlockId>,
-    pub finished: bool,
-}
-impl SeqState {
-    pub fn new(id: SeqId, prompt_tokens: Vec<u32>) -> Self {
-        Self { id, prompt_tokens, generated: Vec::new(), pos: 0, blocks: Vec::new(), finished: false }
-    }
-    pub fn total_tokens(&self) -> usize { self.prompt_tokens.len() + self.generated.len() }
-}
-
-#[derive(Debug)]
-pub struct BatchScheduler {
-    pub waiting: VecDeque<SeqState>,
-    pub running: Vec<SeqState>,
-    pub max_batch: usize,
-    pub max_tokens: usize,
-}
-impl BatchScheduler {
-    pub fn new(max_batch: usize, max_tokens: usize) -> Self {
-        Self { waiting: VecDeque::new(), running: Vec::new(), max_batch, max_tokens }
-    }
-    pub fn add(&mut self, seq: SeqState) { self.waiting.push_back(seq); }
-    pub fn schedule(&mut self) {
-        while self.running.len() < self.max_batch {
-            let Some(seq) = self.waiting.pop_front() else { break; };
-            self.running.push(seq);
-        }
-    }
-    pub fn finish_seq(&mut self, id: SeqId) { self.running.retain(|s| s.id != id); }
-    pub fn has_work(&self) -> bool { !self.running.is_empty() || !self.waiting.is_empty() }
-}
-
-/// Simple per-layer paged KV store (single-sequence compatible).
-#[derive(Debug)]
-pub struct PagedKv {
-    pub alloc: BlockAllocator,
-    blocks: Vec<BlockId>,
-}
-
-impl PagedKv {
-    pub fn new(capacity_blocks: usize, block_tokens: usize, kv_dim: usize) -> Self {
-        Self { alloc: BlockAllocator::new(capacity_blocks, block_tokens, kv_dim), blocks: Vec::new() }
-    }
-    pub fn ensure_pos(&mut self, pos: usize) -> Result<(), &'static str> {
-        let bt = self.alloc.block_tokens();
-        let needed = (pos / bt) + 1;
-        while self.blocks.len() < needed {
-            let b = self.alloc.alloc().ok_or("paged kv out of blocks")?;
-            self.blocks.push(b);
-        }
-        Ok(())
-    }
-    pub fn write_kv(&mut self, pos: usize, k: &[f32], v: &[f32]) {
-        let bt = self.alloc.block_tokens();
-        let kv_dim = self.alloc.kv_dim();
-        let bi = pos / bt;
-        let off = (pos % bt) * kv_dim;
-        if let Some(block_id) = self.blocks.get(bi).copied() {
-            if let Some(page) = self.alloc.page_mut(block_id) {
-                let n = k.len().min(kv_dim);
-                page.k[off..off + n].copy_from_slice(&k[..n]);
-                let n = v.len().min(kv_dim);
-                page.v[off..off + n].copy_from_slice(&v[..n]);
-                let used = off + kv_dim;
-                if used > page.used { page.used = used; }
-            }
-        }
-    }
-    pub fn read_k(&self, pos: usize, dim: usize) -> Vec<f32> {
-        let bt = self.alloc.block_tokens();
-        let kv_dim = self.alloc.kv_dim();
-        let bi = pos / bt;
-        let off = (pos % bt) * kv_dim;
-        if let Some(block_id) = self.blocks.get(bi).copied() {
-            if let Some(page) = self.alloc.page(block_id) {
-                let end = (off + dim).min(page.k.len());
-                return page.k[off..end].to_vec();
-            }
-        }
-        vec![0.0; dim]
-    }
-    pub fn read_v(&self, pos: usize, dim: usize) -> Vec<f32> {
-        let bt = self.alloc.block_tokens();
-        let kv_dim = self.alloc.kv_dim();
-        let bi = pos / bt;
-        let off = (pos % bt) * kv_dim;
-        if let Some(block_id) = self.blocks.get(bi).copied() {
-            if let Some(page) = self.alloc.page(block_id) {
-                let end = (off + dim).min(page.v.len());
-                return page.v[off..end].to_vec();
-            }
-        }
-        vec![0.0; dim]
-    }
+#[cfg(test)]
+mod compressed_tests {
+    use super::*;
+    fn max_err(a:&[f32],b:&[f32])->f32 { a.iter().zip(b).map(|(x,y)|(x-y).abs()).fold(0.0,f32::max) }
+    #[test] fn int8_is_close() { let x=(0..257).map(|i| (i as f32-128.0)*0.031).collect::<Vec<_>>(); let p=CompressedKvPage::from_f32(&x,&x,KvQuant::Int8); assert!(max_err(&x,&p.decode_k())<0.02); assert!(p.bytes()<x.len()*8); }
+    #[test] fn int4_reduces_storage_and_is_bounded() { let x=(0..257).map(|i| (i as f32-128.0)*0.031).collect::<Vec<_>>(); let p=CompressedKvPage::from_f32(&x,&x,KvQuant::Int4); assert!(max_err(&x,&p.decode_k())<0.4); assert!(p.bytes()<x.len()*3); }
 }

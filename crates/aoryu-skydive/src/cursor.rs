@@ -10,7 +10,9 @@ pub enum CursorStyle {
 }
 
 impl Default for CursorStyle {
-    fn default() -> Self { Self::Arrow }
+    fn default() -> Self {
+        Self::Arrow
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,6 +25,11 @@ pub struct CursorState {
 
 impl Default for CursorState {
     fn default() -> Self {
-        Self { x: 0, y: 0, visible: false, style: CursorStyle::Arrow }
+        Self {
+            x: 0,
+            y: 0,
+            visible: false,
+            style: CursorStyle::Arrow,
+        }
     }
 }

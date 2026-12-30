@@ -1,4 +1,4 @@
-﻿//! ConfiguraÃ§Ã£o do AORYU (TOML).
+//! ConfiguraÃ§Ã£o do AORYU (TOML).
 //!
 //! Segredos reais NUNCA ficam neste arquivo â€” apenas `credential_ref`.
 //! As credenciais vivem no Credential Manager (keyring/arquivo protegido).
@@ -63,13 +63,23 @@ pub struct ApplicationConfig {
     pub theme: String,
 }
 
-fn default_app_name() -> String { "Aoryu AI".to_string() }
-fn default_lang() -> String { "pt-BR".to_string() }
-fn default_theme() -> String { "blue-dragon".to_string() }
+fn default_app_name() -> String {
+    "Aoryu AI".to_string()
+}
+fn default_lang() -> String {
+    "pt-BR".to_string()
+}
+fn default_theme() -> String {
+    "blue-dragon".to_string()
+}
 
 impl Default for ApplicationConfig {
     fn default() -> Self {
-        Self { name: default_app_name(), language: default_lang(), theme: default_theme() }
+        Self {
+            name: default_app_name(),
+            language: default_lang(),
+            theme: default_theme(),
+        }
     }
 }
 
@@ -84,14 +94,35 @@ pub struct InterfaceConfig {
     /// FPS mÃ¡ximo das animaÃ§Ãµes (econÃ´mico em recursos).
     #[serde(default = "default_fps")]
     pub animation_fps: u32,
+    /// Sidebar da TUI visível ao abrir (persistido por Ctrl+B).
+    #[serde(default = "default_true")]
+    pub show_sidebar: bool,
+    /// Modo compacto da TUI ao abrir (persistido pelo toggle da TUI).
+    #[serde(default)]
+    pub compact_mode: bool,
+    /// Última sessão persistente usada na TUI (retomada automática ao abrir).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_session_id: Option<String>,
 }
 
-fn default_true() -> bool { true }
-fn default_fps() -> u32 { 12 }
+fn default_true() -> bool {
+    true
+}
+fn default_fps() -> u32 {
+    12
+}
 
 impl Default for InterfaceConfig {
     fn default() -> Self {
-        Self { animations: true, reduced_motion: false, show_system_monitor: true, animation_fps: default_fps() }
+        Self {
+            animations: true,
+            reduced_motion: false,
+            show_system_monitor: true,
+            animation_fps: default_fps(),
+            show_sidebar: true,
+            compact_mode: false,
+            last_session_id: None,
+        }
     }
 }
 
@@ -108,12 +139,21 @@ pub struct DaemonConfig {
     pub token: Option<String>,
 }
 
-fn default_host() -> String { "127.0.0.1".to_string() }
-fn default_daemon_port() -> u16 { 8089 }
+fn default_host() -> String {
+    "127.0.0.1".to_string()
+}
+fn default_daemon_port() -> u16 {
+    8089
+}
 
 impl Default for DaemonConfig {
     fn default() -> Self {
-        Self { enabled: true, host: default_host(), port: default_daemon_port(), token: None }
+        Self {
+            enabled: true,
+            host: default_host(),
+            port: default_daemon_port(),
+            token: None,
+        }
     }
 }
 
@@ -129,14 +169,25 @@ pub struct ProviderCatalogConfig {
     pub sources: Vec<String>,
 }
 
-fn default_refresh_hours() -> u64 { 24 }
+fn default_refresh_hours() -> u64 {
+    24
+}
 fn default_sources() -> Vec<String> {
-    vec!["models.dev".to_string(), "openrouter".to_string(), "litellm".to_string()]
+    vec![
+        "models.dev".to_string(),
+        "openrouter".to_string(),
+        "litellm".to_string(),
+    ]
 }
 
 impl Default for ProviderCatalogConfig {
     fn default() -> Self {
-        Self { enabled: true, refresh_interval_hours: 24, cache_enabled: true, sources: default_sources() }
+        Self {
+            enabled: true,
+            refresh_interval_hours: 24,
+            cache_enabled: true,
+            sources: default_sources(),
+        }
     }
 }
 
@@ -153,7 +204,9 @@ pub struct RoutingConfig {
     pub rules: HashMap<String, String>,
 }
 
-fn default_strategy() -> String { "manual".to_string() }
+fn default_strategy() -> String {
+    "manual".to_string()
+}
 
 impl Default for RoutingConfig {
     fn default() -> Self {
@@ -174,11 +227,16 @@ pub struct AgentsConfig {
     pub approval_required: bool,
 }
 
-fn default_max_concurrent() -> usize { 3 }
+fn default_max_concurrent() -> usize {
+    3
+}
 
 impl Default for AgentsConfig {
     fn default() -> Self {
-        Self { max_concurrent: default_max_concurrent(), approval_required: true }
+        Self {
+            max_concurrent: default_max_concurrent(),
+            approval_required: true,
+        }
     }
 }
 
@@ -200,9 +258,13 @@ pub struct ModelsConfig {
     pub thinking: String,
 }
 
-fn default_profile() -> String { "balanced".to_string() }
+fn default_profile() -> String {
+    "balanced".to_string()
+}
 
-fn default_thinking() -> String { "default".to_string() }
+fn default_thinking() -> String {
+    "default".to_string()
+}
 
 impl Default for ModelsConfig {
     fn default() -> Self {
@@ -229,7 +291,11 @@ pub struct SecurityConfig {
 
 impl Default for SecurityConfig {
     fn default() -> Self {
-        Self { workspace_restriction: true, allow_external_network: false, require_approval_for_destructive_tools: true }
+        Self {
+            workspace_restriction: true,
+            allow_external_network: false,
+            require_approval_for_destructive_tools: true,
+        }
     }
 }
 
@@ -297,15 +363,33 @@ pub struct ResourcesConfig {
     pub dlss_project_id: Option<String>,
 }
 
-fn default_ram_percent() -> u32 { 75 }
-fn default_vram_reserve() -> u64 { 1024 }
-fn default_cache_ram() -> i64 { 2048 }
-fn default_kv_type() -> String { "q8_0".to_string() }
-fn default_flash() -> String { "auto".to_string() }
-fn default_load_mode() -> String { "auto".to_string() }
-fn default_dlss_mode() -> String { "auto".to_string() }
-fn default_dlss_preset() -> String { "quality".to_string() }
-fn default_dlss_sharpness() -> f32 { 0.2 }
+fn default_ram_percent() -> u32 {
+    75
+}
+fn default_vram_reserve() -> u64 {
+    1024
+}
+fn default_cache_ram() -> i64 {
+    2048
+}
+fn default_kv_type() -> String {
+    "q8_0".to_string()
+}
+fn default_flash() -> String {
+    "auto".to_string()
+}
+fn default_load_mode() -> String {
+    "auto".to_string()
+}
+fn default_dlss_mode() -> String {
+    "auto".to_string()
+}
+fn default_dlss_preset() -> String {
+    "quality".to_string()
+}
+fn default_dlss_sharpness() -> f32 {
+    0.2
+}
 
 impl Default for ResourcesConfig {
     fn default() -> Self {
@@ -332,7 +416,11 @@ impl ResourcesConfig {
     /// OrÃ§amento de RAM (MB) derivada do total conhecido. 0 = desconhecido (sem teto aplicÃ¡vel).
     pub fn ram_budget_mb(&self, total_ram_mb: u64) -> u64 {
         if let Some(m) = self.max_ram_mb {
-            return if total_ram_mb > 0 { m.min(total_ram_mb) } else { m };
+            return if total_ram_mb > 0 {
+                m.min(total_ram_mb)
+            } else {
+                m
+            };
         }
         if total_ram_mb == 0 {
             return 0;
@@ -388,7 +476,11 @@ pub struct ProviderInstance {
 }
 
 impl ProviderInstance {
-    pub fn new(id: impl Into<String>, provider: impl Into<String>, account_name: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        provider: impl Into<String>,
+        account_name: impl Into<String>,
+    ) -> Self {
         let id = id.into();
         Self {
             credential_ref: Some(format!("credential:{id}")),
@@ -450,9 +542,13 @@ impl AoryuConfig {
     /// Resolve provedor+modelo padrÃ£o para execuÃ§Ã£o.
     pub fn default_target(&self) -> Option<(String, String)> {
         if !self.models.default_provider.is_empty() && !self.models.default_model.is_empty() {
-            return Some((self.models.default_provider.clone(), self.models.default_model.clone()));
+            return Some((
+                self.models.default_provider.clone(),
+                self.models.default_model.clone(),
+            ));
         }
-        self.default_instance().map(|inst| (inst.provider.clone(), self.models.default_model.clone()))
+        self.default_instance()
+            .map(|inst| (inst.provider.clone(), self.models.default_model.clone()))
     }
 }
 
@@ -472,7 +568,10 @@ mod tests {
     #[test]
     fn instance_has_credential_ref_not_secret() {
         let inst = ProviderInstance::new("openai-main", "openai", "Main");
-        assert_eq!(inst.credential_ref.as_deref(), Some("credential:openai-main"));
+        assert_eq!(
+            inst.credential_ref.as_deref(),
+            Some("credential:openai-main")
+        );
     }
 
     #[test]

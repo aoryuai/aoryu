@@ -25,9 +25,11 @@ pub fn read_jsonl(path: &std::path::Path) -> anyhow::Result<Vec<TrainingSample>>
     let mut out = Vec::new();
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
-        if line.is_empty() { continue; }
-        let sample: TrainingSample = serde_json::from_str(line)
-            .map_err(|e| anyhow::anyhow!("linha {}: {e}", i + 1))?;
+        if line.is_empty() {
+            continue;
+        }
+        let sample: TrainingSample =
+            serde_json::from_str(line).map_err(|e| anyhow::anyhow!("linha {}: {e}", i + 1))?;
         out.push(sample);
     }
     Ok(out)

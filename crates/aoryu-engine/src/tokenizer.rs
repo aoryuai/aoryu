@@ -28,7 +28,8 @@ fn build_byte_tables() -> ([char; 256], HashMap<char, u8>) {
     let mut dec = HashMap::new();
     let mut n = 0u32;
     for b in 0..=255u8 {
-        let direct = (33..=126).contains(&b) || (161..=172).contains(&b) || (174..=255).contains(&b);
+        let direct =
+            (33..=126).contains(&b) || (161..=172).contains(&b) || (174..=255).contains(&b);
         let c = if direct {
             b as char
         } else {
@@ -44,7 +45,10 @@ fn build_byte_tables() -> ([char; 256], HashMap<char, u8>) {
 
 impl Tokenizer {
     pub fn from_gguf(g: &GgufFile) -> Result<Self> {
-        let model = g.meta_str("tokenizer.ggml.model").unwrap_or("gpt2").to_string();
+        let model = g
+            .meta_str("tokenizer.ggml.model")
+            .unwrap_or("gpt2")
+            .to_string();
         if model != "gpt2" && model != "llama" {
             return Err(AoryuError::other(format!(
                 "motor nativo: tokenizer '{model}' ainda não suportado (apenas BPE byte-level 'gpt2' de Qwen2/Llama3)"
@@ -126,7 +130,10 @@ impl Tokenizer {
     }
 
     pub fn is_special(&self, id: u32) -> bool {
-        matches!(self.token_types.get(id as usize).copied().unwrap_or(1), 3 | 4)
+        matches!(
+            self.token_types.get(id as usize).copied().unwrap_or(1),
+            3 | 4
+        )
     }
 
     fn match_special<'a>(&self, text: &'a str) -> Option<(u32, usize)> {
@@ -172,7 +179,10 @@ impl Tokenizer {
             self.encode_greedy(text, out);
             return;
         }
-        let mut symbols: Vec<String> = text.bytes().map(|b| self.byte_enc[b as usize].to_string()).collect();
+        let mut symbols: Vec<String> = text
+            .bytes()
+            .map(|b| self.byte_enc[b as usize].to_string())
+            .collect();
         loop {
             let mut best: Option<(usize, usize)> = None;
             if symbols.len() >= 2 {
@@ -211,22 +221,28 @@ impl Tokenizer {
         let mut i = 0usize;
         while i < chars.len() {
             let mut matched = false;
-            let max_len = std::cmp::min(chars.len()-i, 32);
+            let max_len = std::cmp::min(chars.len() - i, 32);
             let mut len = max_len;
             while len > 0 {
-                let cand: String = chars[i..i+len].iter().collect();
+                let cand: String = chars[i..i + len].iter().collect();
                 if let Some(&id) = self.id_of.get(&cand) {
-                    out.push(id); i += len; matched = true; break;
+                    out.push(id);
+                    i += len;
+                    matched = true;
+                    break;
                 }
                 let cand2 = format!("▁{}", cand);
                 if let Some(&id) = self.id_of.get(&cand2) {
-                    out.push(id); i += len; matched = true; break;
+                    out.push(id);
+                    i += len;
+                    matched = true;
+                    break;
                 }
                 len -= 1;
             }
             if !matched {
                 let ch = chars[i];
-                let mut buf = [0u8;4];
+                let mut buf = [0u8; 4];
                 let bytes = ch.encode_utf8(&mut buf).as_bytes().to_vec();
                 for b in bytes {
                     let tok = format!("<0x{:02X}>", b);
@@ -234,7 +250,9 @@ impl Tokenizer {
                         out.push(id);
                     } else {
                         let s = self.byte_enc[b as usize].to_string();
-                        if let Some(&id) = self.id_of.get(&s) { out.push(id); }
+                        if let Some(&id) = self.id_of.get(&s) {
+                            out.push(id);
+                        }
                     }
                 }
                 i += 1;
@@ -246,7 +264,9 @@ impl Tokenizer {
     pub fn decode(&self, ids: &[u32]) -> String {
         let mut bytes: Vec<u8> = Vec::new();
         for &id in ids {
-            let Some(tok) = self.tokens.get(id as usize) else { continue };
+            let Some(tok) = self.tokens.get(id as usize) else {
+                continue;
+            };
             let ty = self.token_types.get(id as usize).copied().unwrap_or(1);
             if ty == 3 || ty == 4 {
                 continue;

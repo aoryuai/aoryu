@@ -31,10 +31,24 @@ impl LspClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .map_err(|e| AoryuError::RuntimeUnavailable(format!("falha ao iniciar LSP '{program}': {e}")))?;
-        let stdin = child.stdin.take().ok_or_else(|| AoryuError::other("stdin do LSP indisponível"))?;
-        let stdout = child.stdout.take().ok_or_else(|| AoryuError::other("stdout do LSP indisponível"))?;
-        let mut client = Self { child, stdin, stdout: BufReader::new(stdout), next_id: 0, root_uri: format!("file://{}", root_path.replace(' ', "%20")) };
+            .map_err(|e| {
+                AoryuError::RuntimeUnavailable(format!("falha ao iniciar LSP '{program}': {e}"))
+            })?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| AoryuError::other("stdin do LSP indisponível"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| AoryuError::other("stdout do LSP indisponível"))?;
+        let mut client = Self {
+            child,
+            stdin,
+            stdout: BufReader::new(stdout),
+            next_id: 0,
+            root_uri: format!("file://{}", root_path.replace(' ', "%20")),
+        };
         let init = client.request(
             "initialize",
             json!({
@@ -71,9 +85,14 @@ impl LspClient {
         let mut content_length: usize = 0;
         loop {
             let mut line = String::new();
-            let n = self.stdout.read_line(&mut line).map_err(|e| AoryuError::Network(format!("LSP stdout: {e}")))?;
+            let n = self
+                .stdout
+                .read_line(&mut line)
+                .map_err(|e| AoryuError::Network(format!("LSP stdout: {e}")))?;
             if n == 0 {
-                return Err(AoryuError::RuntimeUnavailable("servidor LSP encerrou a conexão".into()));
+                return Err(AoryuError::RuntimeUnavailable(
+                    "servidor LSP encerrou a conexão".into(),
+                ));
             }
             let trimmed = line.trim_end_matches('\r').trim_end_matches('\n');
             if trimmed.is_empty() {
@@ -84,12 +103,17 @@ impl LspClient {
             }
         }
         if content_length == 0 {
-            return Err(AoryuError::other("LSP: Content-Length ausente ou zero".to_string()));
+            return Err(AoryuError::other(
+                "LSP: Content-Length ausente ou zero".to_string(),
+            ));
         }
         let mut buf = vec![0u8; content_length];
         use std::io::Read;
-        self.stdout.read_exact(&mut buf).map_err(|e| AoryuError::Network(format!("LSP stdout: {e}")))?;
-        let msg: Value = serde_json::from_str(&String::from_utf8_lossy(&buf)).map_err(AoryuError::Json)?;
+        self.stdout
+            .read_exact(&mut buf)
+            .map_err(|e| AoryuError::Network(format!("LSP stdout: {e}")))?;
+        let msg: Value =
+            serde_json::from_str(&String::from_utf8_lossy(&buf)).map_err(AoryuError::Json)?;
         Ok(msg)
     }
 
@@ -118,41 +142,53 @@ impl LspClient {
     /// Abre um documento no LSP.
     pub fn open_document(&mut self, path: &str, content: &str) -> Result<()> {
         let uri = format!("file://{}", path.replace(' ', "%20"));
-        self.notify("textDocument/didOpen", json!({
-            "textDocument": {
-                "uri": uri,
-                "languageId": "rust",
-                "version": 1,
-                "text": content
-            }
-        }))
+        self.notify(
+            "textDocument/didOpen",
+            json!({
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "rust",
+                    "version": 1,
+                    "text": content
+                }
+            }),
+        )
     }
 
     /// Obtém diagnósticos do documento.
     pub fn diagnostics(&mut self, path: &str) -> Result<Value> {
         let uri = format!("file://{}", path.replace(' ', "%20"));
-        self.request("textDocument/diagnostic", json!({
-            "textDocument": { "uri": uri }
-        }))
+        self.request(
+            "textDocument/diagnostic",
+            json!({
+                "textDocument": { "uri": uri }
+            }),
+        )
     }
 
     /// Obtém definição de um símbolo na posição.
     pub fn definition(&mut self, path: &str, line: u32, character: u32) -> Result<Value> {
         let uri = format!("file://{}", path.replace(' ', "%20"));
-        self.request("textDocument/definition", json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": line, "character": character }
-        }))
+        self.request(
+            "textDocument/definition",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character }
+            }),
+        )
     }
 
     /// Obtém referências de um símbolo na posição.
     pub fn references(&mut self, path: &str, line: u32, character: u32) -> Result<Value> {
         let uri = format!("file://{}", path.replace(' ', "%20"));
-        self.request("textDocument/references", json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": line, "character": character },
-            "context": { "includeDeclaration": true }
-        }))
+        self.request(
+            "textDocument/references",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character },
+                "context": { "includeDeclaration": true }
+            }),
+        )
     }
 
     pub fn shutdown(&mut self) -> Result<()> {

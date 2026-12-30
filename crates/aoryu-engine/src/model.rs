@@ -32,7 +32,10 @@ pub struct ModelConfig {
 
 impl ModelConfig {
     pub fn from_gguf(g: &GgufFile) -> Result<Self> {
-        let arch = g.meta_str("general.architecture").unwrap_or("llama").to_string();
+        let arch = g
+            .meta_str("general.architecture")
+            .unwrap_or("llama")
+            .to_string();
         // O motor aceita qualquer nome de arquitetura lido do GGUF.
         // O forward pass foi desenhado para qwen2/llama; arquiteturas exóticas
         // podem exigir ajustes nos nomes dos tensores. Suporte completo para
@@ -62,7 +65,9 @@ impl ModelConfig {
         let eps = g
             .meta_f64(&format!("{arch}.attention.layer_norm_rms_epsilon"))
             .unwrap_or(1e-5) as f32;
-        let rope_theta = g.meta_f64(&format!("{arch}.rope.freq_base")).unwrap_or(10_000.0) as f32;
+        let rope_theta = g
+            .meta_f64(&format!("{arch}.rope.freq_base"))
+            .unwrap_or(10_000.0) as f32;
         let context_length = g
             .meta_u64(&format!("{arch}.context_length"))
             .map(|v| v as usize)
@@ -102,7 +107,12 @@ pub struct GenerateOptions {
 
 impl Default for GenerateOptions {
     fn default() -> Self {
-        Self { max_tokens: 128, temperature: 0.7, top_p: 0.9, seed: 42 }
+        Self {
+            max_tokens: 128,
+            temperature: 0.7,
+            top_p: 0.9,
+            seed: 42,
+        }
     }
 }
 
@@ -126,7 +136,10 @@ pub struct Engine {
     threads: usize,
 }
 
-fn tensor_parts<'a>(gguf: &'a GgufFile, name: &str) -> Result<(&'a crate::gguf::TensorInfo, &'a [u8])> {
+fn tensor_parts<'a>(
+    gguf: &'a GgufFile,
+    name: &str,
+) -> Result<(&'a crate::gguf::TensorInfo, &'a [u8])> {
     let info = gguf
         .tensor(name)
         .ok_or_else(|| AoryuError::other(format!("tensor ausente no GGUF: {name}")))?;
@@ -134,7 +147,13 @@ fn tensor_parts<'a>(gguf: &'a GgufFile, name: &str) -> Result<(&'a crate::gguf::
     Ok((info, data))
 }
 
-fn matvec_weight(gguf: &GgufFile, name: &str, x: &[f32], y: &mut [f32], threads: usize) -> Result<()> {
+fn matvec_weight(
+    gguf: &GgufFile,
+    name: &str,
+    x: &[f32],
+    y: &mut [f32],
+    threads: usize,
+) -> Result<()> {
     let (info, data) = tensor_parts(gguf, name)?;
     let cols = info.cols();
     let rows = info.rows();
@@ -159,12 +178,16 @@ fn matvec_weight(gguf: &GgufFile, name: &str, x: &[f32], y: &mut [f32], threads:
 fn row_vector(gguf: &GgufFile, name: &str, row: usize, cols: usize) -> Result<Vec<f32>> {
     let (info, data) = tensor_parts(gguf, name)?;
     if row >= info.rows() {
-        return Err(AoryuError::other(format!("token fora do vocabulário: {row}")));
+        return Err(AoryuError::other(format!(
+            "token fora do vocabulário: {row}"
+        )));
     }
-    let rb = info
-        .ty
-        .row_byte_len(cols)
-        .ok_or_else(|| AoryuError::other(format!("tensor {name}: tipo {} não alinha com {cols}", info.ty.name())))?;
+    let rb = info.ty.row_byte_len(cols).ok_or_else(|| {
+        AoryuError::other(format!(
+            "tensor {name}: tipo {} não alinha com {cols}",
+            info.ty.name()
+        ))
+    })?;
     let row_data = &data[row * rb..(row + 1) * rb];
     let mut out = vec![0.0f32; cols];
     dequant_row(info.ty, row_data, cols, &mut out)?;
@@ -240,7 +263,17 @@ fn sample_token(logits: &[f32], temperature: f32, top_p: f32, rng: &mut u64) -> 
         .collect();
     let sum: f32 = probs.iter().map(|p| p.0).sum();
     if sum <= 0.0 || !sum.is_finite() {
-        return logits.iter().enumerate().fold((0usize, f32::NEG_INFINITY), |acc, (i, &v)| if v > acc.1 { (i, v) } else { acc }).0 as u32;
+        return logits
+            .iter()
+            .enumerate()
+            .fold((0usize, f32::NEG_INFINITY), |acc, (i, &v)| {
+                if v > acc.1 {
+                    (i, v)
+                } else {
+                    acc
+                }
+            })
+            .0 as u32;
     }
     for p in probs.iter_mut() {
         p.0 /= sum;
@@ -273,7 +306,13 @@ fn sample_token(logits: &[f32], temperature: f32, top_p: f32, rng: &mut u64) -> 
 impl Engine {
     /// Motor na CPU (padrão compatível). Para GPU/auto use `new_with_options`.
     pub fn new(path: &Path, max_seq: usize, threads: Option<usize>) -> Result<Self> {
-        Self::new_with_options(path, max_seq, threads, DevicePreference::Cpu, &ResourcesConfig::default())
+        Self::new_with_options(
+            path,
+            max_seq,
+            threads,
+            DevicePreference::Cpu,
+            &ResourcesConfig::default(),
+        )
     }
 
     /// Carrega o GGUF e escolhe o dispositivo respeitando os tetos de RAM/VRAM.
@@ -316,7 +355,10 @@ impl Engine {
                             for t in &gguf.tensors {
                                 if t.dims.len() == 2
                                     && !t.name.starts_with("token_embd.")
-                                    && matches!(t.ty, TensorType::F32 | TensorType::Q4_K | TensorType::Q6_K)
+                                    && matches!(
+                                        t.ty,
+                                        TensorType::F32 | TensorType::Q4_K | TensorType::Q6_K
+                                    )
                                 {
                                     total_bytes += t.byte_size as u64;
                                     items.push(t);
@@ -341,7 +383,10 @@ impl Engine {
                                         t.cols(),
                                         &gguf.data[t.offset..t.offset + t.byte_size],
                                     ) {
-                                        gpu_note = Some(format!("falha ao enviar {} para a GPU: {e}; usando CPU", t.name));
+                                        gpu_note = Some(format!(
+                                            "falha ao enviar {} para a GPU: {e}; usando CPU",
+                                            t.name
+                                        ));
                                         ok = false;
                                         break;
                                     }
@@ -361,7 +406,9 @@ impl Engine {
                         Err(e) => gpu_note = Some(format!("CUDA indisponível: {e}; usando CPU")),
                     }
                 } else if device == DevicePreference::Cuda {
-                    return Err(AoryuError::other("CUDA não detectado (driver NVIDIA/GPU NVIDIA ausente)"));
+                    return Err(AoryuError::other(
+                        "CUDA não detectado (driver NVIDIA/GPU NVIDIA ausente)",
+                    ));
                 }
             }
             if cuda.is_none() && device == DevicePreference::Vulkan {
@@ -369,12 +416,20 @@ impl Engine {
                     "Vulkan: execução GPU ainda não implementada no motor nativo; use --device cpu ou cuda",
                 ));
             }
-            if cuda.is_none() && device == DevicePreference::Auto && gpu_note.is_none() && report.vulkan_available {
+            if cuda.is_none()
+                && device == DevicePreference::Auto
+                && gpu_note.is_none()
+                && report.vulkan_available
+            {
                 gpu_note = Some("Vulkan detectado, mas a execução GPU Vulkan ainda não está implementada; usando CPU".into());
             }
         }
         let threads = threads
-            .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4))
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(4)
+            })
             .clamp(1, 64);
         let max_seq = max_seq.min(cfg.context_length).max(16);
         let kv_dim = cfg.n_head_kv * cfg.head_dim;
@@ -385,7 +440,12 @@ impl Engine {
             if t.ty == TensorType::F32 && t.dims.len() == 1 && !t.name.contains("token_embd") {
                 let n = t.n_elements as usize;
                 let mut v = vec![0.0f32; n];
-                dequant_row(TensorType::F32, &gguf.data[t.offset..t.offset + t.byte_size], n, &mut v)?;
+                dequant_row(
+                    TensorType::F32,
+                    &gguf.data[t.offset..t.offset + t.byte_size],
+                    n,
+                    &mut v,
+                )?;
                 f32w.insert(t.name.clone(), v);
             }
         }
@@ -540,7 +600,11 @@ impl Engine {
                     }
                 }
             }
-            mv(&format!("blk.{layer}.attn_output.weight"), &attn_out, &mut proj)?;
+            mv(
+                &format!("blk.{layer}.attn_output.weight"),
+                &attn_out,
+                &mut proj,
+            )?;
             for i in 0..n_embd {
                 x[i] += proj[i];
             }
@@ -567,7 +631,11 @@ impl Engine {
             .ok_or_else(|| AoryuError::other("tensor ausente no GGUF: output_norm.weight"))?;
         rmsnorm(&x, out_norm, &mut xnorm, eps);
         let mut logits = vec![0.0f32; cfg.vocab_size];
-        let out_name = if gguf.tensor("output.weight").is_some() { "output.weight" } else { "token_embd.weight" };
+        let out_name = if gguf.tensor("output.weight").is_some() {
+            "output.weight"
+        } else {
+            "token_embd.weight"
+        };
         mv(out_name, &xnorm, &mut logits)?;
         Ok(logits)
     }
@@ -598,7 +666,11 @@ impl Engine {
         }
         self.cur_len = prompt_tokens.len();
         let mut produced: Vec<u32> = Vec::new();
-        let mut rng = opts.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) | 1;
+        let mut rng = opts
+            .seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407)
+            | 1;
         for step in 0..opts.max_tokens {
             let next = sample_token(&logits, opts.temperature, opts.top_p, &mut rng);
             if self.is_stop_token(next) {

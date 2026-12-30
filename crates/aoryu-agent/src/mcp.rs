@@ -22,7 +22,10 @@ pub struct McpClient {
 fn split_command(command_line: &str) -> Vec<String> {
     // Divisão simples por espaços (aspas não são interpretadas; documentado
     // na ajuda do CLI). Mantém o comando executável como primeiro token.
-    command_line.split_whitespace().map(|s| s.to_string()).collect()
+    command_line
+        .split_whitespace()
+        .map(|s| s.to_string())
+        .collect()
 }
 
 impl McpClient {
@@ -38,10 +41,25 @@ impl McpClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .map_err(|e| AoryuError::RuntimeUnavailable(format!("falha ao iniciar servidor MCP '{program}': {e}")))?;
-        let stdin = child.stdin.take().ok_or_else(|| AoryuError::other("stdin do MCP indisponível"))?;
-        let stdout = child.stdout.take().ok_or_else(|| AoryuError::other("stdout do MCP indisponível"))?;
-        let mut client = Self { child, stdin, stdout: BufReader::new(stdout), next_id: 0 };
+            .map_err(|e| {
+                AoryuError::RuntimeUnavailable(format!(
+                    "falha ao iniciar servidor MCP '{program}': {e}"
+                ))
+            })?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| AoryuError::other("stdin do MCP indisponível"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| AoryuError::other("stdout do MCP indisponível"))?;
+        let mut client = Self {
+            child,
+            stdin,
+            stdout: BufReader::new(stdout),
+            next_id: 0,
+        };
         let init = client.request(
             "initialize",
             json!({
@@ -73,7 +91,9 @@ impl McpClient {
                 .read_line(&mut line)
                 .map_err(|e| AoryuError::Network(format!("MCP stdout: {e}")))?;
             if n == 0 {
-                return Err(AoryuError::RuntimeUnavailable("servidor MCP encerrou a conexão".into()));
+                return Err(AoryuError::RuntimeUnavailable(
+                    "servidor MCP encerrou a conexão".into(),
+                ));
             }
             let trimmed = line.trim();
             if trimmed.is_empty() {
@@ -128,7 +148,16 @@ impl Drop for McpClient {
 pub fn list_tools_cached(server_name: &str, command_line: &str, ttl_secs: u64) -> Result<Value> {
     let cache_dir = aoryu_core::data_dir().join("cache");
     let _ = std::fs::create_dir_all(&cache_dir);
-    let safe = server_name.chars().map(|c| if c.is_ascii_alphanumeric() || c=='-'||c=='_' { c } else { '_' }).collect::<String>();
+    let safe = server_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
     let cache_path = cache_dir.join(format!("mcp-tools-{safe}.json"));
     if let Ok(meta) = std::fs::metadata(&cache_path) {
         if let Ok(modified) = meta.modified() {
@@ -143,7 +172,10 @@ pub fn list_tools_cached(server_name: &str, command_line: &str, ttl_secs: u64) -
     }
     let (mut client, _init) = McpClient::start(command_line)?;
     let tools = client.list_tools()?;
-    let _ = std::fs::write(&cache_path, serde_json::to_string_pretty(&tools).unwrap_or_else(|_| "{}".into()));
+    let _ = std::fs::write(
+        &cache_path,
+        serde_json::to_string_pretty(&tools).unwrap_or_else(|_| "{}".into()),
+    );
     Ok(tools)
 }
 
@@ -171,7 +203,10 @@ mod tests {
 
     #[test]
     fn split_command_simple() {
-        assert_eq!(split_command("npx -y server-mcp"), vec!["npx", "-y", "server-mcp"]);
+        assert_eq!(
+            split_command("npx -y server-mcp"),
+            vec!["npx", "-y", "server-mcp"]
+        );
         assert!(split_command("  ").is_empty());
     }
 

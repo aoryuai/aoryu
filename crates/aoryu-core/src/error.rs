@@ -79,7 +79,9 @@ impl AoryuError {
             404 => AoryuError::ModelNotFound(format!("{provider}: HTTP 404 {hint}")),
             408 => AoryuError::Timeout(format!("{provider}: HTTP 408 {hint}")),
             429 => AoryuError::RateLimited(format!("{provider}: HTTP 429 {hint}")),
-            500..=599 => AoryuError::ServiceUnavailable(format!("{provider}: HTTP {status} {hint}")),
+            500..=599 => {
+                AoryuError::ServiceUnavailable(format!("{provider}: HTTP {status} {hint}"))
+            }
             _ => AoryuError::Other(format!("{provider}: HTTP {status} {hint}")),
         }
     }
@@ -107,12 +109,23 @@ pub fn sanitize(input: &str, max_chars: usize) -> String {
             continue;
         }
         let t = tok.to_ascii_lowercase();
-        if t.contains("authorization") || t.contains("api-key") || t.contains("apikey") || t.contains("bearer") {
+        if t.contains("authorization")
+            || t.contains("api-key")
+            || t.contains("apikey")
+            || t.contains("bearer")
+        {
             out.push_str("[REDACTED]");
             skip_next = true;
             continue;
         }
-        if tok.starts_with("sk-") || tok.starts_with("Bearer ") || tok.len() > 64 && tok.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && (lower.contains("key") || lower.contains("token")) {
+        if tok.starts_with("sk-")
+            || tok.starts_with("Bearer ")
+            || tok.len() > 64
+                && tok
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                && (lower.contains("key") || lower.contains("token"))
+        {
             out.push_str("[REDACTED]");
             continue;
         }
@@ -139,7 +152,13 @@ mod tests {
 
     #[test]
     fn http_classification() {
-        assert!(matches!(AoryuError::from_http_status("openai", 429, "slow down"), AoryuError::RateLimited(_)));
-        assert!(matches!(AoryuError::from_http_status("openai", 401, "bad key"), AoryuError::InvalidCredential(_)));
+        assert!(matches!(
+            AoryuError::from_http_status("openai", 429, "slow down"),
+            AoryuError::RateLimited(_)
+        ));
+        assert!(matches!(
+            AoryuError::from_http_status("openai", 401, "bad key"),
+            AoryuError::InvalidCredential(_)
+        ));
     }
 }

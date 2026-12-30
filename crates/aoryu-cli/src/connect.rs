@@ -1,4 +1,4 @@
-﻿//! `aoryu connect [ferramenta]`: setup de apps externos (OpenCode, Codex CLI,
+//! `aoryu connect [ferramenta]`: setup de apps externos (OpenCode, Codex CLI,
 //! Claude Code, Cline, omp, pi, Hermes, OpenClaw) apontando para o daemon
 //! AORYU como servidor OpenAI/Anthropic-compatível.
 //!
@@ -122,7 +122,10 @@ fn cline_file(t: &Target) -> String {
 
 fn claude_env(t: &Target) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = [
-        ("ANTHROPIC_BASE_URL", t.url.trim_end_matches('/').to_string()),
+        (
+            "ANTHROPIC_BASE_URL",
+            t.url.trim_end_matches('/').to_string(),
+        ),
         ("ANTHROPIC_AUTH_TOKEN", t.key.clone()),
         ("ANTHROPIC_MODEL", t.model.clone()),
         ("ANTHROPIC_SMALL_FAST_MODEL", t.model.clone()),
@@ -134,7 +137,10 @@ fn claude_env(t: &Target) -> Vec<(String, String)> {
         ("DISABLE_TELEMETRY", "1".into()),
         ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", t.context.to_string()),
         ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", t.output_cap().to_string()),
-    ].iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.clone()))
+    .collect();
     if t.context <= 40960 {
         env.push(("CLAUDE_CODE_SIMPLE".into(), "1".into()));
     }
@@ -142,7 +148,10 @@ fn claude_env(t: &Target) -> Vec<(String, String)> {
 }
 
 fn claude_file(t: &Target) -> String {
-    let env_obj: serde_json::Map<String, Value> = claude_env(t).into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+    let env_obj: serde_json::Map<String, Value> = claude_env(t)
+        .into_iter()
+        .map(|(k, v)| (k, Value::String(v)))
+        .collect();
     j(&json!({"env": env_obj}))
 }
 
@@ -313,8 +322,15 @@ pub fn harnesses(t: &Target) -> Vec<Harness> {
 pub fn find_harness(name: &str) -> Option<usize> {
     let key = name.trim().to_ascii_lowercase();
     // Compara contra um Target vazio só pelos ids/aliases (arquivos gerados depois).
-    let dummy = Target { url: String::new(), key: String::new(), model: String::new(), context: TESTED_CONTEXT };
-    harnesses(&dummy).iter().position(|h| h.id == key || h.aliases.contains(&key.as_str()) || h.title.to_ascii_lowercase() == key)
+    let dummy = Target {
+        url: String::new(),
+        key: String::new(),
+        model: String::new(),
+        context: TESTED_CONTEXT,
+    };
+    harnesses(&dummy).iter().position(|h| {
+        h.id == key || h.aliases.contains(&key.as_str()) || h.title.to_ascii_lowercase() == key
+    })
 }
 
 /// Distância de Levenshtein para sugerir o nome mais próximo (como o Aoryu).
@@ -382,7 +398,9 @@ fn deep_merge(old: &mut Value, new: &Value) {
             for (k, v) in n {
                 match o.get_mut(k) {
                     Some(existing) => deep_merge(existing, v),
-                    None => { o.insert(k.clone(), v.clone()); }
+                    None => {
+                        o.insert(k.clone(), v.clone());
+                    }
                 }
             }
         }
@@ -398,7 +416,10 @@ pub fn write_file(spec: &FileSpec) -> Result<(PathBuf, Option<PathBuf>, String)>
     let mut text = spec.text.clone();
     if existed && spec.merge && spec.kind == "json" {
         if let Ok(old_text) = std::fs::read_to_string(&path) {
-            if let (Ok(mut old), Ok(new)) = (serde_json::from_str::<Value>(&old_text), serde_json::from_str::<Value>(&text)) {
+            if let (Ok(mut old), Ok(new)) = (
+                serde_json::from_str::<Value>(&old_text),
+                serde_json::from_str::<Value>(&text),
+            ) {
                 deep_merge(&mut old, &new);
                 text = serde_json::to_string_pretty(&old).unwrap_or(text);
             }
@@ -409,7 +430,11 @@ pub fn write_file(spec: &FileSpec) -> Result<(PathBuf, Option<PathBuf>, String)>
     }
     let backup = if existed {
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        let bak = path.with_file_name(format!("{}.aoryu-bak-{}", path.file_name().unwrap_or_default().to_string_lossy(), stamp));
+        let bak = path.with_file_name(format!(
+            "{}.aoryu-bak-{}",
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            stamp
+        ));
         std::fs::copy(&path, &bak).context("falha ao fazer backup")?;
         Some(bak)
     } else {
@@ -419,7 +444,13 @@ pub fn write_file(spec: &FileSpec) -> Result<(PathBuf, Option<PathBuf>, String)>
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(&path, &text)?;
-    let action = if existed && spec.merge { "merged" } else if existed { "replaced" } else { "created" };
+    let action = if existed && spec.merge {
+        "merged"
+    } else if existed {
+        "replaced"
+    } else {
+        "created"
+    };
     Ok((path, backup, action.to_string()))
 }
 
@@ -454,14 +485,37 @@ pub async fn run_checks(t: &Target, client: &reqwest::Client) -> Vec<CheckResult
             match r.text().await {
                 Ok(body) => {
                     let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-                    let text = v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
+                    let text = v["choices"][0]["message"]["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
                     let ok = !text.is_empty();
-                    CheckResult { name: "chat".into(), ok, detail: if ok { format!("respondeu: {}", truncate(&text, 80)) } else { format!("sem texto na resposta: {}", truncate(&body, 160)) }, seconds: secs }
+                    CheckResult {
+                        name: "chat".into(),
+                        ok,
+                        detail: if ok {
+                            format!("respondeu: {}", truncate(&text, 80))
+                        } else {
+                            format!("sem texto na resposta: {}", truncate(&body, 160))
+                        },
+                        seconds: secs,
+                    }
                 }
-                Err(e) => CheckResult { name: "chat".into(), ok: false, detail: format!("falha lendo resposta: {e}"), seconds: secs },
+                Err(e) => CheckResult {
+                    name: "chat".into(),
+                    ok: false,
+                    detail: format!("falha lendo resposta: {e}"),
+                    seconds: secs,
+                },
             }
         }
-        Err(e) => CheckResult { name: "chat".into(), ok: false, detail: format!("servidor inalcançável em {url}: {e}"), seconds: t0.elapsed().as_secs_f64() },
+        Err(e) => CheckResult {
+            name: "chat".into(),
+            ok: false,
+            detail: format!("servidor inalcançável em {url}: {e}"),
+            seconds: t0.elapsed().as_secs_f64(),
+        },
     });
 
     let t0 = std::time::Instant::now();
@@ -481,43 +535,110 @@ pub async fn run_checks(t: &Target, client: &reqwest::Client) -> Vec<CheckResult
                     let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
                     let tc = &v["choices"][0]["message"]["tool_calls"];
                     let finish = v["choices"][0]["finish_reason"].as_str().unwrap_or("");
-                    if tc.as_array().map(|a| !a.is_empty()).unwrap_or(false) && tc.to_string().contains("Paris") {
-                        CheckResult { name: "tool_call".into(), ok: true, detail: format!("chamou get_weather com {tc} (finish={finish})"), seconds: secs }
+                    if tc.as_array().map(|a| !a.is_empty()).unwrap_or(false)
+                        && tc.to_string().contains("Paris")
+                    {
+                        CheckResult {
+                            name: "tool_call".into(),
+                            ok: true,
+                            detail: format!("chamou get_weather com {tc} (finish={finish})"),
+                            seconds: secs,
+                        }
                     } else {
                         let text = v["choices"][0]["message"]["content"].as_str().unwrap_or("");
-                        CheckResult { name: "tool_call".into(), ok: false,
-                            detail: format!("não chamou a ferramenta (finish={finish}); respondeu em texto: {}", truncate(text, 120)), seconds: secs }
+                        CheckResult {
+                            name: "tool_call".into(),
+                            ok: false,
+                            detail: format!(
+                                "não chamou a ferramenta (finish={finish}); respondeu em texto: {}",
+                                truncate(text, 120)
+                            ),
+                            seconds: secs,
+                        }
                     }
                 }
-                Err(e) => CheckResult { name: "tool_call".into(), ok: false, detail: format!("falha lendo resposta: {e}"), seconds: secs },
+                Err(e) => CheckResult {
+                    name: "tool_call".into(),
+                    ok: false,
+                    detail: format!("falha lendo resposta: {e}"),
+                    seconds: secs,
+                },
             }
         }
-        Err(e) => CheckResult { name: "tool_call".into(), ok: false, detail: format!("servidor inalcançável: {e}"), seconds: t0.elapsed().as_secs_f64() },
+        Err(e) => CheckResult {
+            name: "tool_call".into(),
+            ok: false,
+            detail: format!("servidor inalcançável: {e}"),
+            seconds: t0.elapsed().as_secs_f64(),
+        },
     });
     out
 }
 
 fn truncate(s: &str, n: usize) -> String {
     let one: String = s.chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
-    if one.chars().count() > n { format!("{}…", one.chars().take(n).collect::<String>()) } else { one }
+    if one.chars().count() > n {
+        format!("{}…", one.chars().take(n).collect::<String>())
+    } else {
+        one
+    }
 }
 
 pub async fn cmd_connect(opts: ConnectOpts) -> Result<()> {
     let cfg = crate::load_config()?;
-    let url = server_root(&opts.url.unwrap_or_else(|| format!("http://{}:{}", cfg.daemon.host, cfg.daemon.port)));
-    let key_env_name = opts.key_env.clone().unwrap_or_else(|| "AORYU_API_KEY".into());
-    let key = opts.key.clone()
+    let url = server_root(
+        &opts
+            .url
+            .unwrap_or_else(|| format!("http://{}:{}", cfg.daemon.host, cfg.daemon.port)),
+    );
+    let key_env_name = opts
+        .key_env
+        .clone()
+        .unwrap_or_else(|| "AORYU_API_KEY".into());
+    let key = opts
+        .key
+        .clone()
         .or_else(|| std::env::var(&key_env_name).ok().filter(|v| !v.is_empty()))
         .or_else(|| cfg.daemon.token.clone().filter(|v| !v.is_empty()))
         .unwrap_or_else(|| PLACEHOLDER_KEY.to_string());
-    let model = opts.model.clone().filter(|m| !m.is_empty())
-        .unwrap_or_else(|| if cfg.models.default_model.is_empty() { "aoryu".into() } else { cfg.models.default_model.clone() });
-    let context = opts.context.and_then(|c| parse_context(&c)).unwrap_or(TESTED_CONTEXT);
-    let target = Target { url: url.clone(), key: key.clone(), model: model.clone(), context };
+    let model = opts
+        .model
+        .clone()
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| {
+            if cfg.models.default_model.is_empty() {
+                "aoryu".into()
+            } else {
+                cfg.models.default_model.clone()
+            }
+        });
+    let context = opts
+        .context
+        .and_then(|c| parse_context(&c))
+        .unwrap_or(TESTED_CONTEXT);
+    let target = Target {
+        url: url.clone(),
+        key: key.clone(),
+        model: model.clone(),
+        context,
+    };
 
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(180)).build().unwrap_or_default();
-    let checked_server = client.get(format!("{url}/health")).send().await.map(|r| r.status().is_success()).unwrap_or(false)
-        || client.get(format!("{url}/v1/models")).send().await.map(|r| r.status().is_success()).unwrap_or(false);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .unwrap_or_default();
+    let checked_server = client
+        .get(format!("{url}/health"))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+        || client
+            .get(format!("{url}/v1/models"))
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false);
 
     let Some(tool_name) = opts.tool.clone().filter(|s| !s.trim().is_empty()) else {
         // Sem ferramenta: lista os harnesses (como `aoryu connect`).
@@ -527,14 +648,23 @@ pub async fn cmd_connect(opts: ConnectOpts) -> Result<()> {
                 "status": if h.built_in { "embutido no AORYU" } else { "setup pronto" }, "run": h.run, "install": h.install})).collect();
             println!("{}", serde_json::to_string_pretty(&json!({"harnesses": arr, "url": url, "model": model, "context": context, "checked_server": checked_server})).unwrap_or_default());
         } else {
-            println!("Conecte um app externo ao AORYU em {url} (modelo {model}, contexto {}):", context);
+            println!(
+                "Conecte um app externo ao AORYU em {url} (modelo {model}, contexto {}):",
+                context
+            );
             for h in &hs {
-                let st = if h.built_in { "embutido no AORYU" } else { h.speaks };
+                let st = if h.built_in {
+                    "embutido no AORYU"
+                } else {
+                    h.speaks
+                };
                 println!("  {:<18} {:<22} {}", h.id, h.title, st);
             }
             println!("\nUso: aoryu connect <ferramenta> [--write|--check]  (ex.: aoryu connect opencode --write)");
             for h in &hs {
-                if !h.install.is_empty() { println!("  instalar {}: {}", h.title, h.install); }
+                if !h.install.is_empty() {
+                    println!("  instalar {}: {}", h.title, h.install);
+                }
             }
         }
         return Ok(());
@@ -542,36 +672,74 @@ pub async fn cmd_connect(opts: ConnectOpts) -> Result<()> {
 
     let Some(idx) = find_harness(&tool_name) else {
         let ids: Vec<&str> = harnesses(&target).iter().map(|h| h.id).collect();
-        let hint = closest_name(&tool_name, &ids).map(|c| format!(" Você quis dizer '{c}'?")).unwrap_or_default();
-        println!("Ferramenta desconhecida: '{tool_name}'.{hint}\nDisponíveis: {}", ids.join(", "));
+        let hint = closest_name(&tool_name, &ids)
+            .map(|c| format!(" Você quis dizer '{c}'?"))
+            .unwrap_or_default();
+        println!(
+            "Ferramenta desconhecida: '{tool_name}'.{hint}\nDisponíveis: {}",
+            ids.join(", ")
+        );
         std::process::exit(2);
     };
     let harness = &harnesses(&target)[idx];
 
-    let checks = if opts.check { Some(run_checks(&target, &client).await) } else { None };
+    let checks = if opts.check {
+        Some(run_checks(&target, &client).await)
+    } else {
+        None
+    };
 
-    let files_json: Vec<Value> = harness.files.iter().map(|f| json!({
-        "path": f.path, "kind": f.kind, "merge": f.merge,
-        "text": if opts.show_key { f.text.clone() } else { mask_key(&f.text, &key) },
-    })).collect();
-    let env_json: serde_json::Map<String, Value> = harness.env.iter()
-        .map(|(k, v)| (k.clone(), Value::String(if opts.show_key { v.clone() } else { mask_key(v, &key) })))
+    let files_json: Vec<Value> = harness
+        .files
+        .iter()
+        .map(|f| {
+            json!({
+                "path": f.path, "kind": f.kind, "merge": f.merge,
+                "text": if opts.show_key { f.text.clone() } else { mask_key(&f.text, &key) },
+            })
+        })
+        .collect();
+    let env_json: serde_json::Map<String, Value> = harness
+        .env
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                Value::String(if opts.show_key {
+                    v.clone()
+                } else {
+                    mask_key(v, &key)
+                }),
+            )
+        })
         .collect();
 
     if opts.write && !harness.built_in {
         if !opts.yes {
-            print!("Escrever {} arquivo(s) do setup de {}? [s/N] ", harness.files.len(), harness.title);
+            print!(
+                "Escrever {} arquivo(s) do setup de {}? [s/N] ",
+                harness.files.len(),
+                harness.title
+            );
             let _ = std::io::stdout().flush();
             let mut line = String::new();
             let _ = std::io::stdin().read_line(&mut line);
-            if !matches!(line.trim().to_ascii_lowercase().as_str(), "s" | "sim" | "y" | "yes") {
+            if !matches!(
+                line.trim().to_ascii_lowercase().as_str(),
+                "s" | "sim" | "y" | "yes"
+            ) {
                 println!("cancelado.");
                 return Ok(());
             }
         }
         for f in &harness.files {
             match write_file(f) {
-                Ok((path, bak, action)) => println!("{action}: {} {}", path.display(), bak.map(|b| format!("(backup: {})", b.display())).unwrap_or_default()),
+                Ok((path, bak, action)) => println!(
+                    "{action}: {} {}",
+                    path.display(),
+                    bak.map(|b| format!("(backup: {})", b.display()))
+                        .unwrap_or_default()
+                ),
                 Err(e) => println!("ERRO escrevendo {}: {e}", f.path),
             }
         }
@@ -591,7 +759,11 @@ pub async fn cmd_connect(opts: ConnectOpts) -> Result<()> {
             let ok_all = cs.iter().all(|c| c.ok);
             obj["ok"] = json!(ok_all);
             if !ok_all {
-                obj["error"] = if checked_server { json!("uma das verificações falhou (ver checks)") } else { json!("servidor não respondeu nas verificações") };
+                obj["error"] = if checked_server {
+                    json!("uma das verificações falhou (ver checks)")
+                } else {
+                    json!("servidor não respondeu nas verificações")
+                };
             }
             println!("{}", serde_json::to_string_pretty(&obj).unwrap_or_default());
             if !ok_all {
@@ -604,20 +776,55 @@ pub async fn cmd_connect(opts: ConnectOpts) -> Result<()> {
     }
 
     // Saída humana.
-    println!("{} — {} ({})", harness.title, harness.speaks, if harness.built_in { "embutido no AORYU" } else { "setup pronto" });
-    println!("Servidor: {url}  (base OpenAI/Anthropic: {})", target.base());
+    println!(
+        "{} — {} ({})",
+        harness.title,
+        harness.speaks,
+        if harness.built_in {
+            "embutido no AORYU"
+        } else {
+            "setup pronto"
+        }
+    );
+    println!(
+        "Servidor: {url}  (base OpenAI/Anthropic: {})",
+        target.base()
+    );
     println!("Modelo: {model}  Contexto: {context}");
     if !checked_server {
         println!("AVISO: nenhum servidor respondeu em {url} (provedor de health/models). Suba com `aoryu daemon start` ou `aoryu launch`.");
     }
     for f in &harness.files {
-        println!("\n--- {} ({}{}) ---", f.path, f.kind, if f.merge { ", merge em JSON existente" } else { "" });
-        println!("{}", if opts.show_key { f.text.clone() } else { mask_key(&f.text, &key) });
+        println!(
+            "\n--- {} ({}{}) ---",
+            f.path,
+            f.kind,
+            if f.merge {
+                ", merge em JSON existente"
+            } else {
+                ""
+            }
+        );
+        println!(
+            "{}",
+            if opts.show_key {
+                f.text.clone()
+            } else {
+                mask_key(&f.text, &key)
+            }
+        );
     }
     if !harness.env.is_empty() {
         println!("\n--- ambiente ---");
         for (k, v) in &harness.env {
-            println!("export {k}={}", if opts.show_key { v.clone() } else { mask_key(v, &key) });
+            println!(
+                "export {k}={}",
+                if opts.show_key {
+                    v.clone()
+                } else {
+                    mask_key(v, &key)
+                }
+            );
         }
     }
     if !harness.limits.is_empty() {
@@ -635,14 +842,23 @@ pub async fn cmd_connect(opts: ConnectOpts) -> Result<()> {
     if opts.write {
         println!("\nArquivos escritos acima (com backup .aoryu-bak-* quando já existiam).");
     } else if !harness.built_in {
-        println!("\nPara escrever os arquivos: aoryu connect {} --write", harness.id);
+        println!(
+            "\nPara escrever os arquivos: aoryu connect {} --write",
+            harness.id
+        );
     }
     if let Some(cs) = &checks {
         println!("\nVerificação contra {url}:");
         let mut all_ok = true;
         for c in cs {
             all_ok &= c.ok;
-            println!("  [{}] {:<10} ({:.1}s) {}", if c.ok { "OK" } else { "FALHOU" }, c.name, c.seconds, c.detail);
+            println!(
+                "  [{}] {:<10} ({:.1}s) {}",
+                if c.ok { "OK" } else { "FALHOU" },
+                c.name,
+                c.seconds,
+                c.detail
+            );
         }
         if !all_ok {
             std::process::exit(1);

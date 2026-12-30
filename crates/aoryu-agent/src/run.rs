@@ -1,4 +1,4 @@
-﻿use chrono::Utc;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -59,7 +59,9 @@ impl AgentRunRecord {
         }
     }
 
-    pub fn mark_running(&mut self) { self.status = AgentRunStatus::Running; }
+    pub fn mark_running(&mut self) {
+        self.status = AgentRunStatus::Running;
+    }
     pub fn mark_completed(&mut self, summary: String, steps: u32, tool_calls: Vec<String>) {
         self.status = AgentRunStatus::Completed;
         self.finished_at = Some(Utc::now().to_rfc3339());
@@ -80,15 +82,21 @@ pub struct RunRegistry {
 }
 
 impl RunRegistry {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
     pub fn push(&self, rec: AgentRunRecord) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.push_front(rec);
-        while g.len() > 200 { g.pop_back(); }
+        while g.len() > 200 {
+            g.pop_back();
+        }
     }
     pub fn update(&self, run_id: &str, f: impl FnOnce(&mut AgentRunRecord)) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(r) = g.iter_mut().find(|r| r.run_id == run_id) { f(r); }
+        if let Some(r) = g.iter_mut().find(|r| r.run_id == run_id) {
+            f(r);
+        }
     }
     pub fn list(&self) -> Vec<AgentRunRecord> {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());

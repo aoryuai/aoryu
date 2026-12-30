@@ -32,31 +32,63 @@ impl<R: Read> Reader<R> {
             .map_err(|e| AoryuError::other(format!("GGUF truncado/inválido: {e}")))?;
         Ok(buf)
     }
-    fn u8(&mut self) -> Result<u8> { Ok(self.bytes(1)?[0]) }
-    fn u16(&mut self) -> Result<u16> { Ok(u16::from_le_bytes(self.bytes(2)?.try_into().unwrap())) }
-    fn u32(&mut self) -> Result<u32> { Ok(u32::from_le_bytes(self.bytes(4)?.try_into().unwrap())) }
-    fn u64(&mut self) -> Result<u64> { Ok(u64::from_le_bytes(self.bytes(8)?.try_into().unwrap())) }
-    fn i8(&mut self) -> Result<i8> { Ok(self.u8()? as i8) }
-    fn i16(&mut self) -> Result<i16> { Ok(self.u16()? as i16) }
-    fn i32(&mut self) -> Result<i32> { Ok(self.u32()? as i32) }
-    fn i64(&mut self) -> Result<i64> { Ok(self.u64()? as i64) }
-    fn f32(&mut self) -> Result<f32> { Ok(f32::from_le_bytes(self.bytes(4)?.try_into().unwrap())) }
-    fn f64(&mut self) -> Result<f64> { Ok(f64::from_le_bytes(self.bytes(8)?.try_into().unwrap())) }
+    fn u8(&mut self) -> Result<u8> {
+        Ok(self.bytes(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16> {
+        Ok(u16::from_le_bytes(self.bytes(2)?.try_into().unwrap()))
+    }
+    fn u32(&mut self) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.bytes(4)?.try_into().unwrap()))
+    }
+    fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.bytes(8)?.try_into().unwrap()))
+    }
+    fn i8(&mut self) -> Result<i8> {
+        Ok(self.u8()? as i8)
+    }
+    fn i16(&mut self) -> Result<i16> {
+        Ok(self.u16()? as i16)
+    }
+    fn i32(&mut self) -> Result<i32> {
+        Ok(self.u32()? as i32)
+    }
+    fn i64(&mut self) -> Result<i64> {
+        Ok(self.u64()? as i64)
+    }
+    fn f32(&mut self) -> Result<f32> {
+        Ok(f32::from_le_bytes(self.bytes(4)?.try_into().unwrap()))
+    }
+    fn f64(&mut self) -> Result<f64> {
+        Ok(f64::from_le_bytes(self.bytes(8)?.try_into().unwrap()))
+    }
     fn string(&mut self) -> Result<String> {
         let len = self.u64()? as usize;
         if len > 1_000_000 {
-            return Err(AoryuError::other(format!("GGUF: string de metadado grande demais ({len})")));
+            return Err(AoryuError::other(format!(
+                "GGUF: string de metadado grande demais ({len})"
+            )));
         }
         Ok(String::from_utf8_lossy(&self.bytes(len)?).to_string())
     }
     /// Pula um valor pelo tipo GGUF (tipos 0..=12 da spec).
     fn skip_value(&mut self, ty: u32) -> Result<()> {
         match ty {
-            0 | 1 | 7 => { self.u8()?; }
-            2 | 3 => { self.u16()?; }
-            4 | 5 | 6 => { self.bytes(4)?; }
-            10 | 11 | 12 => { self.bytes(8)?; }
-            8 => { self.string()?; }
+            0 | 1 | 7 => {
+                self.u8()?;
+            }
+            2 | 3 => {
+                self.u16()?;
+            }
+            4 | 5 | 6 => {
+                self.bytes(4)?;
+            }
+            10 | 11 | 12 => {
+                self.bytes(8)?;
+            }
+            8 => {
+                self.string()?;
+            }
             9 => {
                 let elem_ty = self.u32()?;
                 let n = self.u64()?;
@@ -73,7 +105,11 @@ impl<R: Read> Reader<R> {
                     }
                 }
             }
-            other => return Err(AoryuError::other(format!("GGUF: tipo de metadado desconhecido {other}"))),
+            other => {
+                return Err(AoryuError::other(format!(
+                    "GGUF: tipo de metadado desconhecido {other}"
+                )))
+            }
         }
         Ok(())
     }
@@ -100,24 +136,35 @@ fn scalar_u64<R: Read>(r: &mut Reader<R>, ty: u32) -> Result<Option<u64>> {
 
 pub fn parse_gguf_header(path: &Path) -> Result<GgufInfo> {
     let file = std::fs::File::open(path)?;
-    let file_size_mb = std::fs::metadata(path).map(|m| m.len() / 1024 / 1024).unwrap_or(0);
+    let file_size_mb = std::fs::metadata(path)
+        .map(|m| m.len() / 1024 / 1024)
+        .unwrap_or(0);
     // BufReader: sem ele cada campo vira um syscall (vocab de 250k tokens = ~500k leituras).
     let mut file = std::io::BufReader::new(file);
     let mut r = Reader { inner: &mut file };
     let magic = r.bytes(4)?;
     if magic != b"GGUF" {
-        return Err(AoryuError::other(format!("{path:?}: não é um arquivo GGUF (magic inválido)")));
+        return Err(AoryuError::other(format!(
+            "{path:?}: não é um arquivo GGUF (magic inválido)"
+        )));
     }
     let version = r.u32()?;
     if !(2..=3).contains(&version) {
-        return Err(AoryuError::other(format!("GGUF v{version} não suportado (esperado 2 ou 3)")));
+        return Err(AoryuError::other(format!(
+            "GGUF v{version} não suportado (esperado 2 ou 3)"
+        )));
     }
     let _tensor_count = r.u64()?;
     let kv_count = r.u64()?;
     if kv_count > 100_000 {
-        return Err(AoryuError::other(format!("GGUF: nº de metadados absurdo ({kv_count})")));
+        return Err(AoryuError::other(format!(
+            "GGUF: nº de metadados absurdo ({kv_count})"
+        )));
     }
-    let mut info = GgufInfo { file_size_mb, ..Default::default() };
+    let mut info = GgufInfo {
+        file_size_mb,
+        ..Default::default()
+    };
     let mut arch: Option<String> = None;
     for _ in 0..kv_count {
         let key = r.string()?;
@@ -133,8 +180,10 @@ pub fn parse_gguf_header(path: &Path) -> Result<GgufInfo> {
         }
         // Chaves dependentes da arquitetura: <arch>.block_count etc.
         let suffix = key.rsplit('.').next().unwrap_or("");
-        let wanted_suffix = matches!(suffix, "block_count" | "context_length" | "embedding_length")
-            || key.ends_with(".attention.head_count")
+        let wanted_suffix = matches!(
+            suffix,
+            "block_count" | "context_length" | "embedding_length"
+        ) || key.ends_with(".attention.head_count")
             || key.ends_with(".attention.head_count_kv");
         if wanted_suffix {
             if let Some(v) = scalar_u64(&mut r, ty)? {
@@ -186,7 +235,11 @@ pub fn recommend_gpu_layers(
     }
     let size = info.file_size_mb as f64;
     let per_layer = size / (layers + 1.0);
-    let kv_mb = match (info.embedding_length, info.head_count_kv.or(info.head_count), info.head_count.or(info.head_count_kv)) {
+    let kv_mb = match (
+        info.embedding_length,
+        info.head_count_kv.or(info.head_count),
+        info.head_count.or(info.head_count_kv),
+    ) {
         (Some(emb), Some(heads_kv), Some(heads)) if emb > 0 && heads_kv > 0 && heads > 0 => {
             // head_dim deriva de head_count (atenção completa), não do KV.
             let head_dim = emb as f64 / heads as f64;
@@ -283,6 +336,9 @@ mod tests {
         assert!((4..=8).contains(&ngl), "ngl={ngl} fora da faixa esperada");
         // f16 dobra o KV: menos camadas que q8_0 no mesmo budget.
         let ngl_f16 = recommend_gpu_layers(&info, 8192, 600, "f16").unwrap();
-        assert!(ngl_f16 <= ngl, "f16 deveria caber menos: {ngl_f16} vs {ngl}");
+        assert!(
+            ngl_f16 <= ngl,
+            "f16 deveria caber menos: {ngl_f16} vs {ngl}"
+        );
     }
 }

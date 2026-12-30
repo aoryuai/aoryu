@@ -1,4 +1,4 @@
-﻿//! Runtime Manager: detecção, listagem, load/unload e monitoramento.
+//! Runtime Manager: detecção, listagem, load/unload e monitoramento.
 
 use crate::backends::{backend_for, detect_all, LocalBackend, RuntimeKind};
 use crate::process::ProcessManager;
@@ -30,7 +30,10 @@ pub struct RuntimeManager {
 
 impl RuntimeManager {
     pub fn new(config: AoryuConfig) -> Self {
-        Self { config, processes: ProcessManager::new() }
+        Self {
+            config,
+            processes: ProcessManager::new(),
+        }
     }
 
     /// Detecta runtimes respondendo em localhost nas portas padrão.
@@ -54,8 +57,16 @@ impl RuntimeManager {
     pub async fn status_of(&self, kind: RuntimeKind, base: Option<String>) -> RuntimeStatus {
         let b = backend_for(kind, base);
         let healthy = b.health().await.unwrap_or(false);
-        let models = if healthy { b.list_models().await.unwrap_or_default() } else { Vec::new() };
-        let version = if healthy { b.version().await.unwrap_or(None) } else { None };
+        let models = if healthy {
+            b.list_models().await.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let version = if healthy {
+            b.version().await.unwrap_or(None)
+        } else {
+            None
+        };
         RuntimeStatus {
             kind: kind.as_str().to_string(),
             base_url: b.base_url().to_string(),
@@ -124,7 +135,16 @@ impl RuntimeManager {
         args.extend(extra_args.iter().cloned());
         let id = format!("llama-{}", port);
         self.processes
-            .start(&id, "llama-cpp", Some(model_path), &program.to_string_lossy(), &args, Some(port), &format!("http://127.0.0.1:{port}"), background)
+            .start(
+                &id,
+                "llama-cpp",
+                Some(model_path),
+                &program.to_string_lossy(),
+                &args,
+                Some(port),
+                &format!("http://127.0.0.1:{port}"),
+                background,
+            )
             .await
     }
 
@@ -202,7 +222,16 @@ impl RuntimeManager {
         }
         let id = format!("aoryu-{}", port);
         self.processes
-            .start(&id, "aoryu", Some(model_path), &program.to_string_lossy(), &args, Some(port), &format!("http://127.0.0.1:{port}"), background)
+            .start(
+                &id,
+                "aoryu",
+                Some(model_path),
+                &program.to_string_lossy(),
+                &args,
+                Some(port),
+                &format!("http://127.0.0.1:{port}"),
+                background,
+            )
             .await
     }
 
@@ -287,9 +316,11 @@ pub fn nvidia_turing_or_newer(gpu_name: &str) -> bool {
     if n.contains("gtx 16") || n.contains("gtx16") {
         return true;
     }
-    [" t4", "a10", "a100", "h100", "l4", "l40", "a40", "a6000", "b200"]
-        .iter()
-        .any(|k| n.contains(k))
+    [
+        " t4", "a10", "a100", "h100", "l4", "l40", "a40", "a6000", "b200",
+    ]
+    .iter()
+    .any(|k| n.contains(k))
 }
 
 /// Backend preferido para um nome de GPU: CUDA em RTX 2060+; Vulkan nas
@@ -309,7 +340,10 @@ fn llama_device_names() -> &'static Vec<String> {
         let Some(program) = find_llama_server() else {
             return Vec::new();
         };
-        let Ok(out) = std::process::Command::new(program).arg("--list-devices").output() else {
+        let Ok(out) = std::process::Command::new(program)
+            .arg("--list-devices")
+            .output()
+        else {
             return Vec::new();
         };
         let text = format!(
@@ -322,7 +356,9 @@ fn llama_device_names() -> &'static Vec<String> {
             for tok in line.split_whitespace() {
                 if let Some(name) = tok.strip_suffix(':') {
                     let known = ["CUDA", "Vulkan", "ROCm", "Metal", "SYCL", "OpenCL"];
-                    if known.iter().any(|p| name.starts_with(p)) && !devs.contains(&name.to_string()) {
+                    if known.iter().any(|p| name.starts_with(p))
+                        && !devs.contains(&name.to_string())
+                    {
                         devs.push(name.to_string());
                     }
                 }
@@ -389,24 +425,40 @@ fn dirs_home() -> Option<PathBuf> {
     dirs::home_dir()
 }
 
-fn scan_dir_recursive(dir: &Path, out: &mut Vec<LocalModelFile>, seen: &mut std::collections::HashSet<PathBuf>, depth: usize) {
+fn scan_dir_recursive(
+    dir: &Path,
+    out: &mut Vec<LocalModelFile>,
+    seen: &mut std::collections::HashSet<PathBuf>,
+    depth: usize,
+) {
     if depth > 4 {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
             scan_dir_recursive(&path, out, seen, depth + 1);
             continue;
         }
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         if ["gguf", "ggml", "bin", "safetensors", "onnx"].contains(&ext.as_str()) {
             if seen.insert(path.clone()) {
-                let size_mb = std::fs::metadata(&path).map(|m| m.len() / 1024 / 1024).unwrap_or(0);
+                let size_mb = std::fs::metadata(&path)
+                    .map(|m| m.len() / 1024 / 1024)
+                    .unwrap_or(0);
                 out.push(LocalModelFile {
                     path: path.display().to_string(),
-                    file_name: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                    file_name: path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
                     size_mb,
                     format: ext,
                 });
@@ -459,7 +511,8 @@ pub fn find_aoryu_executable() -> Option<PathBuf> {
     None
 }
 
-static LLAMA_OVERRIDE: std::sync::OnceLock<std::sync::Mutex<Option<PathBuf>>> = std::sync::OnceLock::new();
+static LLAMA_OVERRIDE: std::sync::OnceLock<std::sync::Mutex<Option<PathBuf>>> =
+    std::sync::OnceLock::new();
 
 /// Permite fixar o caminho do llama-server (flag `--llama-server`).
 pub fn set_llama_server_override(path: PathBuf) {
@@ -481,7 +534,9 @@ fn find_in_dir_recursive(dir: &Path, wanted_lower: &str, depth: usize) -> Option
     if depth == 0 {
         return None;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return None };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return None;
+    };
     let mut dirs: Vec<PathBuf> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -546,7 +601,12 @@ fn common_llama_dirs() -> Vec<PathBuf> {
         dirs.push(PathBuf::from("C:\\tools\\llama.cpp"));
     }
     if let Ok(cwd) = std::env::current_dir() {
-        dirs.push(cwd.join("llama.cpp").join("build").join("bin").join("Release"));
+        dirs.push(
+            cwd.join("llama.cpp")
+                .join("build")
+                .join("bin")
+                .join("Release"),
+        );
         dirs.push(cwd.join("llama.cpp"));
     }
     dirs
@@ -604,7 +664,11 @@ pub fn find_llama_server() -> Option<PathBuf> {
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            for d in [parent.to_path_buf(), parent.join("llama.cpp"), parent.join("bin")] {
+            for d in [
+                parent.to_path_buf(),
+                parent.join("llama.cpp"),
+                parent.join("bin"),
+            ] {
                 let c = d.join(exe_name("llama-server"));
                 if c.is_file() {
                     return Some(c);
@@ -635,14 +699,27 @@ pub fn find_aoryu_engine_rs() -> Option<PathBuf> {
                 parent.join("engine-rs"),
                 parent.join("engine-rs\\target\\release"),
                 parent.join("engine-rs\\target\\debug"),
-            ] {                let c = d.join("aoryu-engine-rs.exe");                if c.is_file() {                    return Some(c);                }                let c2 = d.join("aoryu-engine-rs");                if c2.is_file() {                    return Some(c2);                }            }
+            ] {
+                let c = d.join("aoryu-engine-rs.exe");
+                if c.is_file() {
+                    return Some(c);
+                }
+                let c2 = d.join("aoryu-engine-rs");
+                if c2.is_file() {
+                    return Some(c2);
+                }
+            }
         }
     }
     // Diretório de dados do AORYU
     let engines_dir = aoryu_core::data_dir().join("engines");
     if engines_dir.is_dir() {
         let wanted = "aoryu-engine-rs".to_ascii_lowercase();
-        if let Some(found) = find_in_dir_recursive(&engines_dir, &wanted, 4) {            return Some(found);        }    }    None
+        if let Some(found) = find_in_dir_recursive(&engines_dir, &wanted, 4) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 // ───────────────────────── Instalação do llama.cpp ─────────────────────────
@@ -658,7 +735,11 @@ pub fn choose_llama_asset(names: &[String], backend: &str) -> Option<String> {
     } else {
         "linux"
     };
-    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
     let candidates: Vec<&String> = names
         .iter()
         .filter(|n| {
@@ -677,14 +758,17 @@ pub fn choose_llama_asset(names: &[String], backend: &str) -> Option<String> {
                 _ => l.contains("ubuntu") || l.contains("linux"),
             };
             // builds de arquitetura específica: aceita a nossa ou builds genéricos x64
-            let ok_arch = l.contains(arch) || (arch == "x64" && !l.contains("arm64") && !l.contains("s390x"));
+            let ok_arch =
+                l.contains(arch) || (arch == "x64" && !l.contains("arm64") && !l.contains("s390x"));
             ok_ext && ok_os && ok_arch
         })
         .collect();
     let has_gpu = |l: &str| {
-        ["cuda", "vulkan", "rocm", "hip", "sycl", "opencl", "openvino"]
-            .iter()
-            .any(|k| l.contains(k))
+        [
+            "cuda", "vulkan", "rocm", "hip", "sycl", "opencl", "openvino",
+        ]
+        .iter()
+        .any(|k| l.contains(k))
     };
     let b = backend.to_ascii_lowercase();
     let order: Vec<&str> = match b.as_str() {
@@ -802,8 +886,9 @@ async fn download_asset(client: &reqwest::Client, url: &str, dest: &Path) -> Res
         )));
     }
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| AoryuError::RuntimeUnavailable(format!("não criou pasta de download: {e}")))?;
+        std::fs::create_dir_all(parent).map_err(|e| {
+            AoryuError::RuntimeUnavailable(format!("não criou pasta de download: {e}"))
+        })?;
     }
     let partial = dest.with_extension("part");
     let mut file = tokio::fs::File::create(&partial)
@@ -811,7 +896,8 @@ async fn download_asset(client: &reqwest::Client, url: &str, dest: &Path) -> Res
         .map_err(|e| AoryuError::RuntimeUnavailable(format!("não criou arquivo: {e}")))?;
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| AoryuError::RuntimeUnavailable(format!("erro de rede: {e}")))?;
+        let chunk =
+            chunk.map_err(|e| AoryuError::RuntimeUnavailable(format!("erro de rede: {e}")))?;
         file.write_all(&chunk)
             .await
             .map_err(|e| AoryuError::RuntimeUnavailable(format!("erro ao gravar: {e}")))?;
@@ -828,13 +914,24 @@ async fn download_asset(client: &reqwest::Client, url: &str, dest: &Path) -> Res
 fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
     std::fs::create_dir_all(dest)
         .map_err(|e| AoryuError::RuntimeUnavailable(format!("não criou pasta de extração: {e}")))?;
-    let name = archive.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let name = archive
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
     let ps_quote = |p: &Path| p.display().to_string().replace('\'', "''");
     let is_zip = name.ends_with(".zip");
     let mut attempts: Vec<(&str, Vec<String>)> = Vec::new();
     if is_zip {
         if cfg!(windows) {
-            attempts.push(("tar", vec!["-xf".into(), archive.display().to_string(), "-C".into(), dest.display().to_string()]));
+            attempts.push((
+                "tar",
+                vec![
+                    "-xf".into(),
+                    archive.display().to_string(),
+                    "-C".into(),
+                    dest.display().to_string(),
+                ],
+            ));
             attempts.push((
                 "powershell",
                 vec![
@@ -850,17 +947,47 @@ fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
                 ],
             ));
         } else {
-            attempts.push(("unzip", vec!["-oq".into(), archive.display().to_string(), "-d".into(), dest.display().to_string()]));
-            attempts.push(("python3", vec!["-m".into(), "zipfile".into(), "-e".into(), archive.display().to_string(), dest.display().to_string()]));
+            attempts.push((
+                "unzip",
+                vec![
+                    "-oq".into(),
+                    archive.display().to_string(),
+                    "-d".into(),
+                    dest.display().to_string(),
+                ],
+            ));
+            attempts.push((
+                "python3",
+                vec![
+                    "-m".into(),
+                    "zipfile".into(),
+                    "-e".into(),
+                    archive.display().to_string(),
+                    dest.display().to_string(),
+                ],
+            ));
         }
     } else {
-        attempts.push(("tar", vec!["-xzf".into(), archive.display().to_string(), "-C".into(), dest.display().to_string()]));
+        attempts.push((
+            "tar",
+            vec![
+                "-xzf".into(),
+                archive.display().to_string(),
+                "-C".into(),
+                dest.display().to_string(),
+            ],
+        ));
     }
     let mut last_err = String::new();
     for (cmd, args) in attempts {
         match std::process::Command::new(cmd).args(&args).output() {
             Ok(out) if out.status.success() => return Ok(()),
-            Ok(out) => last_err = format!("{cmd} falhou: {}", String::from_utf8_lossy(&out.stderr).trim()),
+            Ok(out) => {
+                last_err = format!(
+                    "{cmd} falhou: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                )
+            }
             Err(e) => last_err = format!("{cmd} indisponível: {e}"),
         }
     }
@@ -885,7 +1012,10 @@ pub async fn install_llama_cpp(backend: &str) -> Result<PathBuf> {
         if let Some(pick) = choose_llama_asset(&names, backend) {
             if let Some(asset) = rel.assets.iter().find(|a| a.name == pick) {
                 let cudart = choose_cudart_asset(&names, &pick).and_then(|n| {
-                    rel.assets.iter().find(|a| a.name == n).map(|a| a.browser_download_url.clone())
+                    rel.assets
+                        .iter()
+                        .find(|a| a.name == n)
+                        .map(|a| a.browser_download_url.clone())
                 });
                 chosen = Some((
                     asset.name.clone(),
@@ -899,7 +1029,8 @@ pub async fn install_llama_cpp(backend: &str) -> Result<PathBuf> {
     }
     let Some((name, url, size, cudart_url)) = chosen else {
         return Err(AoryuError::RuntimeUnavailable(
-            "nenhum asset do llama.cpp compatível com este sistema/backend no último release".to_string(),
+            "nenhum asset do llama.cpp compatível com este sistema/backend no último release"
+                .to_string(),
         ));
     };
     let engines = aoryu_core::data_dir().join("engines");
@@ -909,7 +1040,11 @@ pub async fn install_llama_cpp(backend: &str) -> Result<PathBuf> {
     let archive = downloads.join(&name);
     download_asset(&client, &url, &archive).await?;
     if !cudart_url.is_empty() {
-        let cudart_name = cudart_url.rsplit('/').next().unwrap_or("cudart.zip").to_string();
+        let cudart_name = cudart_url
+            .rsplit('/')
+            .next()
+            .unwrap_or("cudart.zip")
+            .to_string();
         eprintln!("Baixando runtime CUDA {cudart_name}…");
         let cudart_archive = downloads.join(&cudart_name);
         download_asset(&client, &cudart_url, &cudart_archive).await?;

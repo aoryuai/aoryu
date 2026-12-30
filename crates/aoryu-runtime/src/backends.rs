@@ -1,4 +1,4 @@
-﻿//! Backends de runtime local baseados em APIs públicas documentadas.
+//! Backends de runtime local baseados em APIs públicas documentadas.
 
 use aoryu_core::{AoryuError, ModelInfo, Result};
 use async_trait::async_trait;
@@ -87,7 +87,8 @@ async fn get_json(url: &str) -> Result<Value> {
     if !(200..300).contains(&status) {
         return Err(AoryuError::from_http_status("local", status, &text));
     }
-    serde_json::from_str(&text).map_err(|e| AoryuError::Other(format!("json inválido de {url}: {e}")))
+    serde_json::from_str(&text)
+        .map_err(|e| AoryuError::Other(format!("json inválido de {url}: {e}")))
 }
 
 // ---------------------------------------------------------------------------
@@ -100,7 +101,9 @@ pub struct OllamaBackend {
 
 impl OllamaBackend {
     pub fn new(base: Option<String>) -> Self {
-        Self { base: base.unwrap_or_else(|| RuntimeKind::Ollama.default_base_url()) }
+        Self {
+            base: base.unwrap_or_else(|| RuntimeKind::Ollama.default_base_url()),
+        }
     }
 }
 
@@ -134,10 +137,12 @@ impl LocalBackend for OllamaBackend {
                         let _ = size; // tamanho fica disponível via `models scan` detalhado
                     }
                     if let Some(details) = m.get("details") {
-                        if let Some(param) = details.get("parameter_size").and_then(|x| x.as_str()) {
+                        if let Some(param) = details.get("parameter_size").and_then(|x| x.as_str())
+                        {
                             info.family = Some(param.to_string());
                         }
-                        if let Some(q) = details.get("quantization_level").and_then(|x| x.as_str()) {
+                        if let Some(q) = details.get("quantization_level").and_then(|x| x.as_str())
+                        {
                             info.quantization = Some(q.to_string());
                         }
                     }
@@ -150,7 +155,9 @@ impl LocalBackend for OllamaBackend {
 
     async fn version(&self) -> Result<Option<String>> {
         let v = get_json(&format!("{}/api/version", self.base.trim_end_matches('/'))).await?;
-        Ok(v.get("version").and_then(|x| x.as_str()).map(|s| s.to_string()))
+        Ok(v.get("version")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string()))
     }
 }
 
@@ -166,7 +173,10 @@ pub struct OpenAiLocalBackend {
 
 impl OpenAiLocalBackend {
     pub fn new(kind: RuntimeKind, base: Option<String>) -> Self {
-        Self { kind, base: base.unwrap_or_else(|| kind.default_base_url()) }
+        Self {
+            kind,
+            base: base.unwrap_or_else(|| kind.default_base_url()),
+        }
     }
     fn models_url(&self) -> String {
         let b = self.base.trim_end_matches('/');
@@ -200,7 +210,11 @@ impl LocalBackend for OpenAiLocalBackend {
         if let Some(arr) = v.get("data").and_then(|d| d.as_array()) {
             for m in arr {
                 if let Some(id) = m.get("id").and_then(|x| x.as_str()) {
-                    let mut info = ModelInfo::new(id.to_string(), self.kind.as_str(), format!("provider:{}", self.kind.as_str()));
+                    let mut info = ModelInfo::new(
+                        id.to_string(),
+                        self.kind.as_str(),
+                        format!("provider:{}", self.kind.as_str()),
+                    );
                     info.is_local = true;
                     info.accessible = true;
                     info.confidence = aoryu_core::Confidence::ProviderReported;
@@ -302,7 +316,9 @@ pub async fn detect_all() -> Vec<Box<dyn LocalBackend>> {
 pub fn backend_for(kind: RuntimeKind, base: Option<String>) -> Box<dyn LocalBackend> {
     match kind {
         RuntimeKind::Ollama => Box::new(OllamaBackend::new(base)),
-        RuntimeKind::Aoryu => Box::new(AoryuBackend { base: base.unwrap_or_default() }),
+        RuntimeKind::Aoryu => Box::new(AoryuBackend {
+            base: base.unwrap_or_default(),
+        }),
         _ => Box::new(OpenAiLocalBackend::new(kind, base)),
     }
 }
@@ -320,7 +336,9 @@ mod tests {
 
     #[test]
     fn aoryu_is_honest_about_no_endpoint() {
-        let b = AoryuBackend { base: String::new() };
+        let b = AoryuBackend {
+            base: String::new(),
+        };
         assert_eq!(b.kind(), RuntimeKind::Aoryu);
         // Sem base configurada: URL de modelos continua bem-formada p/ teste.
         assert!(b.models_url().ends_with("/v1/models") || b.models_url().ends_with("models"));
@@ -328,7 +346,9 @@ mod tests {
 
     #[tokio::test]
     async fn aoryu_health_false_when_down() {
-        let b = AoryuBackend { base: "http://127.0.0.1:1".to_string() };
+        let b = AoryuBackend {
+            base: "http://127.0.0.1:1".to_string(),
+        };
         assert!(!b.health().await.unwrap_or(true));
     }
 }

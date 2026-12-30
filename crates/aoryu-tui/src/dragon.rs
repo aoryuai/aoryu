@@ -280,7 +280,12 @@ fn ascii_frames(state: DragonState) -> Vec<Vec<&'static str>> {
 }
 
 /// Frame atual respeitando FPS e movimento reduzido.
-pub fn current_frame(state: DragonState, unicode: bool, tick: u64, reduced_motion: bool) -> Vec<&'static str> {
+pub fn current_frame(
+    state: DragonState,
+    unicode: bool,
+    tick: u64,
+    reduced_motion: bool,
+) -> Vec<&'static str> {
     let all = frames(state, unicode);
     if reduced_motion || all.len() == 1 {
         return all[0].clone();
@@ -290,9 +295,17 @@ pub fn current_frame(state: DragonState, unicode: bool, tick: u64, reduced_motio
 
 /// Detecta suporte a Unicode pelo ambiente (LANG/TERM).
 pub fn unicode_supported() -> bool {
-    let lang = std::env::var("LANG").unwrap_or_default().to_ascii_lowercase();
-    let term = std::env::var("TERM").unwrap_or_default().to_ascii_lowercase();
-    if lang.contains("utf") || term.contains("256") || term.contains("xterm") || term.contains("screen") {
+    let lang = std::env::var("LANG")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let term = std::env::var("TERM")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if lang.contains("utf")
+        || term.contains("256")
+        || term.contains("xterm")
+        || term.contains("screen")
+    {
         return true;
     }
     cfg!(windows) // Windows Terminal suporta Unicode moderno

@@ -34,7 +34,9 @@ pub struct AgentProfile {
     pub memory: crate::memory::AgentMemory,
 }
 
-fn default_true() -> bool { true }
+fn default_true() -> bool {
+    true
+}
 
 impl AgentProfile {
     fn new(id: &str, name: &str, role: &str, prompt: &str, tools: &[&str]) -> Self {
@@ -146,7 +148,9 @@ pub struct AgentRegistry {
 
 impl AgentRegistry {
     pub fn builtin() -> Self {
-        Self { agents: builtin_agents() }
+        Self {
+            agents: builtin_agents(),
+        }
     }
 
     /// Carrega agentes customizados (TOML) de um diretório.
@@ -162,7 +166,8 @@ impl AgentRegistry {
         // Perfis primeiro (arquivos .toml que não são .override.toml).
         for path in paths.iter().filter(|p| {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            p.extension().and_then(|s| s.to_str()) == Some("toml") && !name.ends_with(".override.toml")
+            p.extension().and_then(|s| s.to_str()) == Some("toml")
+                && !name.ends_with(".override.toml")
         }) {
             if let Ok(text) = std::fs::read_to_string(path) {
                 if let Ok(profile) = toml::from_str::<AgentProfile>(&text) {
@@ -178,7 +183,10 @@ impl AgentRegistry {
             #[serde(default)]
             model: String,
         }
-        for path in paths.iter().filter(|p| p.to_string_lossy().ends_with(".override.toml")) {
+        for path in paths
+            .iter()
+            .filter(|p| p.to_string_lossy().ends_with(".override.toml"))
+        {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
             let agent_id = name.trim_end_matches(".override.toml");
             if let Ok(text) = std::fs::read_to_string(path) {

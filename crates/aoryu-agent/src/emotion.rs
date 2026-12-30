@@ -51,7 +51,7 @@ impl Emotion {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentEmotionState {
     pub current: Emotion,
-    pub intensity: f32, // 0.0 a 1.0
+    pub intensity: f32,                       // 0.0 a 1.0
     pub history: Vec<(Emotion, f32, String)>, // (emoção, intensidade, motivo)
 }
 
@@ -71,7 +71,8 @@ impl AgentEmotionState {
     }
 
     pub fn transition(&mut self, new_emotion: Emotion, intensity: f32, reason: &str) {
-        self.history.push((self.current, self.intensity, reason.to_string()));
+        self.history
+            .push((self.current, self.intensity, reason.to_string()));
         self.current = new_emotion;
         self.intensity = intensity.clamp(0.0, 1.0);
         // Limita histórico a 50 entradas

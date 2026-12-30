@@ -1,4 +1,4 @@
-﻿//! `aoryu launch` / `aoryu monitor` / `aoryu status --url`: o fluxo do
+//! `aoryu launch` / `aoryu monitor` / `aoryu status --url`: o fluxo do
 //! terminal do Aoryu (`aoryu launch`, `aoryu monitor`, `aoryu status
 //! --url`) adaptado ao daemon AORYU.
 //!
@@ -19,12 +19,19 @@ fn daemon_base() -> Result<String> {
 }
 
 fn client() -> reqwest::Client {
-    reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).build().unwrap_or_default()
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .unwrap_or_default()
 }
 
 /// GET JSON tolerante: (ok, valor).
 async fn get_json(base: &str, path: &str) -> (bool, Value) {
-    match client().get(format!("{}{path}", base.trim_end_matches('/'))).send().await {
+    match client()
+        .get(format!("{}{path}", base.trim_end_matches('/')))
+        .send()
+        .await
+    {
         Ok(r) if r.status().is_success() => match r.json::<Value>().await {
             Ok(v) => (true, v),
             Err(_) => (false, Value::Null),
@@ -52,7 +59,10 @@ pub async fn cmd_status_url(url: &str, as_json: bool) -> Result<()> {
         std::process::exit(1);
     }
     if as_json {
-        println!("{}", serde_json::to_string_pretty(&status).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&status).unwrap_or_default()
+        );
         return Ok(());
     }
     let (m_ok, metrics) = get_json(base, "/metrics").await;
@@ -68,11 +78,18 @@ pub async fn cmd_status_url(url: &str, as_json: bool) -> Result<()> {
     }
     if m_ok {
         let live = metrics.get("live").cloned().unwrap_or(Value::Null);
-        println!("Estado:   {}", live.get("state").and_then(|x| x.as_str()).unwrap_or("?"));
+        println!(
+            "Estado:   {}",
+            live.get("state").and_then(|x| x.as_str()).unwrap_or("?")
+        );
         if let Some(t) = live.get("tok_s").and_then(|x| x.as_f64()) {
             println!("Veloc.:   {t:.1} tok/s");
         }
-        if let Some(eng) = metrics.get("engine").and_then(|x| x.get("model")).and_then(|x| x.as_str()) {
+        if let Some(eng) = metrics
+            .get("engine")
+            .and_then(|x| x.get("model"))
+            .and_then(|x| x.as_str())
+        {
             println!("Servindo: {eng}");
         }
     }
@@ -99,21 +116,48 @@ async fn resolve_model(requested: &Option<String>) -> Option<(String, String)> {
     let req = requested.clone().filter(|s| !s.trim().is_empty())?;
     let catalog = crate::load_catalog().await;
     if let Some((p, m)) = req.split_once('/') {
-        if catalog.search(&aoryu_providers::catalog::ModelQuery { text: m.to_string(), provider: Some(p.to_string()), ..Default::default() }).first().map(|x| x.canonical_id == req || x.id == m).unwrap_or(false) {
+        if catalog
+            .search(&aoryu_providers::catalog::ModelQuery {
+                text: m.to_string(),
+                provider: Some(p.to_string()),
+                ..Default::default()
+            })
+            .first()
+            .map(|x| x.canonical_id == req || x.id == m)
+            .unwrap_or(false)
+        {
             return Some((p.to_string(), m.to_string()));
         }
         return None;
     }
-    let hits = catalog.search(&aoryu_providers::catalog::ModelQuery { text: req.clone(), ..Default::default() });
-    hits.iter().find(|x| x.id == req || x.canonical_id == req)
+    let hits = catalog.search(&aoryu_providers::catalog::ModelQuery {
+        text: req.clone(),
+        ..Default::default()
+    });
+    hits.iter()
+        .find(|x| x.id == req || x.canonical_id == req)
         .map(|x| (x.provider_id.clone(), x.id.clone()))
 }
 
-fn closest_models(requested: &str, catalog: &aoryu_providers::catalog::ModelCatalog) -> Vec<String> {
-    let mut scored: Vec<(usize, String)> = catalog.all().iter()
+fn closest_models(
+    requested: &str,
+    catalog: &aoryu_providers::catalog::ModelCatalog,
+) -> Vec<String> {
+    let mut scored: Vec<(usize, String)> = catalog
+        .all()
+        .iter()
         .map(|m| {
-            let id = if m.canonical_id.is_empty() { m.id.clone() } else { m.canonical_id.clone() };
-            (crate::connect::closest_name(requested, &[id.as_str()]).map(|_| levenshtein(requested, &id)).unwrap_or(999), id)
+            let id = if m.canonical_id.is_empty() {
+                m.id.clone()
+            } else {
+                m.canonical_id.clone()
+            };
+            (
+                crate::connect::closest_name(requested, &[id.as_str()])
+                    .map(|_| levenshtein(requested, &id))
+                    .unwrap_or(999),
+                id,
+            )
         })
         .filter(|(d, _)| *d < 12)
         .collect();
@@ -170,7 +214,19 @@ pub async fn cmd_launch(opts: LaunchOpts) -> Result<()> {
             None => {
                 let catalog = crate::load_catalog().await;
                 let sug = closest_models(req, &catalog);
-                println!("Modelo '{req}' não está no catálogo.{}{}", if sug.is_empty() { String::new() } else { format!(" Mais próximos: {}.", sug.join(", ")) }, if sug.is_empty() { String::new() } else { " (seguindo com o modelo padrão configurado)".into() });
+                println!(
+                    "Modelo '{req}' não está no catálogo.{}{}",
+                    if sug.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" Mais próximos: {}.", sug.join(", "))
+                    },
+                    if sug.is_empty() {
+                        String::new()
+                    } else {
+                        " (seguindo com o modelo padrão configurado)".into()
+                    }
+                );
             }
         }
     }
@@ -178,7 +234,10 @@ pub async fn cmd_launch(opts: LaunchOpts) -> Result<()> {
     let (p_default, m_default) = if let Some((p, m)) = &chosen {
         (p.clone(), m.clone())
     } else {
-        (cfg.models.default_provider.clone(), cfg.models.default_model.clone())
+        (
+            cfg.models.default_provider.clone(),
+            cfg.models.default_model.clone(),
+        )
     };
 
     if opts.plan {
@@ -186,7 +245,14 @@ pub async fn cmd_launch(opts: LaunchOpts) -> Result<()> {
         println!("  1. daemon em {base} (API + web; se estiver fora do ar: `aoryu daemon start`)");
         println!("  2. web AORYU:      {base}/");
         println!("  3. web do Aoryu:  {base}/aoryu/");
-        println!("  4. modelo:         {p_default}/{m_default}{}", if chosen.is_some() { " (pedido via --model; rode com --yes para gravar como padrão)" } else { " (padrão da config)" });
+        println!(
+            "  4. modelo:         {p_default}/{m_default}{}",
+            if chosen.is_some() {
+                " (pedido via --model; rode com --yes para gravar como padrão)"
+            } else {
+                " (padrão da config)"
+            }
+        );
         println!("  5. ferramentas:    aoryu connect <opencode|codex|claude-code|omp|pi|hermes|openclaw>");
         println!("  6. monitor:        aoryu monitor --url {base}");
         return Ok(());
@@ -219,7 +285,10 @@ pub async fn cmd_launch(opts: LaunchOpts) -> Result<()> {
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
                 let mut up = false;
                 while std::time::Instant::now() < deadline {
-                    if probe(&base).await.0 { up = true; break; }
+                    if probe(&base).await.0 {
+                        up = true;
+                        break;
+                    }
                     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
                 }
                 if !up {
@@ -250,7 +319,9 @@ pub async fn cmd_launch(opts: LaunchOpts) -> Result<()> {
 
 fn open_url(url: &str) {
     #[cfg(windows)]
-    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn();
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -275,39 +346,84 @@ fn render_frame(base: &str, metrics: &Value) -> String {
     let mut s = String::new();
     s.push_str(&format!("AORYU MONITOR   {base}   [{state}]\n"));
     s.push_str(&format!("{}\n", "─".repeat(72)));
-    s.push_str(&format!("Modelo:    {}   Provider: {}\n", eng.get("model").and_then(|x| x.as_str()).unwrap_or("(padrão)"), eng.get("provider").and_then(|x| x.as_str()).unwrap_or("?")));
-    s.push_str(&format!("Velocidade:{} tok/s (última requisição)\n", tok_s.map(|t| format!(" {t:.1}")).unwrap_or_else(|| " —".into())));
-    s.push_str(&format!("Totais:    {} requisições · {} tok entrada · {} tok saída · {} erros\n",
+    s.push_str(&format!(
+        "Modelo:    {}   Provider: {}\n",
+        eng.get("model")
+            .and_then(|x| x.as_str())
+            .unwrap_or("(padrão)"),
+        eng.get("provider").and_then(|x| x.as_str()).unwrap_or("?")
+    ));
+    s.push_str(&format!(
+        "Velocidade:{} tok/s (última requisição)\n",
+        tok_s
+            .map(|t| format!(" {t:.1}"))
+            .unwrap_or_else(|| " —".into())
+    ));
+    s.push_str(&format!(
+        "Totais:    {} requisições · {} tok entrada · {} tok saída · {} erros\n",
         tot.get("requests").and_then(|x| x.as_u64()).unwrap_or(0),
-        tot.get("prompt_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
-        tot.get("completion_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
-        tot.get("errors").and_then(|x| x.as_u64()).unwrap_or(0)));
-    let gpus = hw.get("gpus").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+        tot.get("prompt_tokens")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0),
+        tot.get("completion_tokens")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0),
+        tot.get("errors").and_then(|x| x.as_u64()).unwrap_or(0)
+    ));
+    let gpus = hw
+        .get("gpus")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
     if let Some(g) = gpus.first() {
         let mem_t = g.get("mem_total").and_then(|x| x.as_f64());
         let mem_u = g.get("mem_used").and_then(|x| x.as_f64());
-        s.push_str(&format!("GPU:       {}   VRAM: {}{}\n",
+        s.push_str(&format!(
+            "GPU:       {}   VRAM: {}{}\n",
             g.get("name").and_then(|x| x.as_str()).unwrap_or("?"),
             mem_u.map(gb).unwrap_or_else(|| "?".into()),
-            mem_t.map(|t| format!(" / {}", gb(t))).unwrap_or_default()));
+            mem_t.map(|t| format!(" / {}", gb(t))).unwrap_or_default()
+        ));
     }
-    if let (Some(cpu), Some(ram_t)) = (hw.get("cpu_name").and_then(|x| x.as_str()), hw.get("ram_total").and_then(|x| x.as_f64())) {
-        let ram_u = hw.get("ram_used").and_then(|x| x.as_f64()).map(gb).unwrap_or_else(|| "?".into());
+    if let (Some(cpu), Some(ram_t)) = (
+        hw.get("cpu_name").and_then(|x| x.as_str()),
+        hw.get("ram_total").and_then(|x| x.as_f64()),
+    ) {
+        let ram_u = hw
+            .get("ram_used")
+            .and_then(|x| x.as_f64())
+            .map(gb)
+            .unwrap_or_else(|| "?".into());
         s.push_str(&format!("CPU/RAM:   {cpu}   RAM {ram_u} / {}\n", gb(ram_t)));
     }
     s.push_str(&format!("{}\nÚltimas requisições:\n", "─".repeat(72)));
-    let reqs = metrics.get("requests").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    let reqs = metrics
+        .get("requests")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
     if reqs.is_empty() {
         s.push_str("  (nenhuma ainda — converse na web ou via /v1/chat/completions)\n");
     } else {
         for r in reqs.iter().rev().take(10) {
-            s.push_str(&format!("  {} {:<24} {} {}ms in={} out={} {}\n",
-                r.get("time").and_then(|x| x.as_str()).unwrap_or("").get(11..19).unwrap_or(""),
+            s.push_str(&format!(
+                "  {} {:<24} {} {}ms in={} out={} {}\n",
+                r.get("time")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .get(11..19)
+                    .unwrap_or(""),
                 r.get("endpoint").and_then(|x| x.as_str()).unwrap_or("?"),
                 r.get("model").and_then(|x| x.as_str()).unwrap_or(""),
                 r.get("duration_ms").and_then(|x| x.as_u64()).unwrap_or(0),
-                r.get("prompt_tokens").and_then(|x| x.as_u64()).map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
-                r.get("completion_tokens").and_then(|x| x.as_u64()).map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
+                r.get("prompt_tokens")
+                    .and_then(|x| x.as_u64())
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "—".into()),
+                r.get("completion_tokens")
+                    .and_then(|x| x.as_u64())
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "—".into()),
                 r.get("state").and_then(|x| x.as_str()).unwrap_or(""),
             ));
         }
@@ -315,7 +431,12 @@ fn render_frame(base: &str, metrics: &Value) -> String {
     s
 }
 
-pub async fn cmd_monitor(url: Option<String>, once: bool, as_json: bool, interval_s: Option<u64>) -> Result<()> {
+pub async fn cmd_monitor(
+    url: Option<String>,
+    once: bool,
+    as_json: bool,
+    interval_s: Option<u64>,
+) -> Result<()> {
     let base = match url {
         Some(u) if !u.trim().is_empty() => u.trim_end_matches('/').to_string(),
         _ => daemon_base()?,
@@ -328,7 +449,10 @@ pub async fn cmd_monitor(url: Option<String>, once: bool, as_json: bool, interva
             return Ok(());
         }
         if as_json {
-            println!("{}", serde_json::to_string_pretty(&metrics).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&metrics).unwrap_or_default()
+            );
             return Ok(());
         }
         let frame = render_frame(&base, &metrics);

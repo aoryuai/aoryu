@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub mod safetensors;
+pub mod iq_dequant;
 pub use safetensors::SafetensorsFile;
 
 fn f16_to_f32(bits: u16) -> f32 {
@@ -230,6 +231,135 @@ pub fn dequant_q6_k(block: &[u8]) -> [f32; 256] {
             out[out_off + l + 96] = d * s4 * (q4 - 32) as f32;
         }
     }
+    out
+}
+
+/// TQ1_0 ternary block (ggml block_tq1_0): qs[48] + qh[4] + f16 d = 54 bytes, 256 elements.
+/// Trit unpack identical to ggml dequantize_row_tq1_0: element order is
+/// qs bytes 0..32 x pow3[0..5], then qs 32..48 x pow3[0..5], then qh x pow3[0..4].
+pub fn dequant_tq1_0(block: &[u8]) -> [f32; 256] {
+    assert!(block.len() >= 54, "TQ1_0 block too short");
+    let d = f16_to_f32(u16::from_le_bytes([block[52], block[53]]));
+    let qs = &block[0..48];
+    let qh = &block[48..52];
+    let mut out = [0.0f32; 256];
+    const POW3: [u8; 6] = [1, 3, 9, 27, 81, 243];
+    let mut y = 0usize;
+    // first 32 qs bytes x 5 trits = 160 elements
+    for n in 0..5 {
+        for m in 0..32 {
+            let q = qs[m].wrapping_mul(POW3[n]);
+            let xi = (((q as u16) * 3) >> 8) as i32 - 1;
+            out[y] = xi as f32 * d;
+            y += 1;
+        }
+    }
+    // remaining 16 qs bytes x 5 trits = 80 elements
+    for n in 0..5 {
+        for m in 0..16 {
+            let q = qs[32 + m].wrapping_mul(POW3[n]);
+            let xi = (((q as u16) * 3) >> 8) as i32 - 1;
+            out[y] = xi as f32 * d;
+            y += 1;
+        }
+    }
+    // qh: 4 bytes x 4 trits = 16 elements
+    for n in 0..4 {
+        for j in 0..4 {
+            let q = qh[j].wrapping_mul(POW3[n]);
+            let xi = (((q as u16) * 3) >> 8) as i32 - 1;
+            out[y] = xi as f32 * d;
+            y += 1;
+        }
+    }
+    debug_assert_eq!(y, 256);
+    out
+}
+
+/// Standard GGML Q2_K (block_q2_K): scales[16] + qs[64] + d(f16) + dmin(f16) = 84 bytes, 256 elements.
+/// Unpack identical to ggml dequantize_row_q2_K.
+pub fn dequant_q2_k(block: &[u8]) -> [f32; 256] {
+    assert!(block.len() >= 84, "Q2_K block too short");
+    let scales = &block[0..16];
+    let qs = &block[16..80];
+    let d = f16_to_f32(u16::from_le_bytes([block[80], block[81]]));
+    let dmin = f16_to_f32(u16::from_le_bytes([block[82], block[83]]));
+    let mut out = [0.0f32; 256];
+    let mut is = 0usize;
+    let mut y = 0usize;
+    for n in 0..2 {
+        let mut shift = 0u32;
+        for _j in 0..4 {
+            let sc = scales[is]; is += 1;
+            let dl = d * (sc & 0xF) as f32;
+            let ml = dmin * (sc >> 4) as f32;
+            for l in 0..16 {
+                out[y] = dl * (((qs[n * 32 + l] >> shift) & 3) as f32) - ml;
+                y += 1;
+            }
+            let sc = scales[is]; is += 1;
+            let dl = d * (sc & 0xF) as f32;
+            let ml = dmin * (sc >> 4) as f32;
+            for l in 0..16 {
+                out[y] = dl * (((qs[n * 32 + l + 16] >> shift) & 3) as f32) - ml;
+                y += 1;
+            }
+            shift += 2;
+        }
+    }
+    debug_assert_eq!(y, 256);
+    out
+}
+
+/// Standard GGML Q3_K (block_q3_K): hmask[32] + qs[64] + scales[12] + d(f16) = 110 bytes, 256 elements.
+/// Unpack identical to ggml dequantize_row_q3_K (aux scale shuffle included).
+pub fn dequant_q3_k(block: &[u8]) -> [f32; 256] {
+    assert!(block.len() >= 110, "Q3_K block too short");
+    let hmask = &block[0..32];
+    let qs = &block[32..96];
+    let scales_raw = &block[96..108];
+    let d_all = f16_to_f32(u16::from_le_bytes([block[108], block[109]]));
+    // ggml aux shuffle -> 16 signed scales (value = scale - 32)
+    let mut aux = [0u8; 16];
+    aux[0..12].copy_from_slice(scales_raw);
+    let kmask1: u32 = 0x03030303;
+    let kmask2: u32 = 0x0f0f0f0f;
+    let get_u32 = |a: &[u8; 16], i: usize| u32::from_le_bytes([a[i * 4], a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3]]);
+    let put_u32 = |a: &mut [u8; 16], i: usize, v: u32| a[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    let a0 = get_u32(&aux, 0);
+    let a1 = get_u32(&aux, 1);
+    let a2 = get_u32(&aux, 2);
+    put_u32(&mut aux, 2, ((a0 >> 4) & kmask2) | (((a2 >> 4) & kmask1) << 4));
+    put_u32(&mut aux, 3, ((a1 >> 4) & kmask2) | (((a2 >> 6) & kmask1) << 4));
+    put_u32(&mut aux, 0, (a0 & kmask2) | (((a2 >> 0) & kmask1) << 4));
+    put_u32(&mut aux, 1, (a1 & kmask2) | (((a2 >> 2) & kmask1) << 4));
+    let scales: Vec<i32> = aux.iter().map(|&b| b as i8 as i32).collect();
+    let mut out = [0.0f32; 256];
+    let mut is = 0usize;
+    let mut m: u8 = 1;
+    let mut y = 0usize;
+    for n in 0..2 {
+        let mut shift = 0u32;
+        for _j in 0..4 {
+            let dl = d_all * (scales[is] - 32) as f32; is += 1;
+            for l in 0..16 {
+                let qv = ((qs[n * 32 + l] >> shift) & 3) as i32;
+                let adj = if (hmask[l] & m) != 0 { 0 } else { 4 };
+                out[y] = dl * (qv - adj) as f32;
+                y += 1;
+            }
+            let dl = d_all * (scales[is] - 32) as f32; is += 1;
+            for l in 0..16 {
+                let qv = ((qs[n * 32 + l + 16] >> shift) & 3) as i32;
+                let adj = if (hmask[l + 16] & m) != 0 { 0 } else { 4 };
+                out[y] = dl * (qv - adj) as f32;
+                y += 1;
+            }
+            shift += 2;
+            m <<= 1;
+        }
+    }
+    debug_assert_eq!(y, 256);
     out
 }
 
@@ -797,6 +927,5 @@ mod tests {
         assert!((out[1] - (-8.0)).abs() < 1e-5); // nibble 0 => (0-8)
     }
 }
-
 
 

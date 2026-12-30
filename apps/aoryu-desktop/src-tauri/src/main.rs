@@ -113,6 +113,268 @@ async fn load_config() -> Result<OpenAIConfig, String> {
     }
 }
 
+
+// ======================= Comandos do desktop React =======================
+
+#[derive(Serialize)]
+struct DaemonStatus {
+    base: String,
+    healthy: bool,
+}
+
+#[derive(Serialize)]
+struct ShellResult {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+#[tauri::command]
+async fn daemon_status() -> DaemonStatus {
+    let base = daemon_base();
+    let ok = healthy(&base);
+    DaemonStatus { base, healthy: ok }
+}
+
+#[tauri::command]
+async fn ensure_daemon_cmd() -> bool {
+    let base = daemon_base();
+    ensure_daemon(&base);
+    healthy(&base)
+}
+
+#[tauri::command]
+async fn current_dir_cmd() -> String {
+    std::env::current_dir()
+        .map(|d| d.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn run_shell(command: String, cwd: Option<String>) -> Result<ShellResult, String> {
+    let trimmed = command.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(ShellResult { code: Some(0), stdout: String::new(), stderr: String::new() });
+    }
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", &trimmed]);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.args(["-c", &trimmed]);
+        c
+    };
+    if let Some(dir) = cwd.as_deref().filter(|d| !d.trim().is_empty()) {
+        cmd.current_dir(dir);
+    }
+    cmd.stdin(Stdio::null());
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    let cap = |b: Vec<u8>| {
+        let text = String::from_utf8_lossy(&b).to_string();
+        if text.chars().count() > 60_000 {
+            text.chars().take(60_000).collect::<String>() + "\n…(saída truncada)"
+        } else {
+            text
+        }
+    };
+    Ok(ShellResult {
+        code: out.status.code(),
+        stdout: cap(out.stdout),
+        stderr: cap(out.stderr),
+    })
+}
+
+#[tauri::command]
+async fn list_files() -> Vec<String> {
+    let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let mut out: Vec<String> = Vec::new();
+    fn walk(dir: &std::path::Path, root: &std::path::Path, depth: usize, out: &mut Vec<String>) {
+        if depth > 3 || out.len() >= 400 {
+            return;
+        }
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            if out.len() >= 400 {
+                break;
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.starts_with('.')
+                || matches!(name, "target" | "node_modules" | "dist" | "gen")
+            {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, root, depth + 1, out);
+            } else if let Ok(rel) = path.strip_prefix(root) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    walk(&root, &root, 0, &mut out);
+    out
+}
+
+#[tauri::command]
+async fn read_workspace_file(path: String) -> Result<String, String> {
+    let root = std::env::current_dir().map_err(|e| e.to_string())?;
+    let root_canon = std::fs::canonicalize(&root).unwrap_or(root.clone());
+    let joined = if std::path::Path::new(&path).is_absolute() {
+        std::path::PathBuf::from(&path)
+    } else {
+        root.join(&path)
+    };
+    let canon = std::fs::canonicalize(&joined).map_err(|e| e.to_string())?;
+    if !canon.starts_with(&root_canon) {
+        return Err("caminho fora do workspace".to_string());
+    }
+    let text = std::fs::read_to_string(&canon).map_err(|e| e.to_string())?;
+    Ok(text.chars().take(60_000).collect())
+}
+
+
+// ================= Instalação limpa / primeira execução =================
+// Estilo Claude/OpenCode: o instalador coloca o app + binários na pasta de
+// instalação; na primeira abertura criamos toda a estrutura de configuração
+// do usuário (sem sobrescrever nada em execuções seguintes).
+
+fn aoryu_home() -> std::path::PathBuf {
+    if let Ok(v) = std::env::var("AORYU_CONFIG_DIR") {
+        if !v.trim().is_empty() {
+            return std::path::PathBuf::from(v);
+        }
+    }
+    if let Ok(v) = std::env::var("AORYU_HOME") {
+        if !v.trim().is_empty() {
+            return std::path::PathBuf::from(v);
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.trim().is_empty() {
+                return std::path::PathBuf::from(appdata).join("aoryu");
+            }
+        }
+    }
+    let home = std::env::var("HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    home.join(".config").join("aoryu")
+}
+
+fn exe_dir() -> std::path::PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")))
+}
+
+/// Cria a estrutura completa na primeira execução. Idempotente: nunca
+/// sobrescreve config/credenciais existentes.
+fn first_run_setup() -> (std::path::PathBuf, bool) {
+    let home = aoryu_home();
+    let config_path = home.join("config.toml");
+    let created = !config_path.exists();
+    for sub in [
+        "", "models", "sessions", "logs", "catalog", "skills", "agents",
+        "plugins", "memory", "agent-runs", "workspace",
+    ] {
+        let _ = std::fs::create_dir_all(home.join(sub));
+    }
+    if created {
+        let exe = exe_dir();
+        let bin_aoryu = exe.join(if cfg!(windows) { "aoryu.exe" } else { "aoryu" });
+        let bin_engine = exe.join(if cfg!(windows) { "aoryu-engine-rs.exe" } else { "aoryu-engine-rs" });
+        let bin_gui = exe.join(if cfg!(windows) { "aoryu-gui.exe" } else { "aoryu-gui" });
+        let fmt = |p: &std::path::PathBuf| p.to_string_lossy().replace('\\', "/");
+        let toml = format!(
+            "# AORYU — configuração gerada automaticamente na primeira execução.\n\
+             # Edite à vontade: o app nunca sobrescreve este arquivo.\n\n\
+             [application]\nname = \"AORYU AI\"\nlanguage = \"pt-BR\"\ntheme = \"forest\"\n\n\
+             [interface]\nanimations = true\nreduced_motion = false\nshow_system_monitor = true\nanimation_fps = 12\nshow_sidebar = true\ncompact_mode = false\n\n\
+             [daemon]\nenabled = true\nhost = \"127.0.0.1\"\nport = 8089\n\n\
+             [provider_catalog]\nenabled = true\nrefresh_interval_hours = 24\ncache_enabled = true\nsources = [\"models.dev\", \"openrouter\", \"litellm\"]\n\n\
+             [routing]\ndefault_strategy = \"manual\"\nallow_fallback = true\nrequire_confirmation_for_provider_switch = true\n\n\
+             [routing.rules]\n\n\
+             [agents]\nmax_concurrent = 3\napproval_required = true\n\n\
+             [models]\ndefault_provider = \"custom\"\ndefault_model = \"\"\nauto_unload_previous = true\nresource_profile = \"balanced\"\nlocal_model_dirs = [\"{models_dir}\"]\nthinking = \"default\"\n\n\
+             [security]\nworkspace_restriction = true\nallow_external_network = false\nrequire_approval_for_destructive_tools = true\n\n\
+             [mcp]\nservers = []\n\n\
+             [resources]\nmax_ram_percent = 75\nvram_reserve_mb = 1024\nprompt_cache_ram_mb = 2048\nkv_cache_type = \"q8_0\"\n\n\
+             [desktop]\ninstall_dir = \"{install_dir}\"\naoryu_bin = \"{bin_aoryu}\"\nengine_bin = \"{bin_engine}\"\ngui_bin = \"{bin_gui}\"\n",
+            models_dir = fmt(&home.join("models")),
+            install_dir = fmt(&exe),
+            bin_aoryu = fmt(&bin_aoryu),
+            bin_engine = fmt(&bin_engine),
+            bin_gui = fmt(&bin_gui),
+        );
+        let _ = std::fs::write(&config_path, toml);
+        let marker = home.join("install-info.json");
+        let info = serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "installedAt": chrono_now(),
+            "installDir": exe.to_string_lossy(),
+            "configDir": home.to_string_lossy(),
+            "modelsDir": home.join("models").to_string_lossy(),
+            "binaries": {
+                "aoryu": bin_aoryu.to_string_lossy(),
+                "engine": bin_engine.to_string_lossy(),
+                "gui": bin_gui.to_string_lossy(),
+            }
+        });
+        let _ = std::fs::write(&marker, serde_json::to_string_pretty(&info).unwrap_or_default());
+    }
+    (home, created)
+}
+
+fn chrono_now() -> String {
+    // RFC3339 simples sem depender de chrono neste crate.
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("unix:{secs}")
+}
+
+#[derive(Serialize)]
+struct InstallInfo {
+    home: String,
+    created: bool,
+    config_path: String,
+    models_dir: String,
+    install_dir: String,
+    has_aoryu: bool,
+    has_engine: bool,
+    has_gui: bool,
+    has_desktop: bool,
+}
+
+#[tauri::command]
+async fn install_info() -> InstallInfo {
+    let (home, created) = first_run_setup();
+    let exe = exe_dir();
+    let has = |name: &str| exe.join(name).exists();
+    InstallInfo {
+        home: home.to_string_lossy().to_string(),
+        created,
+        config_path: home.join("config.toml").to_string_lossy().to_string(),
+        models_dir: home.join("models").to_string_lossy().to_string(),
+        install_dir: exe.to_string_lossy().to_string(),
+        has_aoryu: has("aoryu") || has("aoryu.exe"),
+        has_engine: has("aoryu-engine-rs") || has("aoryu-engine-rs.exe"),
+        has_gui: has("aoryu-gui") || has("aoryu-gui.exe"),
+        has_desktop: has("aoryu-desktop") || has("aoryu-desktop.exe"),
+    }
+}
+
 // Auto-start on boot
 #[tauri::command]
 async fn enable_autostart() -> Result<(), String> {
@@ -204,6 +466,26 @@ fn find_aoryu() -> Option<std::path::PathBuf> {
                 let cand = dir.join(name);
                 if cand.exists() {
                     return Some(cand);
+                }
+            }
+        }
+    }
+    // Pasta de instalação registrada no config.toml ([desktop] install_dir).
+    let cfg_path = aoryu_home().join("config.toml");
+    if let Ok(text) = std::fs::read_to_string(&cfg_path) {
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(v) = line.strip_prefix("install_dir") {
+                if let Some(v) = v.split('=').nth(1) {
+                    let dir = v.trim().trim_matches('"').trim_matches('\'');
+                    if !dir.is_empty() {
+                        for name in ["aoryu.exe", "aoryu"] {
+                            let cand = std::path::PathBuf::from(dir).join(name);
+                            if cand.exists() {
+                                return Some(cand);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -370,9 +652,11 @@ fn get_dashboard_widgets() -> Vec<DashboardWidget> {
 }
 
 fn main() {
+    // Instalação limpa: na primeira abertura cria config/pastas do usuário.
+    let _ = first_run_setup();
     let base = daemon_base();
     ensure_daemon(&base);
-    let url = format!("{base}/#/chat");
+    let _url = format!("{base}/#/chat");
     let monitor_url = format!("{base}/#/monitor");
     let config_url = format!("{base}/#/settings");
 
@@ -384,7 +668,14 @@ fn main() {
             save_config,
             load_config,
             enable_autostart,
-            disable_autostart
+            disable_autostart,
+            daemon_status,
+            ensure_daemon_cmd,
+            current_dir_cmd,
+            run_shell,
+            list_files,
+            read_workspace_file,
+            install_info
         ])
         .setup(move |app| {
             // Create system tray
@@ -448,14 +739,11 @@ fn main() {
             let app_handle = app.handle().clone();
             start_mdns_discovery(app_handle.clone());
 
-            // Create main window with dashboard
-            let parsed: tauri::Url = url
-                .parse()
-                .unwrap_or_else(|_| "http://127.0.0.1:8089/aoryu/".parse().unwrap());
-
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed.clone()))
+            // Create main window: frontend React local (Tauri + React).
+            // O React fala com o daemon em 127.0.0.1 via fetch + comandos invoke.
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("AORYU")
-                .inner_size(1320.0, 860.0)
+                .inner_size(1440.0, 900.0)
                 .min_inner_size(900.0, 600.0)
                 .build()?;
 

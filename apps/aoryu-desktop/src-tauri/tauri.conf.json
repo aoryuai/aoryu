@@ -1,10 +1,13 @@
-﻿{
+{
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AORYU",
   "version": "0.1.0",
   "identifier": "ai.aoryu.desktop",
   "build": {
-    "frontendDist": "../empty-dist"
+    "frontendDist": "../../../web/dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm --prefix ../../../web run dev",
+    "beforeBuildCommand": "npm --prefix ../../../web run build"
   },
   "app": {
     "withGlobalTauri": false,
@@ -15,13 +18,24 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "appimage", "deb", "dmg"],
+    "targets": [
+      "nsis",
+      "appimage",
+      "deb",
+      "dmg"
+    ],
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"
     ],
     "category": "DeveloperTool",
     "shortDescription": "AORYU — Blue Dragon Engine: chat, agentes e APIs locais numa janela.",
-    "longDescription": "Shell desktop do AORYU (inspirado no shell Tauri do Aoryu, MIT): sobe o daemon local se necessário e abre a interface web do AORYU, incluindo a web clássica estilo Aoryu em /aoryu/, APIs OpenAI/Anthropic-compatíveis e monitor."
+    "longDescription": "Desktop AORYU em Tauri + React (estilo OpenCode Desktop): sidebar de sessões persistentes, chat central com streaming real do daemon local, terminal lateral com shell do sistema, tray, monitor e configuração via daemon.",
+    "externalBin": [
+      "../../../dist-bin/aoryu",
+      "../../../dist-bin/aoryu-engine-rs",
+      "../../../dist-bin/aoryu-gui"
+    ],
+    "resources": []
   }
 }

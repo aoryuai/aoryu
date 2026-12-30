@@ -45,7 +45,10 @@ pub struct DeviceReport {
 
 fn system32_dll_exists(name: &str) -> bool {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-    std::path::Path::new(&root).join("System32").join(name).exists()
+    std::path::Path::new(&root)
+        .join("System32")
+        .join(name)
+        .exists()
 }
 
 pub fn detect_device_report() -> DeviceReport {

@@ -82,13 +82,17 @@ pub struct PluginPermissions {
 pub const PLUGIN_KINDS: &[&str] = &["provider", "model", "tool", "agent", "interface"];
 
 fn valid_id(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn valid_version(s: &str) -> bool {
     let core = s.split('-').next().unwrap_or(s);
     core.split('.').count() >= 2
-        && core.split('.').all(|p| !p.is_empty() && p.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        && core
+            .split('.')
+            .all(|p| !p.is_empty() && p.chars().next().is_some_and(|c| c.is_ascii_digit()))
 }
 
 impl PluginManifest {
@@ -137,7 +141,8 @@ impl PluginManifest {
         // Consistência profissional manifesto ↔ execução declarada.
         if self.permissions.process_execution && m.entrypoint.trim().is_empty() {
             return Err(AoryuError::BadRequest(
-                "permissions.process_execution=true exige plugin.entrypoint (processo isolado)".into(),
+                "permissions.process_execution=true exige plugin.entrypoint (processo isolado)"
+                    .into(),
             ));
         }
         if !self.permissions.process_execution && !m.entrypoint.trim().is_empty() {
@@ -148,7 +153,8 @@ impl PluginManifest {
         if m.kind == "provider" {
             if m.provider_id.trim().is_empty() {
                 return Err(AoryuError::BadRequest(
-                    "plugin.provider_id obrigatório para kind=provider (provedor do registry)".into(),
+                    "plugin.provider_id obrigatório para kind=provider (provedor do registry)"
+                        .into(),
                 ));
             }
             if !self.permissions.network {
@@ -172,8 +178,9 @@ impl PluginManifest {
 
     pub fn load_from(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)?;
-        let manifest: PluginManifest = toml::from_str(&text)
-            .map_err(|e| AoryuError::Config(format!("{}: manifesto inválido: {e}", path.display())))?;
+        let manifest: PluginManifest = toml::from_str(&text).map_err(|e| {
+            AoryuError::Config(format!("{}: manifesto inválido: {e}", path.display()))
+        })?;
         manifest.validate()?;
         Ok(manifest)
     }
@@ -203,7 +210,9 @@ pub fn plugin_dirs() -> Vec<PathBuf> {
 }
 
 fn collect_toml_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     paths.sort();
     for path in paths {
@@ -249,7 +258,7 @@ pub fn list_manifests() -> Vec<(PathBuf, PluginManifest)> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredPlugin {
     pub name: String,
-    pub kind: String,   // claude-plugin | opencode-plugin | opencode-config
+    pub kind: String, // claude-plugin | opencode-plugin | opencode-config
     pub path: PathBuf,
     pub description: String,
 }
@@ -257,51 +266,113 @@ pub struct DiscoveredPlugin {
 fn read_json_name_desc(path: &Path) -> (String, String) {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
-    let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let desc = v.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let name = v
+        .get("name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let desc = v
+        .get("description")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     (name, desc)
 }
 
-fn push_discovered(out: &mut Vec<DiscoveredPlugin>, name: String, kind: &str, path: PathBuf, description: String) {
-    if name.trim().is_empty() { return; }
+fn push_discovered(
+    out: &mut Vec<DiscoveredPlugin>,
+    name: String,
+    kind: &str,
+    path: PathBuf,
+    description: String,
+) {
+    if name.trim().is_empty() {
+        return;
+    }
     let key = std::fs::canonicalize(&path).unwrap_or(path.clone());
-    if out.iter().any(|p| std::fs::canonicalize(&p.path).unwrap_or(p.path.clone()) == key) { return; }
-    out.push(DiscoveredPlugin { name, kind: kind.to_string(), path, description });
+    if out
+        .iter()
+        .any(|p| std::fs::canonicalize(&p.path).unwrap_or(p.path.clone()) == key)
+    {
+        return;
+    }
+    out.push(DiscoveredPlugin {
+        name,
+        kind: kind.to_string(),
+        path,
+        description,
+    });
 }
 
 fn scan_claude_plugin_dir(dir: &Path, out: &mut Vec<DiscoveredPlugin>) {
-    if !dir.is_dir() { return; }
+    if !dir.is_dir() {
+        return;
+    }
     // direct plugin.json / .claude-plugin/plugin.json
-    let candidates = [dir.join(".claude-plugin").join("plugin.json"), dir.join("plugin.json")];
+    let candidates = [
+        dir.join(".claude-plugin").join("plugin.json"),
+        dir.join("plugin.json"),
+    ];
     for c in candidates {
         if c.is_file() {
             let (name, desc) = read_json_name_desc(&c);
-            let name = if name.is_empty() { dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() } else { name };
+            let name = if name.is_empty() {
+                dir.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            } else {
+                name
+            };
             push_discovered(out, name, "claude-plugin", dir.to_path_buf(), desc);
             return;
         }
     }
     // scan children (marketplaces/plugins/*)
-    let Ok(entries) = std::fs::read_dir(dir) else { return; };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let p = e.path();
-        if p.is_dir() { scan_claude_plugin_dir(&p, out); }
+        if p.is_dir() {
+            scan_claude_plugin_dir(&p, out);
+        }
     }
 }
 
 fn scan_opencode_plugins_dir(dir: &Path, out: &mut Vec<DiscoveredPlugin>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return; };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let p = e.path();
-        let name = p.file_stem().or_else(|| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if name.is_empty() { continue; }
+        let name = p
+            .file_stem()
+            .or_else(|| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
         if p.is_dir() {
             // package.json name
             let pkg = p.join("package.json");
-            let (n, desc) = if pkg.is_file() { read_json_name_desc(&pkg) } else { (String::new(), String::new()) };
-            push_discovered(out, if n.is_empty() { name } else { n }, "opencode-plugin", p, desc);
+            let (n, desc) = if pkg.is_file() {
+                read_json_name_desc(&pkg)
+            } else {
+                (String::new(), String::new())
+            };
+            push_discovered(
+                out,
+                if n.is_empty() { name } else { n },
+                "opencode-plugin",
+                p,
+                desc,
+            );
         } else if p.is_file() {
-            let ext = p.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let ext = p
+                .extension()
+                .map(|x| x.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
             if matches!(ext.as_str(), "js" | "ts" | "mjs" | "cjs") {
                 push_discovered(out, name, "opencode-plugin", p, String::new());
             }
@@ -312,7 +383,9 @@ fn scan_opencode_plugins_dir(dir: &Path, out: &mut Vec<DiscoveredPlugin>) {
 /// Descobre plugins em formatos OpenCode/Claude (somente listagem/compat).
 pub fn discover_external_plugins() -> Vec<DiscoveredPlugin> {
     let mut out: Vec<DiscoveredPlugin> = Vec::new();
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
     // Claude
@@ -323,30 +396,57 @@ pub fn discover_external_plugins() -> Vec<DiscoveredPlugin> {
 
     // OpenCode
     if let Some(home) = &home {
-        scan_opencode_plugins_dir(&home.join(".config").join("opencode").join("plugins"), &mut out);
-        scan_opencode_plugins_dir(&home.join(".config").join("opencode").join("node_modules"), &mut out);
+        scan_opencode_plugins_dir(
+            &home.join(".config").join("opencode").join("plugins"),
+            &mut out,
+        );
+        scan_opencode_plugins_dir(
+            &home.join(".config").join("opencode").join("node_modules"),
+            &mut out,
+        );
     }
     scan_opencode_plugins_dir(&cwd.join(".opencode").join("plugins"), &mut out);
 
     // opencode.json plugin entries (names only)
-    for cfg in [cwd.join("opencode.json"), cwd.join(".opencode").join("opencode.json"), home.clone().unwrap_or_default().join(".config").join("opencode").join("opencode.json")] {
-        if !cfg.is_file() { continue; }
+    for cfg in [
+        cwd.join("opencode.json"),
+        cwd.join(".opencode").join("opencode.json"),
+        home.clone()
+            .unwrap_or_default()
+            .join(".config")
+            .join("opencode")
+            .join("opencode.json"),
+    ] {
+        if !cfg.is_file() {
+            continue;
+        }
         let text = std::fs::read_to_string(&cfg).unwrap_or_default();
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
             if let Some(arr) = v.get("plugin").and_then(|x| x.as_array()) {
                 for item in arr {
                     if let Some(name) = item.as_str() {
-                        push_discovered(&mut out, name.to_string(), "opencode-config", cfg.clone(), "declarado em opencode.json".into());
+                        push_discovered(
+                            &mut out,
+                            name.to_string(),
+                            "opencode-config",
+                            cfg.clone(),
+                            "declarado em opencode.json".into(),
+                        );
                     }
                 }
             }
         }
     }
 
-    out.sort_by(|a,b| a.kind.cmp(&b.kind).then(a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())));
+    out.sort_by(|a, b| {
+        a.kind.cmp(&b.kind).then(
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase()),
+        )
+    });
     out
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -360,11 +460,22 @@ mod tests {
                 version: "1.0.0".into(),
                 kind: kind.into(),
                 description: String::new(),
-                provider_id: if kind == "provider" { "openai".into() } else { String::new() },
-                entrypoint: if kind == "tool" { "meu-plugin-bin".into() } else { String::new() },
+                provider_id: if kind == "provider" {
+                    "openai".into()
+                } else {
+                    String::new()
+                },
+                entrypoint: if kind == "tool" {
+                    "meu-plugin-bin".into()
+                } else {
+                    String::new()
+                },
                 ..Default::default()
             },
-            capabilities: PluginCapabilities { chat: true, ..Default::default() },
+            capabilities: PluginCapabilities {
+                chat: true,
+                ..Default::default()
+            },
             permissions: PluginPermissions {
                 network: kind == "provider",
                 process_execution: kind == "tool",
@@ -443,7 +554,8 @@ process_execution = false
     }
 
     fn temp_root(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("aoryu-plugins-test-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("aoryu-plugins-test-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("provider")).unwrap();
         dir
@@ -460,7 +572,11 @@ process_execution = false
         .unwrap();
         std::fs::write(root.join("broken.toml"), "isto nao e toml [[[[").unwrap();
         let found = list_manifests_in(&root);
-        assert_eq!(found.len(), 1, "somente o manifesto aninhado válido: {found:?}");
+        assert_eq!(
+            found.len(),
+            1,
+            "somente o manifesto aninhado válido: {found:?}"
+        );
         assert_eq!(found[0].1.plugin.id, "p-openai");
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -6,21 +6,21 @@
 //! - Segurança: workspace sandbox, aprovação para ações destrutivas,
 //!   proteção contra path traversal e command injection.
 
+pub mod agent_office;
 pub mod agents;
+pub mod autonomous;
+pub mod emotion;
 pub mod r#loop;
 pub mod mcp;
-pub mod orchestrator;
-pub mod tools;
-pub mod emotion;
 pub mod memory;
+pub mod orchestrator;
 pub mod run;
-pub mod autonomous;
-pub mod agent_office;
+pub mod tools;
 
-pub use agents::{AgentProfile, AgentRegistry, builtin_agents};
-pub use r#loop::{run_agent_loop, AgentMode, AgentRunResult, ChatExecutor};
+pub use agents::{builtin_agents, AgentProfile, AgentRegistry};
+pub use emotion::{AgentEmotionState, Emotion};
+pub use memory::{AgentMemory, MemoryEntry, MemoryHub, MemoryKind};
 pub use orchestrator::{Orchestrator, TaskPlan};
-pub use tools::{ToolEngine, ToolResult, ToolContext};
-pub use emotion::{Emotion, AgentEmotionState};
-pub use memory::{AgentMemory, MemoryHub, MemoryEntry, MemoryKind};
+pub use r#loop::{run_agent_loop, AgentMode, AgentRunResult, ChatExecutor};
 pub use run::{AgentRunRecord, AgentRunStatus, RunRegistry};
+pub use tools::{ToolContext, ToolEngine, ToolResult};

@@ -1,4 +1,4 @@
-﻿use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use crate::{AoryuError, Result};
@@ -89,7 +89,9 @@ pub fn save(name: &str, steps: Vec<String>, description: Option<String>) -> Resu
     let ts = now();
     let wf = if let Some(existing) = items.iter_mut().find(|w| w.name == name) {
         existing.steps = steps;
-        if let Some(d) = description { existing.description = d; }
+        if let Some(d) = description {
+            existing.description = d;
+        }
         existing.updated_at = ts;
         existing.clone()
     } else {
@@ -115,7 +117,9 @@ pub fn delete(name: &str) -> Result<()> {
     let _ = save_all_backup(&items);
     items.retain(|w| w.name != name);
     if items.len() == before {
-        return Err(AoryuError::Other(format!("Workflow nao encontrado: {name}")));
+        return Err(AoryuError::Other(format!(
+            "Workflow nao encontrado: {name}"
+        )));
     }
     save_all(&items)
 }
@@ -138,7 +142,9 @@ fn save_all_backup(items: &[Workflow]) -> Result<()> {
 pub fn undo_delete() -> Result<usize> {
     let path = backup_path();
     if !path.exists() {
-        return Err(AoryuError::Other("Nenhum backup de workflows para desfazer.".into()));
+        return Err(AoryuError::Other(
+            "Nenhum backup de workflows para desfazer.".into(),
+        ));
     }
     let text = std::fs::read_to_string(&path)?;
     let items: Vec<Workflow> = serde_json::from_str(&text)

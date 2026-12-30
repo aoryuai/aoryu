@@ -73,7 +73,12 @@ impl CredentialManager {
         } else {
             "protected-file".to_string()
         };
-        Ok(Self { meta, meta_path, backend, secrets_cache: HashMap::new() })
+        Ok(Self {
+            meta,
+            meta_path,
+            backend,
+            secrets_cache: HashMap::new(),
+        })
     }
 
     fn save_meta(&self) -> Result<()> {
@@ -83,7 +88,15 @@ impl CredentialManager {
     }
 
     /// Registra uma conta. `secret` é armazenado no backend protegido.
-    pub fn add(&mut self, provider_id: &str, account_name: &str, instance_id: &str, auth_method: &str, secret: Option<&str>, env_var: Option<&str>) -> Result<CredentialEntry> {
+    pub fn add(
+        &mut self,
+        provider_id: &str,
+        account_name: &str,
+        instance_id: &str,
+        auth_method: &str,
+        secret: Option<&str>,
+        env_var: Option<&str>,
+    ) -> Result<CredentialEntry> {
         let credential_ref = format!("credential:{instance_id}");
         let now = chrono::Utc::now().to_rfc3339();
         let fingerprint = secret.map(|s| {
@@ -105,9 +118,12 @@ impl CredentialManager {
         };
         if let Some(sec) = secret {
             self.store_secret(&credential_ref, sec)?;
-            self.secrets_cache.insert(credential_ref.clone(), sec.to_string());
+            self.secrets_cache
+                .insert(credential_ref.clone(), sec.to_string());
         }
-        self.meta.entries.insert(credential_ref.clone(), entry.clone());
+        self.meta
+            .entries
+            .insert(credential_ref.clone(), entry.clone());
         self.save_meta()?;
         Ok(entry)
     }
@@ -121,7 +137,11 @@ impl CredentialManager {
     }
 
     pub fn list_for_provider(&self, provider_id: &str) -> Vec<&CredentialEntry> {
-        self.meta.entries.values().filter(|e| e.provider_id == provider_id).collect()
+        self.meta
+            .entries
+            .values()
+            .filter(|e| e.provider_id == provider_id)
+            .collect()
     }
 
     /// Recupera o segredo (uso interno dos adaptadores). Nunca logar o retorno.
@@ -142,7 +162,8 @@ impl CredentialManager {
         }
         let secret = self.load_secret(credential_ref)?;
         if let Some(s) = &secret {
-            self.secrets_cache.insert(credential_ref.to_string(), s.clone());
+            self.secrets_cache
+                .insert(credential_ref.to_string(), s.clone());
         }
         Ok(secret)
     }
@@ -175,15 +196,17 @@ impl CredentialManager {
         // Fallback: arquivo com permissão restrita. No Windows com backend
         // "dpapi-file", o valor gravado é a cifra DPAPI (base64), nunca o claro.
         let stored_value = if self.backend == "dpapi-file" {
-            let cipher = dpapi_encrypt(secret)
-                .map_err(|e| AoryuError::other(format!("DPAPI indisponível para gravar o segredo: {e}")))?;
+            let cipher = dpapi_encrypt(secret).map_err(|e| {
+                AoryuError::other(format!("DPAPI indisponível para gravar o segredo: {e}"))
+            })?;
             format!("{DPAPI_PREFIX}{cipher}")
         } else {
             secret.to_string()
         };
         let path = self.secrets_file();
         let mut map: HashMap<String, String> = if path.exists() {
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_default()).unwrap_or_default()
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_default())
+                .unwrap_or_default()
         } else {
             HashMap::new()
         };
@@ -210,7 +233,9 @@ impl CredentialManager {
                 let cipher = &v[DPAPI_PREFIX.len()..];
                 match dpapi_decrypt(cipher) {
                     Ok(plain) => Ok(Some(plain)),
-                    Err(e) => Err(AoryuError::other(format!("DPAPI: falha ao decifrar o segredo: {e}"))),
+                    Err(e) => Err(AoryuError::other(format!(
+                        "DPAPI: falha ao decifrar o segredo: {e}"
+                    ))),
                 }
             }
             // Valores legados em claro (anteriores ao backend DPAPI) seguem legíveis.
@@ -225,7 +250,8 @@ impl CredentialManager {
         let path = self.secrets_file();
         if path.exists() {
             let mut map: HashMap<String, String> =
-                serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_default()).unwrap_or_default();
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_default())
+                    .unwrap_or_default();
             map.remove(credential_ref);
             let text = serde_json::to_string(&map).map_err(|e| AoryuError::Json(e))?;
             write_restricted(&path, &text)?;
@@ -260,11 +286,11 @@ fn dpapi_backend_preferred() -> bool {
 
 fn dpapi_available() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OK.get_or_init(|| {
-        match dpapi_encrypt("aoryu-dpapi-probe") {
-            Ok(cipher) => dpapi_decrypt(&cipher).map(|p| p == "aoryu-dpapi-probe").unwrap_or(false),
-            Err(_) => false,
-        }
+    *OK.get_or_init(|| match dpapi_encrypt("aoryu-dpapi-probe") {
+        Ok(cipher) => dpapi_decrypt(&cipher)
+            .map(|p| p == "aoryu-dpapi-probe")
+            .unwrap_or(false),
+        Err(_) => false,
     })
 }
 
@@ -337,15 +363,35 @@ fn keyring_set(account: &str, secret: &str) -> std::result::Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let st = std::process::Command::new("security")
-            .args(["add-generic-password", "-a", account, "-s", SERVICE, "-w", secret, "-U"])
+            .args([
+                "add-generic-password",
+                "-a",
+                account,
+                "-s",
+                SERVICE,
+                "-w",
+                secret,
+                "-U",
+            ])
             .status()
             .map_err(|e| e.to_string())?;
-        if st.success() { Ok(()) } else { Err("security add failed".to_string()) }
+        if st.success() {
+            Ok(())
+        } else {
+            Err("security add failed".to_string())
+        }
     }
     #[cfg(target_os = "linux")]
     {
         let st = std::process::Command::new("secret-tool")
-            .args(["store", "--label=AORYU", "service", SERVICE, "account", account])
+            .args([
+                "store",
+                "--label=AORYU",
+                "service",
+                SERVICE,
+                "account",
+                account,
+            ])
             .stdin(std::process::Stdio::piped())
             .spawn()
             .and_then(|mut child| {
@@ -356,7 +402,11 @@ fn keyring_set(account: &str, secret: &str) -> std::result::Result<(), String> {
                 child.wait()
             })
             .map_err(|e| e.to_string())?;
-        if st.success() { Ok(()) } else { Err("secret-tool store failed".to_string()) }
+        if st.success() {
+            Ok(())
+        } else {
+            Err("secret-tool store failed".to_string())
+        }
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
@@ -373,7 +423,9 @@ fn keyring_get(account: &str) -> std::result::Result<Option<String>, String> {
             .output()
             .map_err(|e| e.to_string())?;
         if out.status.success() {
-            Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()))
+            Ok(Some(
+                String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            ))
         } else {
             Ok(None)
         }
@@ -385,7 +437,9 @@ fn keyring_get(account: &str) -> std::result::Result<Option<String>, String> {
             .output()
             .map_err(|e| e.to_string())?;
         if out.status.success() {
-            Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()))
+            Ok(Some(
+                String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            ))
         } else {
             Ok(None)
         }
@@ -404,7 +458,11 @@ fn keyring_delete(account: &str) -> std::result::Result<(), String> {
             .args(["delete-generic-password", "-a", account, "-s", SERVICE])
             .status()
             .map_err(|e| e.to_string())?;
-        if st.success() { Ok(()) } else { Err("delete failed".to_string()) }
+        if st.success() {
+            Ok(())
+        } else {
+            Err("delete failed".to_string())
+        }
     }
     #[cfg(target_os = "linux")]
     {
@@ -412,7 +470,11 @@ fn keyring_delete(account: &str) -> std::result::Result<(), String> {
             .args(["clear", "service", SERVICE, "account", account])
             .status()
             .map_err(|e| e.to_string())?;
-        if st.success() { Ok(()) } else { Err("clear failed".to_string()) }
+        if st.success() {
+            Ok(())
+        } else {
+            Err("clear failed".to_string())
+        }
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
@@ -442,8 +504,12 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn dpapi_roundtrip_hides_plaintext() {
-        let cipher = dpapi_encrypt("sk-test-secret-123").expect("DPAPI encrypt deve funcionar no Windows");
-        assert!(!cipher.contains("sk-test-secret-123"), "cifra vazou o claro");
+        let cipher =
+            dpapi_encrypt("sk-test-secret-123").expect("DPAPI encrypt deve funcionar no Windows");
+        assert!(
+            !cipher.contains("sk-test-secret-123"),
+            "cifra vazou o claro"
+        );
         let plain = dpapi_decrypt(&cipher).expect("DPAPI decrypt deve funcionar");
         assert_eq!(plain, "sk-test-secret-123");
         assert!(dpapi_available());

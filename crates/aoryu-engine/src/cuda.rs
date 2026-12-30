@@ -68,14 +68,18 @@ mod imp {
             wide.push(0);
             let lib = unsafe { LoadLibraryW(wide.as_ptr()) };
             if lib.is_null() {
-                return Err(AoryuError::other("nvcuda.dll não encontrado (driver NVIDIA ausente)"));
+                return Err(AoryuError::other(
+                    "nvcuda.dll não encontrado (driver NVIDIA ausente)",
+                ));
             }
             unsafe fn sym<T: Copy>(lib: *mut c_void, name: &str) -> Result<T> {
                 let mut c = name.as_bytes().to_vec();
                 c.push(0);
                 let p = GetProcAddress(lib, c.as_ptr());
                 if p.is_null() {
-                    return Err(AoryuError::other(format!("CUDA: símbolo '{name}' ausente em nvcuda.dll")));
+                    return Err(AoryuError::other(format!(
+                        "CUDA: símbolo '{name}' ausente em nvcuda.dll"
+                    )));
                 }
                 Ok(std::mem::transmute_copy::<*mut c_void, T>(&p))
             }
@@ -83,23 +87,49 @@ mod imp {
                 if r == CUDA_SUCCESS {
                     Ok(())
                 } else {
-                    Err(AoryuError::other(format!("CUDA: {what} falhou (código {r})")))
+                    Err(AoryuError::other(format!(
+                        "CUDA: {what} falhou (código {r})"
+                    )))
                 }
             }
             let r = (|| -> Result<Self> {
                 unsafe {
                     let cu_init: unsafe extern "system" fn(u32) -> CuResult = sym(lib, "cuInit")?;
                     ck(cu_init(0), "cuInit")?;
-                    let cu_device_get: unsafe extern "system" fn(*mut i32, i32) -> CuResult = sym(lib, "cuDeviceGet")?;
-                    let cu_device_get_name: unsafe extern "system" fn(*mut u8, i32, i32) -> CuResult = sym(lib, "cuDeviceGetName")?;
-                    let cu_device_total_mem: unsafe extern "system" fn(*mut usize, i32) -> CuResult = sym(lib, "cuDeviceTotalMem_v2")?;
-                    let cu_ctx_create: unsafe extern "system" fn(*mut *mut c_void, u32, i32) -> CuResult = sym(lib, "cuCtxCreate_v2")?;
-                    let cu_module_load_data: unsafe extern "system" fn(*mut *mut c_void, *const c_void) -> CuResult = sym(lib, "cuModuleLoadData")?;
-                    let cu_module_get_function: unsafe extern "system" fn(*mut *mut c_void, *mut c_void, *const u8) -> CuResult =
-                        sym(lib, "cuModuleGetFunction")?;
+                    let cu_device_get: unsafe extern "system" fn(*mut i32, i32) -> CuResult =
+                        sym(lib, "cuDeviceGet")?;
+                    let cu_device_get_name: unsafe extern "system" fn(
+                        *mut u8,
+                        i32,
+                        i32,
+                    )
+                        -> CuResult = sym(lib, "cuDeviceGetName")?;
+                    let cu_device_total_mem: unsafe extern "system" fn(
+                        *mut usize,
+                        i32,
+                    )
+                        -> CuResult = sym(lib, "cuDeviceTotalMem_v2")?;
+                    let cu_ctx_create: unsafe extern "system" fn(
+                        *mut *mut c_void,
+                        u32,
+                        i32,
+                    ) -> CuResult = sym(lib, "cuCtxCreate_v2")?;
+                    let cu_module_load_data: unsafe extern "system" fn(
+                        *mut *mut c_void,
+                        *const c_void,
+                    )
+                        -> CuResult = sym(lib, "cuModuleLoadData")?;
+                    let cu_module_get_function: unsafe extern "system" fn(
+                        *mut *mut c_void,
+                        *mut c_void,
+                        *const u8,
+                    )
+                        -> CuResult = sym(lib, "cuModuleGetFunction")?;
                     let cu_ctx_set_current = sym(lib, "cuCtxSetCurrent")?;
-                    let cu_mem_alloc: unsafe extern "system" fn(*mut u64, usize) -> CuResult = sym(lib, "cuMemAlloc_v2")?;
-                    let cu_mem_free: unsafe extern "system" fn(u64) -> CuResult = sym(lib, "cuMemFree_v2")?;
+                    let cu_mem_alloc: unsafe extern "system" fn(*mut u64, usize) -> CuResult =
+                        sym(lib, "cuMemAlloc_v2")?;
+                    let cu_mem_free: unsafe extern "system" fn(u64) -> CuResult =
+                        sym(lib, "cuMemFree_v2")?;
                     let cu_memcpy_htod = sym(lib, "cuMemcpyHtoD_v2")?;
                     let cu_memcpy_dtoh = sym(lib, "cuMemcpyDtoH_v2")?;
                     let cu_launch_kernel = sym(lib, "cuLaunchKernel")?;
@@ -111,7 +141,9 @@ mod imp {
                     ck(cu_device_get(&mut dev, 0), "cuDeviceGet (nenhuma GPU CUDA)")?;
                     let mut name_buf = [0u8; 128];
                     let _ = cu_device_get_name(name_buf.as_mut_ptr(), 128, dev);
-                    let device_name = String::from_utf8_lossy(&name_buf).trim_end_matches('\0').to_string();
+                    let device_name = String::from_utf8_lossy(&name_buf)
+                        .trim_end_matches('\0')
+                        .to_string();
                     let mut total: usize = 0;
                     let _ = cu_device_total_mem(&mut total, dev);
                     let mut ctx: *mut c_void = std::ptr::null_mut();
@@ -119,9 +151,15 @@ mod imp {
                     let mut ptx_bytes = PTX.as_bytes().to_vec();
                     ptx_bytes.push(0);
                     let mut module: *mut c_void = std::ptr::null_mut();
-                    ck(cu_module_load_data(&mut module, ptx_bytes.as_ptr() as *const c_void), "cuModuleLoadData (PTX)")?;
+                    ck(
+                        cu_module_load_data(&mut module, ptx_bytes.as_ptr() as *const c_void),
+                        "cuModuleLoadData (PTX)",
+                    )?;
                     let mut func: *mut c_void = std::ptr::null_mut();
-                    ck(cu_module_get_function(&mut func, module, b"matvec\0".as_ptr()), "cuModuleGetFunction")?;
+                    ck(
+                        cu_module_get_function(&mut func, module, b"matvec\0".as_ptr()),
+                        "cuModuleGetFunction",
+                    )?;
                     let mut x_buf: u64 = 0;
                     let mut y_buf: u64 = 0;
                     ck(cu_mem_alloc(&mut x_buf, x_cap.max(16) * 4), "cuMemAlloc(x)")?;
@@ -156,7 +194,14 @@ mod imp {
             r
         }
 
-        pub fn upload(&mut self, name: &str, ty_code: i32, rows: usize, cols: usize, data: &[u8]) -> Result<()> {
+        pub fn upload(
+            &mut self,
+            name: &str,
+            ty_code: i32,
+            rows: usize,
+            cols: usize,
+            data: &[u8],
+        ) -> Result<()> {
             let mut ptr: u64 = 0;
             unsafe {
                 if (self.cu_ctx_set_current)(self.ctx) != CUDA_SUCCESS {
@@ -164,17 +209,28 @@ mod imp {
                 }
                 let rc = (self.cu_mem_alloc)(&mut ptr, data.len());
                 if rc != CUDA_SUCCESS {
-                    return Err(AoryuError::other(format!("CUDA: cuMemAlloc({} bytes) falhou ({rc})", data.len())));
+                    return Err(AoryuError::other(format!(
+                        "CUDA: cuMemAlloc({} bytes) falhou ({rc})",
+                        data.len()
+                    )));
                 }
                 let rc = (self.cu_memcpy_htod)(ptr, data.as_ptr() as *const c_void, data.len());
                 if rc != CUDA_SUCCESS {
                     let _ = (self.cu_mem_free)(ptr);
-                    return Err(AoryuError::other(format!("CUDA: cuMemcpyHtoD falhou ({rc})")));
+                    return Err(AoryuError::other(format!(
+                        "CUDA: cuMemcpyHtoD falhou ({rc})"
+                    )));
                 }
             }
             self.tensors.insert(
                 name.to_string(),
-                CuTensor { ptr, ty: ty_code, rows: rows as i32, cols: cols as i32, bytes: data.len() },
+                CuTensor {
+                    ptr,
+                    ty: ty_code,
+                    rows: rows as i32,
+                    cols: cols as i32,
+                    bytes: data.len(),
+                },
             );
             Ok(())
         }
@@ -184,10 +240,9 @@ mod imp {
         }
 
         pub fn matvec(&self, name: &str, x: &[f32], y: &mut [f32]) -> Result<()> {
-            let t = self
-                .tensors
-                .get(name)
-                .ok_or_else(|| AoryuError::other(format!("CUDA: tensor '{name}' não está na GPU")))?;
+            let t = self.tensors.get(name).ok_or_else(|| {
+                AoryuError::other(format!("CUDA: tensor '{name}' não está na GPU"))
+            })?;
             if x.len() != t.cols as usize || y.len() < t.rows as usize {
                 return Err(AoryuError::other(format!(
                     "CUDA: dimensões inválidas em {name} (x={}, y={}, esperado {}x{})",
@@ -201,7 +256,8 @@ mod imp {
                 if (self.cu_ctx_set_current)(self.ctx) != CUDA_SUCCESS {
                     return Err(AoryuError::other("CUDA: falha ao ativar contexto"));
                 }
-                let rc = (self.cu_memcpy_htod)(self.x_buf, x.as_ptr() as *const c_void, x.len() * 4);
+                let rc =
+                    (self.cu_memcpy_htod)(self.x_buf, x.as_ptr() as *const c_void, x.len() * 4);
                 if rc != CUDA_SUCCESS {
                     return Err(AoryuError::other(format!("CUDA: HtoD(x) falhou ({rc})")));
                 }
@@ -233,13 +289,18 @@ mod imp {
                     std::ptr::null_mut(),
                 );
                 if rc != CUDA_SUCCESS {
-                    return Err(AoryuError::other(format!("CUDA: cuLaunchKernel({name}) falhou ({rc})")));
+                    return Err(AoryuError::other(format!(
+                        "CUDA: cuLaunchKernel({name}) falhou ({rc})"
+                    )));
                 }
                 let rc = (self.cu_ctx_synchronize)();
                 if rc != CUDA_SUCCESS {
-                    return Err(AoryuError::other(format!("CUDA: cuCtxSynchronize falhou ({rc})")));
+                    return Err(AoryuError::other(format!(
+                        "CUDA: cuCtxSynchronize falhou ({rc})"
+                    )));
                 }
-                let rc = (self.cu_memcpy_dtoh)(y.as_mut_ptr() as *mut c_void, self.y_buf, y.len() * 4);
+                let rc =
+                    (self.cu_memcpy_dtoh)(y.as_mut_ptr() as *mut c_void, self.y_buf, y.len() * 4);
                 if rc != CUDA_SUCCESS {
                     return Err(AoryuError::other(format!("CUDA: DtoH(y) falhou ({rc})")));
                 }
@@ -280,9 +341,18 @@ mod imp {
 
     impl Cuda {
         pub fn open(_x_cap: usize, _y_cap: usize) -> Result<Self> {
-            Err(AoryuError::other("CUDA nesta versão do motor nativo está habilitado apenas no Windows"))
+            Err(AoryuError::other(
+                "CUDA nesta versão do motor nativo está habilitado apenas no Windows",
+            ))
         }
-        pub fn upload(&mut self, _name: &str, _ty: i32, _rows: usize, _cols: usize, _data: &[u8]) -> Result<()> {
+        pub fn upload(
+            &mut self,
+            _name: &str,
+            _ty: i32,
+            _rows: usize,
+            _cols: usize,
+            _data: &[u8],
+        ) -> Result<()> {
             Err(AoryuError::other("CUDA indisponível"))
         }
         pub fn has(&self, _name: &str) -> bool {

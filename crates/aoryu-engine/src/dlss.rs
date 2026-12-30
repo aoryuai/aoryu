@@ -36,7 +36,9 @@ pub enum DlssPreset {
 impl DlssPreset {
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-            "ultra_performance" | "ultraperformance" | "up" | "ultra" => Some(Self::UltraPerformance),
+            "ultra_performance" | "ultraperformance" | "up" | "ultra" => {
+                Some(Self::UltraPerformance)
+            }
             "performance" | "perf" | "p" => Some(Self::Performance),
             "balanced" | "b" => Some(Self::Balanced),
             "quality" | "q" => Some(Self::Quality),
@@ -127,7 +129,9 @@ impl DlssReport {
         self.ngx_dll_path.is_some()
     }
     pub fn has_backend(&self, backend: &str) -> bool {
-        self.ngx_symbols.iter().any(|s| s.contains(&format!("NGX_{backend}_")))
+        self.ngx_symbols
+            .iter()
+            .any(|s| s.contains(&format!("NGX_{backend}_")))
     }
 }
 
@@ -171,7 +175,11 @@ fn probe_symbols(dll_path: &std::path::Path) -> Vec<String> {
         fn GetProcAddress(h: *mut c_void, name: *const u8) -> *mut c_void;
         fn FreeLibrary(h: *mut c_void) -> i32;
     }
-    let wide: Vec<u16> = dll_path.to_string_lossy().encode_utf16().chain([0]).collect();
+    let wide: Vec<u16> = dll_path
+        .to_string_lossy()
+        .encode_utf16()
+        .chain([0])
+        .collect();
     let lib = unsafe { LoadLibraryW(wide.as_ptr()) };
     if lib.is_null() {
         return Vec::new();
@@ -210,20 +218,20 @@ pub fn detect_dlss_for(gpu_name: Option<&str>) -> DlssReport {
     let generation = parse_rtx_generation(&name);
     let ngx_path = find_driver_dll("nvngx.dll");
     let dlssg_path = find_driver_dll("nvngx_dlssg.dll");
-    let symbols = ngx_path
-        .as_deref()
-        .map(probe_symbols)
-        .unwrap_or_default();
-    let sr_supported = is_nvidia
-        && generation.map_or(false, |g| g >= 2)
-        && !symbols.is_empty();
+    let symbols = ngx_path.as_deref().map(probe_symbols).unwrap_or_default();
+    let sr_supported = is_nvidia && generation.map_or(false, |g| g >= 2) && !symbols.is_empty();
     let frame_gen_supported = generation.map_or(false, |g| g >= 4) && dlssg_path.is_some();
 
     let mut notes = Vec::new();
     if !cfg!(target_os = "windows") {
-        notes.push("DLSS/NGX so existe no Windows (driver NVIDIA); realocando p/ upscaler espacial.".into());
+        notes.push(
+            "DLSS/NGX so existe no Windows (driver NVIDIA); realocando p/ upscaler espacial."
+                .into(),
+        );
     } else if !is_nvidia {
-        notes.push("GPU nao-NVIDIA: DLSS indisponivel (FSR/XeSS seriam o caminho equivalente).".into());
+        notes.push(
+            "GPU nao-NVIDIA: DLSS indisponivel (FSR/XeSS seriam o caminho equivalente).".into(),
+        );
     } else if ngx_path.is_none() {
         notes.push("nvngx.dll nao encontrado no driver; DLSS indisponivel ate instalar/actualizar o driver NVIDIA.".into());
     } else if sr_supported {
@@ -233,7 +241,9 @@ pub fn detect_dlss_for(gpu_name: Option<&str>) -> DlssReport {
         notes.push("nvngx_dlssg.dll presente, mas Frame Generation exige hardware RTX 40+; DLSS SR segue suportado.".into());
     }
     if generation.is_none() && is_nvidia {
-        notes.push("Modelo GTX/sem tensor cores RTX: DLSS SR limitado ou indisponivel nesta GPU.".into());
+        notes.push(
+            "Modelo GTX/sem tensor cores RTX: DLSS SR limitado ou indisponivel nesta GPU.".into(),
+        );
     }
 
     DlssReport {
@@ -293,7 +303,14 @@ fn axis_weights(src_len: u32, dst_len: u32) -> Vec<[(i32, f32); 4]> {
 
 /// Upscale espacial RGBA8 (Catmull-Rom separavel, multi-thread por linhas)
 /// com sharpening opcional (unsharp mask 3x3; 0 = sem sharpen).
-pub fn upscale_rgba(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32, sharpness: f32) -> Result<Vec<u8>> {
+pub fn upscale_rgba(
+    src: &[u8],
+    sw: u32,
+    sh: u32,
+    dw: u32,
+    dh: u32,
+    sharpness: f32,
+) -> Result<Vec<u8>> {
     if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
         return Err(AoryuError::other("upscale_rgba: dimensões zeradas"));
     }
@@ -325,11 +342,17 @@ pub fn upscale_rgba(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32, sharpness: f
         }
     }
     // passe V (paralelo por faixas de linhas): dw x sh -> dw x dh
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(16);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(16);
     let rows_per = ((dh as usize) + threads - 1) / threads.max(1);
     let mut dst_f = vec![0f32; dw as usize * dh as usize * 4];
     let (dw_s, dh_s) = (dw as usize, dh as usize);
-    let bands: Vec<usize> = (0..threads).map(|t| t * rows_per).take_while(|&s| s < dh_s).collect();
+    let bands: Vec<usize> = (0..threads)
+        .map(|t| t * rows_per)
+        .take_while(|&s| s < dh_s)
+        .collect();
     std::thread::scope(|scope| {
         let mut rest: &mut [f32] = &mut dst_f;
         for &start in &bands {
@@ -394,7 +417,10 @@ mod tests {
     #[test]
     fn presets_parse_and_scale() {
         assert_eq!(DlssPreset::parse("quality"), Some(DlssPreset::Quality));
-        assert_eq!(DlssPreset::parse("Ultra_Performance"), Some(DlssPreset::UltraPerformance));
+        assert_eq!(
+            DlssPreset::parse("Ultra_Performance"),
+            Some(DlssPreset::UltraPerformance)
+        );
         assert_eq!(DlssPreset::parse("off"), None);
         let scales: Vec<f32> = [
             DlssPreset::UltraPerformance,
@@ -410,9 +436,18 @@ mod tests {
         for w in scales.windows(2) {
             assert!(w[0] < w[1], "escalas devem crescer: {scales:?}");
         }
-        assert_eq!(render_resolution(2560, 1440, DlssPreset::Quality), (1715, 965));
-        assert_eq!(render_resolution(2560, 1440, DlssPreset::Dlaa), (2560, 1440));
-        assert_eq!(render_resolution(640, 360, DlssPreset::UltraPerformance).0, 213);
+        assert_eq!(
+            render_resolution(2560, 1440, DlssPreset::Quality),
+            (1715, 965)
+        );
+        assert_eq!(
+            render_resolution(2560, 1440, DlssPreset::Dlaa),
+            (2560, 1440)
+        );
+        assert_eq!(
+            render_resolution(640, 360, DlssPreset::UltraPerformance).0,
+            213
+        );
     }
 
     #[test]
@@ -462,7 +497,10 @@ mod tests {
         }
         let out = upscale_rgba(&src, 16, 4, 32, 8, 0.0).unwrap();
         let mid = out[((4 * 32 + 16) * 4)] as i32;
-        assert!((mid - 128).abs() <= 24, "centro deveria ficar ~128, veio {mid}");
+        assert!(
+            (mid - 128).abs() <= 24,
+            "centro deveria ficar ~128, veio {mid}"
+        );
     }
 
     #[test]
@@ -483,10 +521,16 @@ mod tests {
             let mean: f64 = vals.iter().sum::<f64>() / vals.len() as f64;
             vals.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / vals.len() as f64
         };
-        assert!(variance(&sharp) >= variance(&plain) * 0.99, "sharpen nao deve reduzir contraste");
+        assert!(
+            variance(&sharp) >= variance(&plain) * 0.99,
+            "sharpen nao deve reduzir contraste"
+        );
         // pixel logo a esquerda da borda deve escurecer com sharpen (overshoot)
         let mid_plain = plain[((8 * 64 + 31) * 4)] as i32;
         let mid_sharp = sharp[((8 * 64 + 31) * 4)] as i32;
-        assert!(mid_sharp <= mid_plain, "borda: sharp={mid_sharp} plain={mid_plain}");
+        assert!(
+            mid_sharp <= mid_plain,
+            "borda: sharp={mid_sharp} plain={mid_plain}"
+        );
     }
 }

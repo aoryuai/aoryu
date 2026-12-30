@@ -39,7 +39,10 @@ pub struct Orchestrator {
 
 impl Orchestrator {
     pub fn new(registry: AgentRegistry, max_concurrent: usize) -> Self {
-        Self { registry, max_concurrent: max_concurrent.max(1) }
+        Self {
+            registry,
+            max_concurrent: max_concurrent.max(1),
+        }
     }
 
     pub fn agent(&self, id: &str) -> Option<&AgentProfile> {
@@ -49,14 +52,18 @@ impl Orchestrator {
     /// Valida um plano: agentes existentes, dependências válidas e conflitos
     /// de arquivos entre subtarefas paralelas (sem dependência entre elas).
     pub fn validate_plan(&self, plan: &TaskPlan) -> Result<(), String> {
-        let ids: std::collections::HashSet<&str> = plan.subtasks.iter().map(|s| s.id.as_str()).collect();
+        let ids: std::collections::HashSet<&str> =
+            plan.subtasks.iter().map(|s| s.id.as_str()).collect();
         for st in &plan.subtasks {
             if self.registry.get(&st.agent_id).is_none() {
                 return Err(format!("agente desconhecido: {}", st.agent_id));
             }
             for dep in &st.depends_on {
                 if !ids.contains(dep.as_str()) {
-                    return Err(format!("subtarefa {} depende de id inexistente: {}", st.id, dep));
+                    return Err(format!(
+                        "subtarefa {} depende de id inexistente: {}",
+                        st.id, dep
+                    ));
                 }
                 if dep == &st.id {
                     return Err(format!("subtarefa {} depende de si mesma", st.id));
@@ -181,8 +188,22 @@ mod tests {
         let plan = TaskPlan {
             goal: "x".into(),
             subtasks: vec![
-                SubTask { id: "a".into(), title: "A".into(), agent_id: "developer".into(), prompt: "".into(), depends_on: vec![], touches: vec!["src/main.rs".into()] },
-                SubTask { id: "b".into(), title: "B".into(), agent_id: "developer".into(), prompt: "".into(), depends_on: vec![], touches: vec!["src/main.rs".into()] },
+                SubTask {
+                    id: "a".into(),
+                    title: "A".into(),
+                    agent_id: "developer".into(),
+                    prompt: "".into(),
+                    depends_on: vec![],
+                    touches: vec!["src/main.rs".into()],
+                },
+                SubTask {
+                    id: "b".into(),
+                    title: "B".into(),
+                    agent_id: "developer".into(),
+                    prompt: "".into(),
+                    depends_on: vec![],
+                    touches: vec!["src/main.rs".into()],
+                },
             ],
         };
         assert!(orch.validate_plan(&plan).is_err());
@@ -194,8 +215,22 @@ mod tests {
         let plan = TaskPlan {
             goal: "x".into(),
             subtasks: vec![
-                SubTask { id: "a".into(), title: "A".into(), agent_id: "developer".into(), prompt: "".into(), depends_on: vec!["b".into()], touches: vec![] },
-                SubTask { id: "b".into(), title: "B".into(), agent_id: "developer".into(), prompt: "".into(), depends_on: vec!["a".into()], touches: vec![] },
+                SubTask {
+                    id: "a".into(),
+                    title: "A".into(),
+                    agent_id: "developer".into(),
+                    prompt: "".into(),
+                    depends_on: vec!["b".into()],
+                    touches: vec![],
+                },
+                SubTask {
+                    id: "b".into(),
+                    title: "B".into(),
+                    agent_id: "developer".into(),
+                    prompt: "".into(),
+                    depends_on: vec!["a".into()],
+                    touches: vec![],
+                },
             ],
         };
         assert!(orch.execution_order(&plan).is_err());

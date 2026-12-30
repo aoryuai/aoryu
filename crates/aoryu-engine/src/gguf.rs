@@ -267,12 +267,16 @@ impl GgufFile {
         }
         let version = c.u32()?;
         if !(2..=3).contains(&version) {
-            return Err(AoryuError::other(format!("GGUF v{version} não suportado (esperado 2 ou 3)")));
+            return Err(AoryuError::other(format!(
+                "GGUF v{version} não suportado (esperado 2 ou 3)"
+            )));
         }
         let tensor_count = c.u64()? as usize;
         let kv_count = c.u64()? as usize;
         if kv_count > 1_000_000 || tensor_count > 1_000_000 {
-            return Err(AoryuError::other("GGUF: contagem de metadados/tensores absurda"));
+            return Err(AoryuError::other(
+                "GGUF: contagem de metadados/tensores absurda",
+            ));
         }
         let mut metadata = HashMap::with_capacity(kv_count);
         for _ in 0..kv_count {
@@ -299,7 +303,9 @@ impl GgufFile {
             let name = c.string()?;
             let nd = c.u32()? as usize;
             if nd > 8 {
-                return Err(AoryuError::other(format!("GGUF: tensor '{name}' com {nd} dimensões")));
+                return Err(AoryuError::other(format!(
+                    "GGUF: tensor '{name}' com {nd} dimensões"
+                )));
             }
             let mut dims = Vec::with_capacity(nd);
             for _ in 0..nd {
@@ -307,7 +313,12 @@ impl GgufFile {
             }
             let ty_u32 = c.u32()?;
             let offset = c.u64()?;
-            raw.push(RawTensor { name, dims, ty_u32, offset });
+            raw.push(RawTensor {
+                name,
+                dims,
+                ty_u32,
+                offset,
+            });
         }
         let data_start = align_up(c.p, alignment);
         let mut tensors = Vec::with_capacity(tensor_count);
@@ -353,7 +364,13 @@ impl GgufFile {
                 byte_size,
             });
         }
-        Ok(Self { version, metadata, tensors, index, data })
+        Ok(Self {
+            version,
+            metadata,
+            tensors,
+            index,
+            data,
+        })
     }
 
     pub fn tensor(&self, name: &str) -> Option<&TensorInfo> {
@@ -393,7 +410,9 @@ struct Cur<'a> {
 impl<'a> Cur<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         if self.p + n > self.b.len() {
-            return Err(AoryuError::other("GGUF truncado: fim de arquivo inesperado"));
+            return Err(AoryuError::other(
+                "GGUF truncado: fim de arquivo inesperado",
+            ));
         }
         let s = &self.b[self.p..self.p + n];
         self.p += n;
@@ -432,7 +451,9 @@ impl<'a> Cur<'a> {
     fn string(&mut self) -> Result<String> {
         let len = self.u64()? as usize;
         if len > 100_000_000 {
-            return Err(AoryuError::other(format!("GGUF: string grande demais ({len} bytes)")));
+            return Err(AoryuError::other(format!(
+                "GGUF: string grande demais ({len} bytes)"
+            )));
         }
         let bytes = self.take(len)?;
         Ok(String::from_utf8_lossy(bytes).to_string())
@@ -467,7 +488,11 @@ impl<'a> Cur<'a> {
             10 => MetaValue::Uint(self.u64()?),
             11 => MetaValue::Int(self.i64()?),
             12 => MetaValue::Float(self.f64()?),
-            other => return Err(AoryuError::other(format!("GGUF: tipo de metadado desconhecido {other}"))),
+            other => {
+                return Err(AoryuError::other(format!(
+                    "GGUF: tipo de metadado desconhecido {other}"
+                )))
+            }
         };
         Ok(v)
     }

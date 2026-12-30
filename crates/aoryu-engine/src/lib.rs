@@ -17,9 +17,9 @@ pub mod quantize;
 pub mod tokenizer;
 
 pub use device::{detect_device_report, DevicePreference, DeviceReport};
+pub use dlss::{detect_dlss, render_resolution, upscale_rgba, DlssPreset, DlssReport};
 pub use gguf::{GgufFile, MetaValue, TensorInfo, TensorType};
 pub use model::{print_stream, Engine, GenerateOptions, ModelConfig};
 pub use quant::{dequant_row, f16_to_f32, matvec};
-pub use dlss::{detect_dlss, render_resolution, upscale_rgba, DlssPreset, DlssReport};
 pub use quantize::{gguf_to_bytes, quantize_gguf, quantize_row, QuantizeKind, QuantizeReport};
 pub use tokenizer::Tokenizer;

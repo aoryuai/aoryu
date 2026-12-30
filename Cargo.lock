@@ -345,6 +345,7 @@ name = "aoryu-gui"
 version = "0.1.0"
 dependencies = [
  "aoryu-core",
+ "aoryu-providers",
  "chrono",
  "eframe",
  "egui",

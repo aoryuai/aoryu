@@ -14,6 +14,7 @@ aoryu-gguf.workspace = true
 aoryu-runtime.workspace = true
 aoryu-serve.workspace = true
 aoryu-cuda.workspace = true
+aoryu-ops.workspace = true
 clap.workspace = true
 env_logger.workspace = true
 log.workspace = true

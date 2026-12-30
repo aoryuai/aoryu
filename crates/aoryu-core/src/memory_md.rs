@@ -22,9 +22,16 @@ pub fn memory_file() -> PathBuf {
     }
     // Preferência: global ~/.config/aoryu/MEMORY.md (mesmo do motor)
     let global = crate::global_dir().join("MEMORY.md");
-    if global.exists() { return global; }
-    let legacy = dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("aoryu").join("MEMORY.md");
-    if legacy.exists() { return legacy; }
+    if global.exists() {
+        return global;
+    }
+    let legacy = dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("aoryu")
+        .join("MEMORY.md");
+    if legacy.exists() {
+        return legacy;
+    }
     global
 }
 
@@ -43,7 +50,9 @@ pub fn clear_memory() -> Result<PathBuf> {
 
 pub fn clear_memory_at(path: &Path) -> Result<PathBuf> {
     if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() { std::fs::create_dir_all(parent)?; }
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
     }
     std::fs::write(path, "# Memória do AORYU\n\nEntradas guardadas a pedido do usuário. Carregadas em todas as sessões.\n")?;
     Ok(path.to_path_buf())
@@ -66,11 +75,19 @@ pub fn append_memory_at(path: &Path, text: &str) -> Result<PathBuf> {
             std::fs::create_dir_all(parent)?;
         }
     }
-    let existed = std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let existed = std::fs::metadata(path)
+        .map(|m| m.len() > 0)
+        .unwrap_or(false);
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
     if !existed {
         writeln!(file, "# Memória do AORYU\n")?;
-        writeln!(file, "Entradas guardadas a pedido do usuário. Carregadas em todas as sessões.\n")?;
+        writeln!(
+            file,
+            "Entradas guardadas a pedido do usuário. Carregadas em todas as sessões.\n"
+        )?;
     }
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M");
     let mut lines = t.lines();
@@ -127,7 +144,11 @@ pub fn for_display() -> String {
             shown.trim()
         )
     } else {
-        format!("Memória persistente ({}):\n{}", memory_file().display(), shown.trim())
+        format!(
+            "Memória persistente ({}):\n{}",
+            memory_file().display(),
+            shown.trim()
+        )
     }
 }
 

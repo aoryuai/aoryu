@@ -72,7 +72,11 @@ pub trait ProviderAdapter: Send + Sync {
     async fn execute_chat(&self, req: &ChatRequest, ctx: &ProviderContext) -> Result<ChatResponse>;
     async fn health_check(&self, ctx: &ProviderContext) -> Result<ProviderHealth> {
         let r = self.validate_connection(ctx).await?;
-        Ok(ProviderHealth { status: r.status, latency_ms: r.latency_ms, message: r.message })
+        Ok(ProviderHealth {
+            status: r.status,
+            latency_ms: r.latency_ms,
+            message: r.message,
+        })
     }
 
     /// Streaming é opcional por protocolo; padrão = não suportado.
@@ -180,14 +184,22 @@ pub trait ProviderAdapter: Send + Sync {
 // ---------------------------------------------------------------------------
 
 pub fn http_client(timeout_secs: u64) -> reqwest::Client {
+    let env_t = std::env::var("AORYU_HTTP_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok());
+    let t = env_t.unwrap_or(timeout_secs).max(30);
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout_secs.max(5)))
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(t))
         .user_agent(concat!("AORYU-AI/", env!("CARGO_PKG_VERSION")))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
-pub fn apply_headers(req: reqwest::RequestBuilder, ctx: &ProviderContext) -> reqwest::RequestBuilder {
+pub fn apply_headers(
+    req: reqwest::RequestBuilder,
+    ctx: &ProviderContext,
+) -> reqwest::RequestBuilder {
     let mut req = req;
     for (k, v) in &ctx.custom_headers {
         req = req.header(k.as_str(), v.as_str());
@@ -202,7 +214,8 @@ pub async fn ensure_ok(resp: reqwest::Response, provider: &str) -> Result<Value>
         if text.trim().is_empty() {
             return Ok(json!({}));
         }
-        serde_json::from_str(&text).map_err(|e| AoryuError::Other(format!("{provider}: resposta inválida: {e}")))
+        serde_json::from_str(&text)
+            .map_err(|e| AoryuError::Other(format!("{provider}: resposta inválida: {e}")))
     } else {
         Err(AoryuError::from_http_status(provider, status, &text))
     }
@@ -225,7 +238,9 @@ pub struct OpenAiAdapter {
 
 impl OpenAiAdapter {
     pub fn new(provider_id: &str) -> Self {
-        Self { provider_id: provider_id.to_string() }
+        Self {
+            provider_id: provider_id.to_string(),
+        }
     }
 }
 
@@ -243,23 +258,36 @@ impl ProviderAdapter for OpenAiAdapter {
         let client = http_client(ctx.timeout_secs);
         let url = format!("{}/models", ctx.base_url.trim_end_matches('/'));
         let req = apply_headers(client.get(&url), ctx);
-        let req = if ctx.api_key.is_some() { req.bearer_auth(ctx.api_key.clone().unwrap()) } else { req };
+        let req = if ctx.api_key.is_some() {
+            req.bearer_auth(ctx.api_key.clone().unwrap())
+        } else {
+            req
+        };
         match req.send().await {
             Ok(resp) => {
                 let latency = start.elapsed().as_millis() as u64;
                 let status_code = resp.status().as_u16();
                 if (200..300).contains(&status_code) {
                     let v: Value = resp.json().await.unwrap_or(json!({}));
-                    let count = v.get("data").and_then(|d| d.as_array()).map(|a| a.len()).unwrap_or(0);
+                    let count = v
+                        .get("data")
+                        .and_then(|d| d.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
                     // OpenRouter: GET /models é público e NÃO valida a chave.
                     // Verificamos a chave em GET /auth/key (documentado) quando há credencial.
                     if self.provider_id == "openrouter" {
                         if let Some(key) = &ctx.api_key {
                             if !key.is_empty() {
-                                let auth_url = format!("{}/auth/key", ctx.base_url.trim_end_matches('/'));
-                                let auth_req = apply_headers(client.get(&auth_url), ctx).bearer_auth(key.clone());
+                                let auth_url =
+                                    format!("{}/auth/key", ctx.base_url.trim_end_matches('/'));
+                                let auth_req = apply_headers(client.get(&auth_url), ctx)
+                                    .bearer_auth(key.clone());
                                 match auth_req.send().await {
-                                    Ok(ar) if ar.status().as_u16() == 401 || ar.status().as_u16() == 403 => {
+                                    Ok(ar)
+                                        if ar.status().as_u16() == 401
+                                            || ar.status().as_u16() == 403 =>
+                                    {
                                         return Ok(ConnectionReport {
                                             status: ConnectionStatus::InvalidCredentials,
                                             latency_ms: Some(latency),
@@ -295,7 +323,10 @@ impl ProviderAdapter for OpenAiAdapter {
                         status: ConnectionStatus::Connected,
                         latency_ms: Some(latency),
                         models_found: count,
-                        message: format!("{} conectado ({count} modelos listados)", self.provider_id),
+                        message: format!(
+                            "{} conectado ({count} modelos listados)",
+                            self.provider_id
+                        ),
                         checked_at: chrono::Utc::now().to_rfc3339(),
                     })
                 } else {
@@ -330,14 +361,25 @@ impl ProviderAdapter for OpenAiAdapter {
         let client = http_client(ctx.timeout_secs);
         let url = format!("{}/models", ctx.base_url.trim_end_matches('/'));
         let req = apply_headers(client.get(&url), ctx);
-        let req = if let Some(k) = &ctx.api_key { req.bearer_auth(k.clone()) } else { req };
-        let resp = req.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let req = if let Some(k) = &ctx.api_key {
+            req.bearer_auth(k.clone())
+        } else {
+            req
+        };
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         let v = ensure_ok(resp, &self.provider_id).await?;
         let mut out = Vec::new();
         if let Some(arr) = v.get("data").and_then(|d| d.as_array()) {
             for m in arr {
                 if let Some(id) = m.get("id").and_then(|x| x.as_str()) {
-                    let mut info = ModelInfo::new(id, &self.provider_id, format!("provider:{}", self.provider_id));
+                    let mut info = ModelInfo::new(
+                        id,
+                        &self.provider_id,
+                        format!("provider:{}", self.provider_id),
+                    );
                     info.accessible = true;
                     info.confidence = aoryu_core::Confidence::ProviderReported;
                     info.updated_at = Some(chrono::Utc::now().to_rfc3339());
@@ -364,9 +406,15 @@ impl ProviderAdapter for OpenAiAdapter {
             }).collect::<Vec<_>>(),
             "stream": false,
         });
-        if let Some(t) = req.temperature { body["temperature"] = json!(t); }
-        if let Some(t) = req.max_tokens { body["max_tokens"] = json!(t); }
-        if let Some(t) = req.top_p { body["top_p"] = json!(t); }
+        if let Some(t) = req.temperature {
+            body["temperature"] = json!(t);
+        }
+        if let Some(t) = req.max_tokens {
+            body["max_tokens"] = json!(t);
+        }
+        if let Some(t) = req.top_p {
+            body["top_p"] = json!(t);
+        }
         if !req.tools.is_empty() {
             body["tools"] = json!(req.tools.iter().map(|t| json!({
                 "type": "function",
@@ -377,13 +425,24 @@ impl ProviderAdapter for OpenAiAdapter {
             body[k] = v.clone();
         }
         let r = apply_headers(client.post(&url).json(&body), ctx);
-        let r = if let Some(k) = &ctx.api_key { r.bearer_auth(k.clone()) } else { r };
-        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let r = if let Some(k) = &ctx.api_key {
+            r.bearer_auth(k.clone())
+        } else {
+            r
+        };
+        let resp = r
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         let v = ensure_ok(resp, &self.provider_id).await?;
         parse_openai_chat(&v)
     }
 
-    async fn execute_chat_stream(&self, req: &ChatRequest, ctx: &ProviderContext) -> Result<Vec<StreamEvent>> {
+    async fn execute_chat_stream(
+        &self,
+        req: &ChatRequest,
+        ctx: &ProviderContext,
+    ) -> Result<Vec<StreamEvent>> {
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<StreamEvent>::new()));
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let sink = events.clone();
@@ -416,9 +475,15 @@ impl ProviderAdapter for OpenAiAdapter {
             }).collect::<Vec<_>>(),
             "stream": true,
         });
-        if let Some(t) = req.temperature { body["temperature"] = json!(t); }
-        if let Some(t) = req.max_tokens { body["max_tokens"] = json!(t); }
-        if let Some(t) = req.top_p { body["top_p"] = json!(t); }
+        if let Some(t) = req.temperature {
+            body["temperature"] = json!(t);
+        }
+        if let Some(t) = req.max_tokens {
+            body["max_tokens"] = json!(t);
+        }
+        if let Some(t) = req.top_p {
+            body["top_p"] = json!(t);
+        }
         if !req.tools.is_empty() {
             body["tools"] = json!(req.tools.iter().map(|t| json!({
                 "type": "function",
@@ -429,8 +494,15 @@ impl ProviderAdapter for OpenAiAdapter {
             body[k] = v.clone();
         }
         let r = apply_headers(client.post(&url).json(&body), ctx);
-        let r = if let Some(k) = &ctx.api_key { r.bearer_auth(k.clone()) } else { r };
-        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let r = if let Some(k) = &ctx.api_key {
+            r.bearer_auth(k.clone())
+        } else {
+            r
+        };
+        let resp = r
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         if !resp.status().is_success() {
             let code = resp.status().as_u16();
             let text = resp.text().await.unwrap_or_default();
@@ -453,7 +525,9 @@ impl ProviderAdapter for OpenAiAdapter {
             while let Some(pos) = buf.find('\n') {
                 let line = buf[..pos].trim().to_string();
                 buf.drain(..=pos);
-                let Some(data) = line.strip_prefix("data:") else { continue };
+                let Some(data) = line.strip_prefix("data:") else {
+                    continue;
+                };
                 let data = data.trim();
                 if data == "[DONE]" {
                     let mut tail = Vec::new();
@@ -463,7 +537,9 @@ impl ProviderAdapter for OpenAiAdapter {
                         match &ev {
                             StreamEvent::TextDelta { text } => {
                                 text_acc.push_str(text);
-                                if !on(ev) { return Err(AoryuError::Cancelled); }
+                                if !on(ev) {
+                                    return Err(AoryuError::Cancelled);
+                                }
                             }
                             StreamEvent::ThinkingDelta { text } if !got_text => {
                                 // Modelo abriu <think> mas não fechou (ou colocou toda a resposta
@@ -474,11 +550,15 @@ impl ProviderAdapter for OpenAiAdapter {
                                 }
                             }
                             _ => {
-                                if !on(ev) { return Err(AoryuError::Cancelled); }
+                                if !on(ev) {
+                                    return Err(AoryuError::Cancelled);
+                                }
                             }
                         }
                     }
-                    if !on(StreamEvent::Done { finish_reason: None }) {
+                    if !on(StreamEvent::Done {
+                        finish_reason: None,
+                    }) {
                         return Err(AoryuError::Cancelled);
                     }
                     break 'outer;
@@ -487,9 +567,13 @@ impl ProviderAdapter for OpenAiAdapter {
                     if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
                         model_seen = Some(m.to_string());
                     }
-                    if let Some(tcs) = v.pointer("/choices/0/delta/tool_calls").and_then(|x| x.as_array()) {
+                    if let Some(tcs) = v
+                        .pointer("/choices/0/delta/tool_calls")
+                        .and_then(|x| x.as_array())
+                    {
                         for tc in tcs {
-                            let index = tc.get("index").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+                            let index =
+                                tc.get("index").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
                             while tool_acc.len() <= index {
                                 tool_acc.push((String::new(), String::new(), String::new()));
                             }
@@ -530,7 +614,9 @@ impl ProviderAdapter for OpenAiAdapter {
                 match &ev {
                     StreamEvent::TextDelta { text } => {
                         text_acc.push_str(text);
-                        if !on(ev) { return Err(AoryuError::Cancelled); }
+                        if !on(ev) {
+                            return Err(AoryuError::Cancelled);
+                        }
                     }
                     StreamEvent::ThinkingDelta { text } if !got_text => {
                         text_acc.push_str(text);
@@ -539,7 +625,9 @@ impl ProviderAdapter for OpenAiAdapter {
                         }
                     }
                     _ => {
-                        if !on(ev) { return Err(AoryuError::Cancelled); }
+                        if !on(ev) {
+                            return Err(AoryuError::Cancelled);
+                        }
                     }
                 }
             }
@@ -555,7 +643,11 @@ impl ProviderAdapter for OpenAiAdapter {
                     json!({"id": id_val, "type": "function", "function": {"name": name, "arguments": args}})
                 })
                 .collect();
-            if items.is_empty() { None } else { Some(json!(items)) }
+            if items.is_empty() {
+                None
+            } else {
+                Some(json!(items))
+            }
         };
         Ok(ChatResponse {
             text: text_acc,
@@ -567,46 +659,94 @@ impl ProviderAdapter for OpenAiAdapter {
         })
     }
 
-    async fn execute_embeddings(&self, input: &[String], model: &str, ctx: &ProviderContext) -> Result<Vec<Vec<f32>>> {
+    async fn execute_embeddings(
+        &self,
+        input: &[String],
+        model: &str,
+        ctx: &ProviderContext,
+    ) -> Result<Vec<Vec<f32>>> {
         let client = http_client(ctx.timeout_secs);
         let url = format!("{}/embeddings", ctx.base_url.trim_end_matches('/'));
         let body = json!({ "model": model, "input": input });
         let r = apply_headers(client.post(&url).json(&body), ctx);
-        let r = if let Some(k) = &ctx.api_key { r.bearer_auth(k.clone()) } else { r };
-        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let r = if let Some(k) = &ctx.api_key {
+            r.bearer_auth(k.clone())
+        } else {
+            r
+        };
+        let resp = r
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         let v = ensure_ok(resp, &self.provider_id).await?;
         let mut out = Vec::new();
         if let Some(arr) = v.get("data").and_then(|d| d.as_array()) {
             for item in arr {
                 if let Some(emb) = item.get("embedding").and_then(|e| e.as_array()) {
-                    out.push(emb.iter().filter_map(|n| n.as_f64().map(|f| f as f32)).collect());
+                    out.push(
+                        emb.iter()
+                            .filter_map(|n| n.as_f64().map(|f| f as f32))
+                            .collect(),
+                    );
                 }
             }
         }
         Ok(out)
     }
 
-    async fn generate_image(&self, req: &ImageGenerationRequest, ctx: &ProviderContext) -> Result<ImageGenerationResponse> {
+    async fn generate_image(
+        &self,
+        req: &ImageGenerationRequest,
+        ctx: &ProviderContext,
+    ) -> Result<ImageGenerationResponse> {
         let client = http_client(ctx.timeout_secs.max(120));
         let url = format!("{}/images/generations", ctx.base_url.trim_end_matches('/'));
         let mut body = json!({ "model": req.model, "prompt": req.prompt });
-        if let Some(n) = req.n { body["n"] = json!(n); }
-        if let Some(s) = &req.size { body["size"] = json!(s); }
-        if let Some(q) = &req.quality { body["quality"] = json!(q); }
-        if let Some(f) = &req.response_format { body["response_format"] = json!(f); }
-        if let Some(s) = &req.style { body["style"] = json!(s); }
-        for (k, v) in &req.provider_options { body[k] = v.clone(); }
+        if let Some(n) = req.n {
+            body["n"] = json!(n);
+        }
+        if let Some(s) = &req.size {
+            body["size"] = json!(s);
+        }
+        if let Some(q) = &req.quality {
+            body["quality"] = json!(q);
+        }
+        if let Some(f) = &req.response_format {
+            body["response_format"] = json!(f);
+        }
+        if let Some(s) = &req.style {
+            body["style"] = json!(s);
+        }
+        for (k, v) in &req.provider_options {
+            body[k] = v.clone();
+        }
         let r = apply_headers(client.post(&url).json(&body), ctx);
-        let r = if let Some(k) = &ctx.api_key { r.bearer_auth(k.clone()) } else { r };
-        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let r = if let Some(k) = &ctx.api_key {
+            r.bearer_auth(k.clone())
+        } else {
+            r
+        };
+        let resp = r
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         let v = ensure_ok(resp, &self.provider_id).await?;
         let mut images = Vec::new();
         if let Some(arr) = v.get("data").and_then(|d| d.as_array()) {
             for item in arr {
                 images.push(aoryu_core::GeneratedImage {
-                    url: item.get("url").and_then(|x| x.as_str()).map(|s| s.to_string()),
-                    b64_json: item.get("b64_json").and_then(|x| x.as_str()).map(|s| s.to_string()),
-                    revised_prompt: item.get("revised_prompt").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                    url: item
+                        .get("url")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string()),
+                    b64_json: item
+                        .get("b64_json")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string()),
+                    revised_prompt: item
+                        .get("revised_prompt")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string()),
                     mime: Some("image/png".to_string()),
                 });
             }
@@ -614,32 +754,65 @@ impl ProviderAdapter for OpenAiAdapter {
         Ok(ImageGenerationResponse {
             images,
             model: Some(req.model.clone()),
-            request_id: v.get("id").and_then(|i| i.as_str()).map(|s| s.to_string()).or_else(|| v.get("created").map(|c| c.to_string())),
+            request_id: v
+                .get("id")
+                .and_then(|i| i.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| v.get("created").map(|c| c.to_string())),
             raw: Some(v),
         })
     }
 
-    async fn generate_speech(&self, req: &AudioSpeechRequest, ctx: &ProviderContext) -> Result<AudioSpeechResponse> {
+    async fn generate_speech(
+        &self,
+        req: &AudioSpeechRequest,
+        ctx: &ProviderContext,
+    ) -> Result<AudioSpeechResponse> {
         let client = http_client(ctx.timeout_secs.max(120));
         let url = format!("{}/audio/speech", ctx.base_url.trim_end_matches('/'));
         let mut body = json!({ "model": req.model, "input": req.input });
-        if let Some(v) = &req.voice { body["voice"] = json!(v); } else { body["voice"] = json!("alloy"); }
+        if let Some(v) = &req.voice {
+            body["voice"] = json!(v);
+        } else {
+            body["voice"] = json!("alloy");
+        }
         let fmt = req.format.clone().unwrap_or_else(|| "mp3".to_string());
         body["response_format"] = json!(fmt);
-        if let Some(s) = req.speed { body["speed"] = json!(s); }
-        if let Some(i) = &req.instructions { body["instructions"] = json!(i); }
-        for (k, v) in &req.provider_options { body[k] = v.clone(); }
+        if let Some(s) = req.speed {
+            body["speed"] = json!(s);
+        }
+        if let Some(i) = &req.instructions {
+            body["instructions"] = json!(i);
+        }
+        for (k, v) in &req.provider_options {
+            body[k] = v.clone();
+        }
         let r = apply_headers(client.post(&url).json(&body), ctx);
-        let r = if let Some(k) = &ctx.api_key { r.bearer_auth(k.clone()) } else { r };
-        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let r = if let Some(k) = &ctx.api_key {
+            r.bearer_auth(k.clone())
+        } else {
+            r
+        };
+        let resp = r
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         let status = resp.status().as_u16();
         let headers = resp.headers().clone();
-        let bytes = resp.bytes().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         if !(200..300).contains(&status) {
             let text = String::from_utf8_lossy(&bytes).to_string();
-            return Err(AoryuError::from_http_status(&self.provider_id, status, &text));
+            return Err(AoryuError::from_http_status(
+                &self.provider_id,
+                status,
+                &text,
+            ));
         }
-        let mime = headers.get(reqwest::header::CONTENT_TYPE)
+        let mime = headers
+            .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(|s| s.to_string())
             .unwrap_or_else(|| match fmt.as_str() {
@@ -659,19 +832,34 @@ impl ProviderAdapter for OpenAiAdapter {
         })
     }
 
-    async fn transcribe_audio(&self, req: &AudioTranscriptionRequest, ctx: &ProviderContext) -> Result<AudioTranscriptionResponse> {
+    async fn transcribe_audio(
+        &self,
+        req: &AudioTranscriptionRequest,
+        ctx: &ProviderContext,
+    ) -> Result<AudioTranscriptionResponse> {
         let client = http_client(ctx.timeout_secs.max(120));
-        let url = format!("{}/audio/transcriptions", ctx.base_url.trim_end_matches('/'));
+        let url = format!(
+            "{}/audio/transcriptions",
+            ctx.base_url.trim_end_matches('/')
+        );
         let part = reqwest::multipart::Part::bytes(req.audio.clone())
             .file_name(req.filename.clone())
             .mime_str(&mime_for_audio_filename(&req.filename))
-            .unwrap_or_else(|_| reqwest::multipart::Part::bytes(req.audio.clone()).file_name(req.filename.clone()));
+            .unwrap_or_else(|_| {
+                reqwest::multipart::Part::bytes(req.audio.clone()).file_name(req.filename.clone())
+            });
         let mut form = reqwest::multipart::Form::new()
             .text("model", req.model.clone())
             .part("file", part);
-        if let Some(lang) = &req.language { form = form.text("language", lang.clone()); }
-        if let Some(p) = &req.prompt { form = form.text("prompt", p.clone()); }
-        if let Some(t) = req.temperature { form = form.text("temperature", t.to_string()); }
+        if let Some(lang) = &req.language {
+            form = form.text("language", lang.clone());
+        }
+        if let Some(p) = &req.prompt {
+            form = form.text("prompt", p.clone());
+        }
+        if let Some(t) = req.temperature {
+            form = form.text("temperature", t.to_string());
+        }
         form = form.text("response_format", "json");
         for (k, v) in &req.provider_options {
             let val = match v {
@@ -681,13 +869,27 @@ impl ProviderAdapter for OpenAiAdapter {
             form = form.text(k.clone(), val);
         }
         let r = apply_headers(client.post(&url).multipart(form), ctx);
-        let r = if let Some(k) = &ctx.api_key { r.bearer_auth(k.clone()) } else { r };
-        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let r = if let Some(k) = &ctx.api_key {
+            r.bearer_auth(k.clone())
+        } else {
+            r
+        };
+        let resp = r
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         let v = ensure_ok(resp, &self.provider_id).await?;
-        let text = v.get("text").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+        let text = v
+            .get("text")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string();
         Ok(AudioTranscriptionResponse {
             text,
-            language: v.get("language").and_then(|x| x.as_str()).map(|s| s.to_string()),
+            language: v
+                .get("language")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string()),
             duration_secs: v.get("duration").and_then(|x| x.as_f64()).map(|f| f as f32),
             model: Some(req.model.clone()),
             request_id: None,
@@ -698,14 +900,30 @@ impl ProviderAdapter for OpenAiAdapter {
 
 fn mime_for_audio_filename(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".wav") { return "audio/wav".into(); }
-    if lower.ends_with(".mp3") { return "audio/mpeg".into(); }
-    if lower.ends_with(".m4a") { return "audio/mp4".into(); }
-    if lower.ends_with(".ogg") { return "audio/ogg".into(); }
-    if lower.ends_with(".flac") { return "audio/flac".into(); }
-    if lower.ends_with(".webm") { return "audio/webm".into(); }
-    if lower.ends_with(".aac") { return "audio/aac".into(); }
-    if lower.ends_with(".opus") { return "audio/opus".into(); }
+    if lower.ends_with(".wav") {
+        return "audio/wav".into();
+    }
+    if lower.ends_with(".mp3") {
+        return "audio/mpeg".into();
+    }
+    if lower.ends_with(".m4a") {
+        return "audio/mp4".into();
+    }
+    if lower.ends_with(".ogg") {
+        return "audio/ogg".into();
+    }
+    if lower.ends_with(".flac") {
+        return "audio/flac".into();
+    }
+    if lower.ends_with(".webm") {
+        return "audio/webm".into();
+    }
+    if lower.ends_with(".aac") {
+        return "audio/aac".into();
+    }
+    if lower.ends_with(".opus") {
+        return "audio/opus".into();
+    }
     "application/octet-stream".into()
 }
 
@@ -731,7 +949,10 @@ pub fn parse_openai_chat(v: &Value) -> Result<ChatResponse> {
         text,
         tool_calls,
         usage,
-        model: v.get("model").and_then(|m| m.as_str()).map(|s| s.to_string()),
+        model: v
+            .get("model")
+            .and_then(|m| m.as_str())
+            .map(|s| s.to_string()),
         request_id: v.get("id").and_then(|i| i.as_str()).map(|s| s.to_string()),
         raw: Some(v.clone()),
     })
@@ -832,19 +1053,29 @@ impl ThinkSplitter {
 pub fn extract_stream_deltas(v: &Value, think: &mut ThinkSplitter) -> Vec<StreamEvent> {
     let mut out = Vec::new();
     for key in ["reasoning_content", "reasoning"] {
-        if let Some(r) = v.pointer(&format!("/choices/0/delta/{key}")).and_then(|c| c.as_str()) {
+        if let Some(r) = v
+            .pointer(&format!("/choices/0/delta/{key}"))
+            .and_then(|c| c.as_str())
+        {
             if !r.is_empty() {
-                out.push(StreamEvent::ThinkingDelta { text: r.to_string() });
+                out.push(StreamEvent::ThinkingDelta {
+                    text: r.to_string(),
+                });
             }
         }
     }
-    if let Some(content) = v.pointer("/choices/0/delta/content").and_then(|c| c.as_str()) {
+    if let Some(content) = v
+        .pointer("/choices/0/delta/content")
+        .and_then(|c| c.as_str())
+    {
         if !content.is_empty() {
             think.push(content, &mut out);
         }
     }
     if let Some(usage) = v.get("usage") {
-        out.push(StreamEvent::Usage { usage: parse_openai_usage(usage) });
+        out.push(StreamEvent::Usage {
+            usage: parse_openai_usage(usage),
+        });
     }
     out
 }
@@ -853,8 +1084,12 @@ pub fn parse_openai_usage(u: &Value) -> aoryu_core::Usage {
     aoryu_core::Usage {
         input_tokens: u.get("prompt_tokens").and_then(|x| x.as_u64()),
         output_tokens: u.get("completion_tokens").and_then(|x| x.as_u64()),
-        reasoning_tokens: u.pointer("/completion_tokens_details/reasoning_tokens").and_then(|x| x.as_u64()),
-        cached_input_tokens: u.pointer("/prompt_tokens_details/cached_tokens").and_then(|x| x.as_u64()),
+        reasoning_tokens: u
+            .pointer("/completion_tokens_details/reasoning_tokens")
+            .and_then(|x| x.as_u64()),
+        cached_input_tokens: u
+            .pointer("/prompt_tokens_details/cached_tokens")
+            .and_then(|x| x.as_u64()),
         total_tokens: u.get("total_tokens").and_then(|x| x.as_u64()),
     }
 }
@@ -881,8 +1116,8 @@ impl ProviderAdapter for AnthropicAdapter {
         let start = Instant::now();
         let client = http_client(ctx.timeout_secs);
         let url = format!("{}/models", ctx.base_url.trim_end_matches('/'));
-        let mut req = apply_headers(client.get(&url), ctx)
-            .header("anthropic-version", "2023-06-01");
+        let mut req =
+            apply_headers(client.get(&url), ctx).header("anthropic-version", "2023-06-01");
         if let Some(k) = &ctx.api_key {
             req = req.header("x-api-key", k.as_str());
         }
@@ -892,7 +1127,11 @@ impl ProviderAdapter for AnthropicAdapter {
                 let code = resp.status().as_u16();
                 if (200..300).contains(&code) {
                     let v: Value = resp.json().await.unwrap_or(json!({}));
-                    let count = v.get("data").and_then(|d| d.as_array()).map(|a| a.len()).unwrap_or(0);
+                    let count = v
+                        .get("data")
+                        .and_then(|d| d.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
                     Ok(ConnectionReport {
                         status: ConnectionStatus::Connected,
                         latency_ms: Some(latency),
@@ -903,7 +1142,11 @@ impl ProviderAdapter for AnthropicAdapter {
                 } else if code == 404 {
                     // Endpoint de listagem indisponível: conexão pode estar ok;
                     // marcamos como conectado apenas se houver chave configurada.
-                    let has_key = ctx.api_key.as_deref().map(|k| !k.is_empty()).unwrap_or(false);
+                    let has_key = ctx
+                        .api_key
+                        .as_deref()
+                        .map(|k| !k.is_empty())
+                        .unwrap_or(false);
                     Ok(ConnectionReport {
                         status: if has_key { ConnectionStatus::Connected } else { ConnectionStatus::AuthenticationRequired },
                         latency_ms: Some(latency),
@@ -936,11 +1179,15 @@ impl ProviderAdapter for AnthropicAdapter {
     async fn discover_models(&self, ctx: &ProviderContext) -> Result<Vec<ModelInfo>> {
         let client = http_client(ctx.timeout_secs);
         let url = format!("{}/models", ctx.base_url.trim_end_matches('/'));
-        let mut req = apply_headers(client.get(&url), ctx).header("anthropic-version", "2023-06-01");
+        let mut req =
+            apply_headers(client.get(&url), ctx).header("anthropic-version", "2023-06-01");
         if let Some(k) = &ctx.api_key {
             req = req.header("x-api-key", k.as_str());
         }
-        let resp = req.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         if resp.status().as_u16() == 404 {
             return Err(AoryuError::UnsupportedEndpoint(
                 "anthropic: endpoint /models não disponível para esta conta; use cadastro manual ou catálogo".to_string(),
@@ -973,7 +1220,9 @@ impl ProviderAdapter for AnthropicAdapter {
         let mut messages = Vec::new();
         for m in &req.messages {
             if m.role == aoryu_core::Role::System {
-                if !system.is_empty() { system.push('\n'); }
+                if !system.is_empty() {
+                    system.push('\n');
+                }
                 system.push_str(&m.content);
             } else {
                 messages.push(json!({ "role": m.role.as_str(), "content": m.content }));
@@ -987,20 +1236,30 @@ impl ProviderAdapter for AnthropicAdapter {
         if !system.is_empty() {
             body["system"] = json!(system);
         }
-        if let Some(t) = req.temperature { body["temperature"] = json!(t); }
+        if let Some(t) = req.temperature {
+            body["temperature"] = json!(t);
+        }
         if !req.tools.is_empty() {
-            body["tools"] = json!(req.tools.iter().map(|t| json!({
-                "name": t.name, "description": t.description, "input_schema": t.parameters
-            })).collect::<Vec<_>>());
+            body["tools"] = json!(req
+                .tools
+                .iter()
+                .map(|t| json!({
+                    "name": t.name, "description": t.description, "input_schema": t.parameters
+                }))
+                .collect::<Vec<_>>());
         }
         for (k, v) in &req.provider_options {
             body[k] = v.clone();
         }
-        let mut r = apply_headers(client.post(&url).json(&body), ctx).header("anthropic-version", "2023-06-01");
+        let mut r = apply_headers(client.post(&url).json(&body), ctx)
+            .header("anthropic-version", "2023-06-01");
         if let Some(k) = &ctx.api_key {
             r = r.header("x-api-key", k.as_str());
         }
-        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let resp = r
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         let v = ensure_ok(resp, "anthropic").await?;
         // Parse: content blocks
         let mut text = String::new();
@@ -1018,18 +1277,30 @@ impl ProviderAdapter for AnthropicAdapter {
                 }
             }
         }
-        let usage = v.get("usage").map(|u| aoryu_core::Usage {
-            input_tokens: u.get("input_tokens").and_then(|x| x.as_u64()),
-            output_tokens: u.get("output_tokens").and_then(|x| x.as_u64()),
-            reasoning_tokens: None,
-            cached_input_tokens: u.pointer("/cache_read_input_tokens").and_then(|x| x.as_u64()),
-            total_tokens: None,
-        }).unwrap_or_default();
+        let usage = v
+            .get("usage")
+            .map(|u| aoryu_core::Usage {
+                input_tokens: u.get("input_tokens").and_then(|x| x.as_u64()),
+                output_tokens: u.get("output_tokens").and_then(|x| x.as_u64()),
+                reasoning_tokens: None,
+                cached_input_tokens: u
+                    .pointer("/cache_read_input_tokens")
+                    .and_then(|x| x.as_u64()),
+                total_tokens: None,
+            })
+            .unwrap_or_default();
         Ok(ChatResponse {
             text,
-            tool_calls: if tool_calls.is_empty() { None } else { Some(json!(tool_calls)) },
+            tool_calls: if tool_calls.is_empty() {
+                None
+            } else {
+                Some(json!(tool_calls))
+            },
             usage,
-            model: v.get("model").and_then(|m| m.as_str()).map(|s| s.to_string()),
+            model: v
+                .get("model")
+                .and_then(|m| m.as_str())
+                .map(|s| s.to_string()),
             request_id: v.get("id").and_then(|i| i.as_str()).map(|s| s.to_string()),
             raw: Some(v),
         })
@@ -1065,7 +1336,11 @@ impl ProviderAdapter for GeminiAdapter {
                 let code = resp.status().as_u16();
                 if (200..300).contains(&code) {
                     let v: Value = resp.json().await.unwrap_or(json!({}));
-                    let count = v.get("models").and_then(|d| d.as_array()).map(|a| a.len()).unwrap_or(0);
+                    let count = v
+                        .get("models")
+                        .and_then(|d| d.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
                     Ok(ConnectionReport {
                         status: ConnectionStatus::Connected,
                         latency_ms: Some(latency),
@@ -1102,7 +1377,10 @@ impl ProviderAdapter for GeminiAdapter {
         if let Some(k) = &ctx.api_key {
             req = req.header("x-goog-api-key", k.as_str());
         }
-        let resp = req.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         let v = ensure_ok(resp, "gemini").await?;
         let mut out = Vec::new();
         if let Some(arr) = v.get("models").and_then(|d| d.as_array()) {
@@ -1132,12 +1410,17 @@ impl ProviderAdapter for GeminiAdapter {
     async fn execute_chat(&self, req: &ChatRequest, ctx: &ProviderContext) -> Result<ChatResponse> {
         let client = http_client(ctx.timeout_secs);
         let model = req.model.trim_start_matches("models/");
-        let url = format!("{}/models/{model}:generateContent", ctx.base_url.trim_end_matches('/'));
+        let url = format!(
+            "{}/models/{model}:generateContent",
+            ctx.base_url.trim_end_matches('/')
+        );
         let mut system_text = String::new();
         let mut contents = Vec::new();
         for m in &req.messages {
             if m.role == aoryu_core::Role::System {
-                if !system_text.is_empty() { system_text.push('\n'); }
+                if !system_text.is_empty() {
+                    system_text.push('\n');
+                }
                 system_text.push_str(&m.content);
             } else {
                 contents.push(json!({
@@ -1151,8 +1434,12 @@ impl ProviderAdapter for GeminiAdapter {
             body["systemInstruction"] = json!({ "parts": [{ "text": system_text }] });
         }
         let mut gen_config = json!({});
-        if let Some(t) = req.temperature { gen_config["temperature"] = json!(t); }
-        if let Some(t) = req.max_tokens { gen_config["maxOutputTokens"] = json!(t); }
+        if let Some(t) = req.temperature {
+            gen_config["temperature"] = json!(t);
+        }
+        if let Some(t) = req.max_tokens {
+            gen_config["maxOutputTokens"] = json!(t);
+        }
         if !gen_config.as_object().unwrap().is_empty() {
             body["generationConfig"] = gen_config;
         }
@@ -1168,34 +1455,55 @@ impl ProviderAdapter for GeminiAdapter {
         if let Some(k) = &ctx.api_key {
             r = r.header("x-goog-api-key", k.as_str());
         }
-        let resp = r.send().await.map_err(|e| AoryuError::Network(format!("{e}")))?;
+        let resp = r
+            .send()
+            .await
+            .map_err(|e| AoryuError::Network(format!("{e}")))?;
         let v = ensure_ok(resp, "gemini").await?;
         let text = v
             .pointer("/candidates/0/content/parts")
             .and_then(|p| p.as_array())
-            .map(|arr| arr.iter().filter_map(|part| part.get("text").and_then(|t| t.as_str())).collect::<Vec<_>>().join(""))
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|part| part.get("text").and_then(|t| t.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("")
+            })
             .unwrap_or_default();
         // functionCall parts preservadas (formato Gemini) para o loop de ferramentas.
         let tool_calls = v
             .pointer("/candidates/0/content/parts")
             .and_then(|p| p.as_array())
             .map(|arr| {
-                let calls: Vec<&Value> = arr.iter().filter(|part| part.get("functionCall").is_some()).collect();
-                if calls.is_empty() { None } else { Some(json!(calls)) }
+                let calls: Vec<&Value> = arr
+                    .iter()
+                    .filter(|part| part.get("functionCall").is_some())
+                    .collect();
+                if calls.is_empty() {
+                    None
+                } else {
+                    Some(json!(calls))
+                }
             })
             .unwrap_or(None);
-        let usage = v.get("usageMetadata").map(|u| aoryu_core::Usage {
-            input_tokens: u.get("promptTokenCount").and_then(|x| x.as_u64()),
-            output_tokens: u.get("candidatesTokenCount").and_then(|x| x.as_u64()),
-            reasoning_tokens: u.get("thoughtsTokenCount").and_then(|x| x.as_u64()),
-            cached_input_tokens: u.get("cachedContentTokenCount").and_then(|x| x.as_u64()),
-            total_tokens: u.get("totalTokenCount").and_then(|x| x.as_u64()),
-        }).unwrap_or_default();
+        let usage = v
+            .get("usageMetadata")
+            .map(|u| aoryu_core::Usage {
+                input_tokens: u.get("promptTokenCount").and_then(|x| x.as_u64()),
+                output_tokens: u.get("candidatesTokenCount").and_then(|x| x.as_u64()),
+                reasoning_tokens: u.get("thoughtsTokenCount").and_then(|x| x.as_u64()),
+                cached_input_tokens: u.get("cachedContentTokenCount").and_then(|x| x.as_u64()),
+                total_tokens: u.get("totalTokenCount").and_then(|x| x.as_u64()),
+            })
+            .unwrap_or_default();
         Ok(ChatResponse {
             text,
             tool_calls,
             usage,
-            model: v.get("modelVersion").and_then(|m| m.as_str()).map(|s| s.to_string()),
+            model: v
+                .get("modelVersion")
+                .and_then(|m| m.as_str())
+                .map(|s| s.to_string()),
             request_id: None,
             raw: Some(v),
         })
@@ -1203,7 +1511,10 @@ impl ProviderAdapter for GeminiAdapter {
 }
 
 /// Fábrica de adaptadores por provider_id/protocolo.
-pub fn create_adapter(provider_id: &str, protocol: aoryu_core::ApiProtocol) -> Box<dyn ProviderAdapter> {
+pub fn create_adapter(
+    provider_id: &str,
+    protocol: aoryu_core::ApiProtocol,
+) -> Box<dyn ProviderAdapter> {
     match provider_id {
         "anthropic" => Box::new(AnthropicAdapter),
         "google-gemini" | "gemini" => Box::new(GeminiAdapter),
@@ -1253,15 +1564,26 @@ mod tests {
         s.push("nk>pensando aqui</thi", &mut out);
         s.push("nk>resposta final", &mut out);
         s.flush(&mut out);
-        let thinking: String = out.iter().filter_map(|e| match e {
-            StreamEvent::ThinkingDelta { text } => Some(text.as_str()),
-            _ => None,
-        }).collect::<Vec<_>>().join("");
-        let text: String = out.iter().filter_map(|e| match e {
-            StreamEvent::TextDelta { text } => Some(text.as_str()),
-            _ => None,
-        }).collect::<Vec<_>>().join("");
-        assert_eq!(thinking, "pensando aqui", "thinking={thinking:?} eventos={out:?}");
+        let thinking: String = out
+            .iter()
+            .filter_map(|e| match e {
+                StreamEvent::ThinkingDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("");
+        let text: String = out
+            .iter()
+            .filter_map(|e| match e {
+                StreamEvent::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("");
+        assert_eq!(
+            thinking, "pensando aqui",
+            "thinking={thinking:?} eventos={out:?}"
+        );
         assert_eq!(text, "antes resposta final", "text={text:?}");
     }
 
@@ -1270,7 +1592,15 @@ mod tests {
         let mut think = ThinkSplitter::new();
         let v = json!({"choices":[{"delta":{"reasoning_content":"hmm ","content":"oi"}}]});
         let evs = extract_stream_deltas(&v, &mut think);
-        assert!(evs.iter().any(|e| matches!(e, StreamEvent::ThinkingDelta { text } if text == "hmm ")), "{evs:?}");
-        assert!(evs.iter().any(|e| matches!(e, StreamEvent::TextDelta { text } if text == "oi")), "{evs:?}");
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, StreamEvent::ThinkingDelta { text } if text == "hmm ")),
+            "{evs:?}"
+        );
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, StreamEvent::TextDelta { text } if text == "oi")),
+            "{evs:?}"
+        );
     }
 }

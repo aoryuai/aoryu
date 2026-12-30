@@ -1,0 +1,23 @@
+AORYU — Instalação limpa estilo Claude/OpenCode (Windows)
+==========================================================
+IMPORTANTE: este sandbox de desenvolvimento é Linux ARM64; os binários aqui
+são Linux. Para gerar o .exe real do Windows, rode na sua máquina Windows:
+
+  cd apps\aoryu-desktop
+  cargo tauri build --bundles nsis
+
+Isso gera o instalador AORYU_0.1.0_x64-setup.exe, que instala TUDO junto
+na pasta escolhida (ex.: C:\Program Files\AORYU):
+  aoryu-desktop.exe   (app Tauri + React)
+  aoryu.exe           (CLI + daemon)
+  aoryu-engine-rs.exe (engine de inferência)
+  aoryu-gui.exe       (GUI Rust legada)
+
+Ao abrir o app pela PRIMEIRA vez, ele cria sozinho (sem você montar nada):
+  %APPDATA%\aoryu\config.toml      (configuração padrão gerada)
+  %APPDATA%\aoryu\models\          (coloque seus .gguf aqui)
+  %APPDATA%\aoryu\sessions\  logs\  catalog\  skills\  agents\
+  %APPDATA%\aoryu\plugins\  memory\  agent-runs\  workspace\
+  %APPDATA%\aoryu\install-info.json (onde está instalado e os caminhos)
+E mostra o cartão "Bem-vindo ao AORYU" com todos os caminhos.
+Nas próximas aberturas, nada é sobrescrito.

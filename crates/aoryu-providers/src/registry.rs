@@ -50,11 +50,20 @@ pub struct ProviderDescriptor {
     pub requires_deployment: bool,
 }
 
-fn default_discovery() -> String { "api".to_string() }
-fn default_adapter_version() -> String { "0.1.0".to_string() }
+fn default_discovery() -> String {
+    "api".to_string()
+}
+fn default_adapter_version() -> String {
+    "0.1.0".to_string()
+}
 
 impl ProviderDescriptor {
-    pub fn new(id: &str, name: &str, category: ProviderCategory, status: IntegrationStatus) -> Self {
+    pub fn new(
+        id: &str,
+        name: &str,
+        category: ProviderCategory,
+        status: IntegrationStatus,
+    ) -> Self {
         Self {
             id: id.to_string(),
             name: name.to_string(),
@@ -105,7 +114,10 @@ impl ProviderDescriptor {
     /// Invariantes mínimas de um descritor TOML profissional do registry.
     pub fn validate(&self) -> Result<(), String> {
         if self.id.is_empty()
-            || !self.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         {
             return Err(format!("id inválido (use [a-z0-9-_]): '{}'", self.id));
         }
@@ -114,7 +126,9 @@ impl ProviderDescriptor {
         }
         if let Some(u) = &self.default_base_url {
             if !(u.starts_with("http://") || u.starts_with("https://")) {
-                return Err(format!("default_base_url deve começar com http(s)://: '{u}'"));
+                return Err(format!(
+                    "default_base_url deve começar com http(s)://: '{u}'"
+                ));
             }
         }
         if !["api", "catalog", "manual", "deployment"].contains(&self.discovery.as_str()) {
@@ -171,7 +185,10 @@ impl ProviderRegistry {
     }
 
     pub fn by_category(&self, cat: ProviderCategory) -> Vec<&ProviderDescriptor> {
-        self.providers.iter().filter(|p| p.category == cat).collect()
+        self.providers
+            .iter()
+            .filter(|p| p.category == cat)
+            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -223,7 +240,9 @@ pub struct RegistryLoadReport {
 }
 
 fn collect_toml_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).collect();
     paths.sort();
     for path in paths {
@@ -252,7 +271,12 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
         ProviderDescriptor::new("openai", "OpenAI", ModelProvider, Partial)
             .with_url("https://api.openai.com/v1")
             .with_protocols(vec![ApiProtocol::OpenAi])
-            .with_modalities(vec![Modality::Text, Modality::Image, Modality::Audio, Modality::Embedding]),
+            .with_modalities(vec![
+                Modality::Text,
+                Modality::Image,
+                Modality::Audio,
+                Modality::Embedding,
+            ]),
     );
     v.push(
         ProviderDescriptor::new("anthropic", "Anthropic", ModelProvider, Partial)
@@ -261,10 +285,20 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
             .with_modalities(vec![Modality::Text, Modality::Image]),
     );
     v.push(
-        ProviderDescriptor::new("google-gemini", "Google Gemini (AI Studio)", ModelProvider, Partial)
-            .with_url("https://generativelanguage.googleapis.com/v1beta")
-            .with_protocols(vec![ApiProtocol::Gemini])
-            .with_modalities(vec![Modality::Text, Modality::Image, Modality::Audio, Modality::Video]),
+        ProviderDescriptor::new(
+            "google-gemini",
+            "Google Gemini (AI Studio)",
+            ModelProvider,
+            Partial,
+        )
+        .with_url("https://generativelanguage.googleapis.com/v1beta")
+        .with_protocols(vec![ApiProtocol::Gemini])
+        .with_modalities(vec![
+            Modality::Text,
+            Modality::Image,
+            Modality::Audio,
+            Modality::Video,
+        ]),
     );
     v.push(
         ProviderDescriptor::new("openrouter", "OpenRouter", Gateway, Partial)
@@ -273,8 +307,13 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
             .gateway(),
     );
     v.push(
-        ProviderDescriptor::new("openai-compatible", "OpenAI-compatible (genérico)", Custom, Partial)
-            .with_protocols(vec![ApiProtocol::OpenAiCompatible]),
+        ProviderDescriptor::new(
+            "openai-compatible",
+            "OpenAI-compatible (genérico)",
+            Custom,
+            Partial,
+        )
+        .with_protocols(vec![ApiProtocol::OpenAiCompatible]),
     );
 
     // ---- Laboratórios / provedores de modelo (catalogados, adaptador planejado) ----
@@ -290,7 +329,11 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
         ("cohere", "Cohere", Some("https://api.cohere.com/v2")),
         ("ai21", "AI21 Labs", None),
         ("meta", "Meta (Llama API)", None),
-        ("perplexity", "Perplexity", Some("https://api.perplexity.ai")),
+        (
+            "perplexity",
+            "Perplexity",
+            Some("https://api.perplexity.ai"),
+        ),
         ("qwen-cloud", "Qwen Cloud (Alibaba)", None),
         ("moonshot", "Moonshot AI / Kimi", None),
         ("minimax", "MiniMax", None),
@@ -307,7 +350,11 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
     // executável hoje via OpenAiAdapter com a base_url do registry.
     const LABS_COMPAT: &[&str] = &["mistral", "xai", "deepseek", "perplexity"];
     for (id, name, url) in labs {
-        let status = if LABS_COMPAT.contains(id) { Partial } else { CatalogOnly };
+        let status = if LABS_COMPAT.contains(id) {
+            Partial
+        } else {
+            CatalogOnly
+        };
         let mut d = ProviderDescriptor::new(id, name, ModelProvider, status)
             .with_protocols(vec![ApiProtocol::OpenAiCompatible]);
         if let Some(u) = url {
@@ -325,11 +372,31 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
     let inference: &[(&str, &str, Option<&str>)] = &[
         ("groq", "Groq", Some("https://api.groq.com/openai/v1")),
         ("cerebras", "Cerebras", Some("https://api.cerebras.ai/v1")),
-        ("together", "Together AI", Some("https://api.together.xyz/v1")),
-        ("fireworks", "Fireworks AI", Some("https://api.fireworks.ai/inference/v1")),
-        ("deepinfra", "DeepInfra", Some("https://api.deepinfra.com/v1/openai")),
-        ("huggingface", "Hugging Face Inference Providers", Some("https://router.huggingface.co/v1")),
-        ("replicate", "Replicate", Some("https://api.replicate.com/v1")),
+        (
+            "together",
+            "Together AI",
+            Some("https://api.together.xyz/v1"),
+        ),
+        (
+            "fireworks",
+            "Fireworks AI",
+            Some("https://api.fireworks.ai/inference/v1"),
+        ),
+        (
+            "deepinfra",
+            "DeepInfra",
+            Some("https://api.deepinfra.com/v1/openai"),
+        ),
+        (
+            "huggingface",
+            "Hugging Face Inference Providers",
+            Some("https://router.huggingface.co/v1"),
+        ),
+        (
+            "replicate",
+            "Replicate",
+            Some("https://api.replicate.com/v1"),
+        ),
         ("baseten", "Baseten", None),
         ("runpod", "RunPod", None),
         ("modal", "Modal", None),
@@ -337,7 +404,11 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
         ("novita", "Novita AI", None),
         ("nebius", "Nebius AI Studio", None),
         ("lambda", "Lambda AI", None),
-        ("sambanova", "SambaNova", Some("https://api.sambanova.ai/v1")),
+        (
+            "sambanova",
+            "SambaNova",
+            Some("https://api.sambanova.ai/v1"),
+        ),
         ("nvidia-nim", "NVIDIA NIM", None),
         ("coreweave", "CoreWeave", None),
         ("scaleway", "Scaleway", None),
@@ -353,10 +424,20 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
     // OpenAI-compatible documentado com base_url pública de chat completions.
     // Replicate (predictions API) e os sem endpoint ficam CatalogOnly honestos.
     const INFERENCE_COMPAT: &[&str] = &[
-        "groq", "cerebras", "together", "fireworks", "deepinfra", "sambanova", "huggingface",
+        "groq",
+        "cerebras",
+        "together",
+        "fireworks",
+        "deepinfra",
+        "sambanova",
+        "huggingface",
     ];
     for (id, name, url) in inference {
-        let status = if INFERENCE_COMPAT.contains(id) { Partial } else { CatalogOnly };
+        let status = if INFERENCE_COMPAT.contains(id) {
+            Partial
+        } else {
+            CatalogOnly
+        };
         let mut d = ProviderDescriptor::new(id, name, InferenceProvider, status)
             .with_protocols(vec![ApiProtocol::OpenAiCompatible]);
         if let Some(u) = url {
@@ -388,28 +469,64 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
 
     // ---- Especializados multimodais ----
     let specialized: &[(&str, &str, ProviderCategory, Vec<Modality>)] = &[
-        ("black-forest-labs", "Black Forest Labs", ImageProvider, vec![Modality::Image]),
-        ("stability-ai", "Stability AI", ImageProvider, vec![Modality::Image]),
+        (
+            "black-forest-labs",
+            "Black Forest Labs",
+            ImageProvider,
+            vec![Modality::Image],
+        ),
+        (
+            "stability-ai",
+            "Stability AI",
+            ImageProvider,
+            vec![Modality::Image],
+        ),
         ("recraft", "Recraft", ImageProvider, vec![Modality::Image]),
-        ("fal-ai", "fal.ai", ImageProvider, vec![Modality::Image, Modality::Video]),
-        ("elevenlabs", "ElevenLabs", AudioProvider, vec![Modality::Audio]),
+        (
+            "fal-ai",
+            "fal.ai",
+            ImageProvider,
+            vec![Modality::Image, Modality::Video],
+        ),
+        (
+            "elevenlabs",
+            "ElevenLabs",
+            AudioProvider,
+            vec![Modality::Audio],
+        ),
         ("deepgram", "Deepgram", AudioProvider, vec![Modality::Audio]),
-        ("assemblyai", "AssemblyAI", AudioProvider, vec![Modality::Audio]),
+        (
+            "assemblyai",
+            "AssemblyAI",
+            AudioProvider,
+            vec![Modality::Audio],
+        ),
         ("soniox", "Soniox", AudioProvider, vec![Modality::Audio]),
-        ("voyage-ai", "Voyage AI", EmbeddingProvider, vec![Modality::Embedding]),
-        ("jina-ai", "Jina AI", EmbeddingProvider, vec![Modality::Embedding]),
+        (
+            "voyage-ai",
+            "Voyage AI",
+            EmbeddingProvider,
+            vec![Modality::Embedding],
+        ),
+        (
+            "jina-ai",
+            "Jina AI",
+            EmbeddingProvider,
+            vec![Modality::Embedding],
+        ),
         ("runway", "Runway", VideoProvider, vec![Modality::Video]),
     ];
     for (id, name, cat, mods) in specialized {
-        v.push(
-            ProviderDescriptor::new(id, name, *cat, CatalogOnly)
-                .with_modalities(mods.clone()),
-        );
+        v.push(ProviderDescriptor::new(id, name, *cat, CatalogOnly).with_modalities(mods.clone()));
     }
 
     // ---- Runtimes locais (adaptadores em aoryu-runtime) ----
     let locals: &[(&str, &str, Option<&str>)] = &[
-        ("aoryu", "Aoryu Runtime (local)", Some("http://127.0.0.1:8080/v1")),
+        (
+            "aoryu",
+            "Aoryu Runtime (local)",
+            Some("http://127.0.0.1:8080/v1"),
+        ),
         ("ollama", "Ollama", Some("http://127.0.0.1:11434")),
         ("llama-cpp", "llama.cpp", Some("http://127.0.0.1:8080/v1")),
         ("lm-studio", "LM Studio", Some("http://127.0.0.1:1234/v1")),
@@ -422,13 +539,21 @@ pub fn builtin_providers() -> Vec<ProviderDescriptor> {
         ("tgi", "Hugging Face TGI", None),
     ];
     for (id, name, url) in locals {
-        let status = if *id == "aoryu" || *id == "ollama" || *id == "llama-cpp" || *id == "lm-studio" || *id == "vllm" {
+        let status = if *id == "aoryu"
+            || *id == "ollama"
+            || *id == "llama-cpp"
+            || *id == "lm-studio"
+            || *id == "vllm"
+        {
             Experimental
         } else {
             CatalogOnly
         };
         let mut d = ProviderDescriptor::new(id, name, LocalRuntime, status)
-            .with_protocols(vec![ApiProtocol::LocalRuntime, ApiProtocol::OpenAiCompatible])
+            .with_protocols(vec![
+                ApiProtocol::LocalRuntime,
+                ApiProtocol::OpenAiCompatible,
+            ])
             .with_discovery("api");
         if let Some(u) = url {
             d = d.with_url(u);
@@ -451,7 +576,11 @@ mod tests {
         assert!(r.get("anthropic").is_some());
         assert!(r.get("openrouter").is_some());
         assert!(r.get("ollama").is_some());
-        assert!(r.len() >= 60, "catálogo base deve ser amplo, tem {}", r.len());
+        assert!(
+            r.len() >= 60,
+            "catálogo base deve ser amplo, tem {}",
+            r.len()
+        );
     }
 
     #[test]
@@ -488,7 +617,12 @@ mod tests {
 
     #[test]
     fn descriptor_validate_rejects_bad_base_url() {
-        let mut d = ProviderDescriptor::new("demo-prov", "Demo", ProviderCategory::Custom, IntegrationStatus::CatalogOnly);
+        let mut d = ProviderDescriptor::new(
+            "demo-prov",
+            "Demo",
+            ProviderCategory::Custom,
+            IntegrationStatus::CatalogOnly,
+        );
         d.default_base_url = Some("ftp://exemplo.invalid".into());
         assert!(d.validate().is_err());
         d.default_base_url = Some("https://exemplo.invalid/v1".into());

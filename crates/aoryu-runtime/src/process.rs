@@ -83,7 +83,9 @@ impl ProcessManager {
         {
             let reg = self.registry.lock().await;
             if reg.contains_key(id) {
-                return Err(AoryuError::other(format!("processo '{id}' já está registrado/ativo")));
+                return Err(AoryuError::other(format!(
+                    "processo '{id}' já está registrado/ativo"
+                )));
             }
         }
         std::fs::create_dir_all(Self::log_dir())?;
@@ -126,7 +128,10 @@ impl ProcessManager {
             background,
         };
         self.children.lock().await.insert(id.to_string(), child);
-        self.registry.lock().await.insert(id.to_string(), mp.clone());
+        self.registry
+            .lock()
+            .await
+            .insert(id.to_string(), mp.clone());
         self.persist_registry().await;
         Ok(mp)
     }
@@ -172,11 +177,26 @@ impl ProcessManager {
             )));
         }
         let (program, args, runtime, model, port, base_url, background) = (
-            mp.program.clone(), mp.args.clone(), mp.runtime.clone(), mp.model.clone(),
-            mp.port, mp.base_url.clone(), mp.background,
+            mp.program.clone(),
+            mp.args.clone(),
+            mp.runtime.clone(),
+            mp.model.clone(),
+            mp.port,
+            mp.base_url.clone(),
+            mp.background,
         );
         self.stop(id).await?;
-        self.start(id, &runtime, model.as_deref(), &program, &args, port, &base_url, background).await
+        self.start(
+            id,
+            &runtime,
+            model.as_deref(),
+            &program,
+            &args,
+            port,
+            &base_url,
+            background,
+        )
+        .await
     }
 
     pub async fn stop_all(&self) -> usize {
@@ -190,7 +210,8 @@ impl ProcessManager {
 
     async fn persist_registry(&self) {
         let reg = self.registry.lock().await;
-        let text = serde_json::to_string_pretty(&reg.values().collect::<Vec<_>>()).unwrap_or_default();
+        let text =
+            serde_json::to_string_pretty(&reg.values().collect::<Vec<_>>()).unwrap_or_default();
         let _ = std::fs::write(Self::registry_path(), text);
     }
 
@@ -230,13 +251,21 @@ fn kill_pid(pid: u32) {
 
 /// Estima se um modelo GGUF cabe na VRAM/RAM disponíveis (heurística honesta).
 /// Retorna (cabe, mensagem). Não presume que toda a VRAM está livre.
-pub fn estimate_fit(model_size_mb: u64, vram_mb: Option<u64>, ram_mb: u64, reserve_fraction: f64) -> (bool, String) {
+pub fn estimate_fit(
+    model_size_mb: u64,
+    vram_mb: Option<u64>,
+    ram_mb: u64,
+    reserve_fraction: f64,
+) -> (bool, String) {
     // Reserva de sistema/overhead KV cache: ~20% além dos pesos.
     let needed = (model_size_mb as f64 * 1.2) as u64;
     if let Some(vram) = vram_mb {
         let usable = (vram as f64 * (1.0 - reserve_fraction)) as u64;
         if needed <= usable {
-            return (true, format!("cabe na VRAM ({needed} MB estimados vs {usable} MB utilizáveis)"));
+            return (
+                true,
+                format!("cabe na VRAM ({needed} MB estimados vs {usable} MB utilizáveis)"),
+            );
         }
         // Offload parcial pode funcionar com RAM; avisamos em vez de bloquear.
         if needed <= ram_mb {
@@ -245,12 +274,21 @@ pub fn estimate_fit(model_size_mb: u64, vram_mb: Option<u64>, ram_mb: u64, reser
                 ram_mb
             ));
         }
-        return (false, format!("modelo grande demais: {needed} MB estimados, RAM total {ram_mb} MB"));
+        return (
+            false,
+            format!("modelo grande demais: {needed} MB estimados, RAM total {ram_mb} MB"),
+        );
     }
     if needed <= ram_mb {
-        (true, format!("cabe na RAM ({needed} MB estimados vs {ram_mb} MB) — execução em CPU"))
+        (
+            true,
+            format!("cabe na RAM ({needed} MB estimados vs {ram_mb} MB) — execução em CPU"),
+        )
     } else {
-        (false, format!("modelo grande demais para a RAM: {needed} MB vs {ram_mb} MB"))
+        (
+            false,
+            format!("modelo grande demais para a RAM: {needed} MB vs {ram_mb} MB"),
+        )
     }
 }
 

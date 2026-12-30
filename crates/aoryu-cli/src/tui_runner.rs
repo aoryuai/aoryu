@@ -1,31 +1,47 @@
-﻿//! Worker de tasks da TUI.
+//! Worker de tasks da TUI — sobre o **loop único** do agente.
 //!
-//! Roda em thread propria com runtime Tokio. Recebe `UiCommand` (submit,
-//! steer, cancel, shutdown) e publica `TuiEvent` (streaming de pensamento e
-//! texto, ferramentas, diffs/git, uso de contexto, fim da task).
+//! Roda em thread própria com runtime Tokio. Recebe `UiCommand` (submit,
+//! steer, cancel, aprovação, shutdown) e publica `TuiEvent` (streaming de
+//! pensamento e texto, ferramentas, pedidos de permissão, diffs/git, uso,
+//! fim da task).
 //!
-//! Regras de memoria: historico de cada task e descartado ao terminar; saida
-//! de ferramentas e truncada; eventos sao pequenos e a UI drena com teto.
+//! Desde a unificação (Fase 0/1 do plano fundido), a TUI usa o mesmo
+//! `run_agent_loop` da CLI/daemon — correções de comportamento valem para
+//! os três. Diferenças específicas da TUI ficam aqui:
+//! - **Aprovação inline**: ferramentas destrutivas pedem permissão ao usuário
+//!   (`ApprovalRequested` → caixa y/n/always na tela). O callback do
+//!   `ToolContext` bloqueia a thread do loop até a resposta — seguro porque
+//!   o loop roda no worker, nunca na thread da UI.
+//! - **Steer**: interrompe a geração atual (cancel cooperativo do stream) e
+//!   reinicia o turno com a instrução nova prependida ao prompt.
+//! - **Streaming real**: o executor usa `chat_stream_cb` do gateway e publica
+//!   `Thinking`/`Text` em tempo real; adaptadores sem SSE caem para `chat`.
 
+use crate::{
+    auto_start_runtime, endpoint_healthy, parse_host_from_base_url, parse_port_from_base_url,
+};
 use aoryu_agent::agents::AgentRegistry;
-use aoryu_agent::r#loop::{parse_tool_calls, tool_detail, AgentMode};
-use aoryu_agent::tools::{ToolContext, ToolEngine};
-use aoryu_core::{AoryuConfig, AoryuError, ChatMessage, ChatRequest, ChatResponse, StreamEvent};
+use aoryu_agent::r#loop::{run_agent_loop, tool_detail, AgentMode, ChatExecutor};
+use aoryu_agent::tools::ToolContext;
+use aoryu_core::{
+    AoryuConfig, AoryuError, ChatMessage, ChatRequest, ChatResponse, ProviderInstance, StreamEvent,
+};
 use aoryu_providers::catalog::ModelCatalog;
 use aoryu_providers::credentials::CredentialManager;
 use aoryu_providers::gateway::ApiGateway;
-use aoryu_tui::{FileChangeKind, SubmitRequest, TuiEvent, UiCommand};
-use crate::{parse_port_from_base_url, parse_host_from_base_url, endpoint_healthy, auto_start_runtime};
+use aoryu_tui::{AgentRunView, ApprovalDecision, McpToolView, SubmitRequest, TuiEvent, UiCommand};
+use std::collections::{HashMap, HashSet};
+use std::io::Read as _;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const MAX_STEPS: u32 = 20;
 const MAX_TOOL_OUTPUT_CHARS: usize = 20_000;
 const MAX_DIFF_CHARS: usize = 120_000;
-/// Memoria da conversa da TUI: teto de mensagens e de caracteres.
+/// Memória da conversa da TUI: teto de mensagens e de caracteres.
 const MAX_CONV_MESSAGES: usize = 40;
 const MAX_CONV_CHARS: usize = 48_000;
 fn detect_model_from_base_url(base: &str) -> Option<String> {
@@ -35,7 +51,8 @@ fn detect_model_from_base_url(base: &str) -> Option<String> {
         return None;
     };
     let addr: std::net::SocketAddr = format!("{}:{}", host, port).parse().ok()?;
-    let mut stream = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(800)).ok()?;
+    let mut stream =
+        std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(800)).ok()?;
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(800)));
     use std::io::{Read, Write};
     let req = format!("GET /v1/models HTTP/1.0\r\nHost: {}\r\n\r\n", host);
@@ -43,53 +60,142 @@ fn detect_model_from_base_url(base: &str) -> Option<String> {
     let mut buf = [0u8; 8192];
     let n = stream.read(&mut buf).ok()?;
     let body = String::from_utf8_lossy(&buf[..n]);
-    // crude JSON pick: "id":"..."
     for marker in ["\"id\":\"", "\"id\": \""] {
         if let Some(i) = body.find(marker) {
-            let rest = &body[i+marker.len()..];
+            let rest = &body[i + marker.len()..];
             if let Some(j) = rest.find('"') {
                 let id = rest[..j].trim().to_string();
-                if !id.is_empty() { return Some(id); }
+                if !id.is_empty() {
+                    return Some(id);
+                }
             }
         }
     }
     None
 }
 
+/// Tempo máximo esperando a decisão de permissão do usuário.
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
 
 struct Control {
     task_id: u64,
-    /// Cancelamento definitivo da task (comando Cancel).
-    cancel: AtomicBool,
+    /// Cancelamento definitivo da task (comando Cancel / Ctrl+C na TUI).
+    cancel: Arc<AtomicBool>,
     /// Interrompe a chamada de streaming atual (cancel ou steer).
-    abort: AtomicBool,
-    /// Novo direcionamento pendente (sobrescreve a instrucao anterior).
+    abort: Arc<AtomicBool>,
+    /// Novo direcionamento pendente (sobrescreve a instrução anterior).
     steer: Mutex<Option<String>>,
+    /// Canal de respostas de permissão: id → decisão.
+    approvals: Arc<Mutex<std::collections::HashMap<u64, ApprovalDecision>>>,
+    next_approval_id: AtomicU64,
+    /// Ferramentas liberadas com "sempre permitir" nesta sessão.
+    always_allowed: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Control {
     fn new(task_id: u64) -> Self {
         Self {
             task_id,
-            cancel: AtomicBool::new(false),
-            abort: AtomicBool::new(false),
+            cancel: Arc::new(AtomicBool::new(false)),
+            abort: Arc::new(AtomicBool::new(false)),
             steer: Mutex::new(None),
+            approvals: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            next_approval_id: AtomicU64::new(1),
+            always_allowed: Arc::new(Mutex::new(HashSet::new())),
         }
     }
     fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
-    fn should_abort(&self) -> bool {
-        self.abort.load(Ordering::Relaxed) || self.is_cancelled()
-    }
     fn take_steer(&self) -> Option<String> {
         self.steer.lock().ok().and_then(|mut g| g.take())
     }
+    fn answer_approval(&self, id: u64, decision: ApprovalDecision) {
+        if let Ok(mut g) = self.approvals.lock() {
+            g.insert(id, decision);
+        }
+    }
 }
 
-enum TaskFailure {
-    Cancelled,
-    Error(String),
+/// Executor do loop único com streaming real via gateway.
+/// Publica thinking/texto em tempo real como `TuiEvent` e respeita o
+/// cancelamento cooperativo (`abort`) durante a geração.
+struct StreamingExecutor {
+    gateway: ApiGateway,
+    instance: ProviderInstance,
+    task_id: u64,
+    events: Sender<TuiEvent>,
+    abort: Arc<AtomicBool>,
+    text_started: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl ChatExecutor for StreamingExecutor {
+    async fn chat(&self, req: &ChatRequest) -> aoryu_core::Result<ChatResponse> {
+        // Fallback não-streaming (também usado se o adaptador não suporta SSE).
+        let resp = self.gateway.chat(&self.instance, req).await?;
+        if !resp.text.is_empty() {
+            let _ = self.events.send(TuiEvent::Text {
+                task_id: self.task_id,
+                text: resp.text.clone(),
+            });
+        }
+        Ok(resp)
+    }
+
+    async fn chat_stream(
+        &self,
+        req: &ChatRequest,
+        _cancel: &AtomicBool,
+        on_delta: &(dyn Fn(StreamEvent) -> bool + Send + Sync),
+    ) -> aoryu_core::Result<ChatResponse> {
+        let events = self.events.clone();
+        let task_id = self.task_id;
+        let abort = self.abort.clone();
+        let started = &self.text_started;
+        let forward = move |ev: StreamEvent| -> bool {
+            if abort.load(Ordering::Relaxed) {
+                return false;
+            }
+            match &ev {
+                StreamEvent::ThinkingDelta { text } if !text.is_empty() => {
+                    let _ = events.send(TuiEvent::Thinking {
+                        task_id,
+                        text: text.clone(),
+                    });
+                }
+                StreamEvent::TextDelta { text } if !text.is_empty() => {
+                    if !started.swap(true, Ordering::Relaxed) {
+                        let _ = events.send(TuiEvent::Stage {
+                            task_id,
+                            stage: "Gerando".into(),
+                        });
+                    }
+                    let _ = events.send(TuiEvent::Text {
+                        task_id,
+                        text: text.clone(),
+                    });
+                }
+                StreamEvent::Error { message } => {
+                    let _ = events.send(TuiEvent::Stage {
+                        task_id,
+                        stage: format!("Erro: {message}"),
+                    });
+                }
+                _ => {}
+            }
+            on_delta(ev)
+        };
+        match self
+            .gateway
+            .chat_stream_cb(&self.instance, req, &self.abort, &forward)
+            .await
+        {
+            Ok(resp) => Ok(resp),
+            Err(AoryuError::UnsupportedCapability(_)) => self.chat(req).await,
+            Err(e) => Err(e),
+        }
+    }
 }
 
 /// Inicia a thread do worker. Devolve o handle para encerrar no shutdown.
@@ -118,8 +224,13 @@ pub fn spawn_worker(
         let mut active_skill: Option<String> = None;
         // Modelo ativo trocado na TUI (/model, /use).
         let mut active_model: Option<String> = None;
-        // Memoria multi-turno da sessao TUI (sem a mensagem de system).
+        // Memória multi-turno da sessão TUI (sem a mensagem de system).
         let conversation: Arc<Mutex<Vec<ChatMessage>>> = Arc::new(Mutex::new(Vec::new()));
+        // Cancelamento de subagentes/times da TUI: run_id -> flag; team_id -> flags.
+        let agent_cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let team_cancels: Arc<Mutex<HashMap<u64, Vec<Arc<AtomicBool>>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
 
         loop {
             while let Ok(done_id) = done_rx.try_recv() {
@@ -130,7 +241,6 @@ pub fn spawn_worker(
             let cmd = if active.is_some() {
                 match commands.recv_timeout(Duration::from_millis(25)) {
                     Ok(c) => c,
-                    // Timeout so significa "nada novo enquanto a task roda".
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
@@ -153,7 +263,7 @@ pub fn spawn_worker(
                             task_id: req.task_id,
                             ok: false,
                             text: String::new(),
-                            error: Some("worker ja esta executando outra task".into()),
+                            error: Some("worker já está executando outra task".into()),
                             steps: 0,
                         });
                         continue;
@@ -193,12 +303,12 @@ pub fn spawn_worker(
                         }
                     }
                 }
-                UiCommand::ClearHistory => {
-                    if let Ok(mut conv) = conversation.lock() {
-                        conv.clear();
+                UiCommand::ApprovalDecision { id, decision } => {
+                    if let Some(c) = &active {
+                        c.answer_approval(id, decision);
                     }
                 }
-                UiCommand::NewSession => {
+                UiCommand::ClearHistory | UiCommand::NewSession => {
                     if let Ok(mut conv) = conversation.lock() {
                         conv.clear();
                     }
@@ -210,7 +320,6 @@ pub fn spawn_worker(
                     active_skill = None;
                 }
                 UiCommand::CompactContext => {
-                    // Compacta: mantem apenas as ultimas N mensagens.
                     if let Ok(mut conv) = conversation.lock() {
                         const MAX_COMPACT: usize = 10;
                         if conv.len() > MAX_COMPACT {
@@ -219,12 +328,253 @@ pub fn spawn_worker(
                         }
                     }
                 }
+                UiCommand::Shell { command } => {
+                    let ev = events.clone();
+                    rt.spawn_blocking(move || {
+                        let started = std::time::Instant::now();
+                        let (output, ok) = run_user_shell(&command);
+                        let _ = ev.send(TuiEvent::ShellOutput {
+                            command,
+                            output,
+                            ok,
+                            duration_ms: started.elapsed().as_millis() as u64,
+                        });
+                    });
+                }
+                UiCommand::SwitchSession { id } => match aoryu_core::session::load(&id) {
+                    Ok(sess) => {
+                        let msgs: Vec<(String, String)> = sess
+                            .messages
+                            .iter()
+                            .map(|m| {
+                                let role = match m.role {
+                                    aoryu_core::Role::User => "user".to_string(),
+                                    aoryu_core::Role::Assistant => "agent".to_string(),
+                                    aoryu_core::Role::System => "system".to_string(),
+                                    _ => "system".to_string(),
+                                };
+                                (role, m.content.clone())
+                            })
+                            .collect();
+                        if let Ok(mut conv) = conversation.lock() {
+                            *conv = sess.messages.clone();
+                            trim_conversation(&mut conv);
+                        }
+                        let _ = events.send(TuiEvent::SessionSwitched {
+                            id: sess.id.clone(),
+                            title: sess.title.clone(),
+                            messages: msgs,
+                        });
+                    }
+                    Err(e) => {
+                        let _ = events.send(TuiEvent::Stage {
+                            task_id: 0,
+                            stage: format!("Falha ao trocar de sessão: {e}"),
+                        });
+                    }
+                },
+                UiCommand::RunTeam {
+                    team_id,
+                    prompt,
+                    agents,
+                    mode,
+                } => {
+                    let cfg2 = cfg.clone();
+                    let ev = events.clone();
+                    let ac = agent_cancels.clone();
+                    let tc = team_cancels.clone();
+                    let mdl = active_model.clone();
+                    rt.spawn(async move {
+                        run_team_task(cfg2, team_id, prompt, agents, mode, ev, ac, tc, mdl).await;
+                    });
+                }
+                UiCommand::RunAgent {
+                    team_id,
+                    agent_id,
+                    prompt,
+                    mode,
+                } => {
+                    let cfg2 = cfg.clone();
+                    let ev = events.clone();
+                    let ac = agent_cancels.clone();
+                    let tc = team_cancels.clone();
+                    let mdl = active_model.clone();
+                    rt.spawn(async move {
+                        run_team_task(cfg2, team_id, prompt, vec![agent_id], mode, ev, ac, tc, mdl)
+                            .await;
+                    });
+                }
+                UiCommand::CancelAgent { run_id } => {
+                    let mut hit = false;
+                    if let Ok(g) = agent_cancels.lock() {
+                        for (rid, flag) in g.iter() {
+                            if rid == &run_id || rid.starts_with(&run_id) {
+                                flag.store(true, Ordering::Relaxed);
+                                hit = true;
+                            }
+                        }
+                    }
+                    let _ = aoryu_core::agent_runs::request_cancel(&run_id);
+                    let _ = events.send(TuiEvent::Stage {
+                        task_id: 0,
+                        stage: format!(
+                            "Cancelamento do agente {run_id}: {}",
+                            if hit { "solicitado" } else { "registrado" }
+                        ),
+                    });
+                }
+                UiCommand::CancelTeam { team_id } => {
+                    if let Ok(g) = team_cancels.lock() {
+                        if let Some(flags) = g.get(&team_id) {
+                            for f in flags {
+                                f.store(true, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    let _ = events.send(TuiEvent::Stage {
+                        task_id: 0,
+                        stage: format!("Cancelamento do time #{team_id} solicitado"),
+                    });
+                }
+                UiCommand::McpListTools { server, command } => {
+                    let ev = events.clone();
+                    rt.spawn_blocking(move || {
+                        let (tools, error) = match aoryu_agent::mcp::McpClient::start(&command) {
+                            Ok((mut client, _init)) => match client.list_tools() {
+                                Ok(v) => {
+                                    let mut out = Vec::new();
+                                    if let Some(arr) = v.get("tools").and_then(|t| t.as_array()) {
+                                        for t in arr {
+                                            out.push(McpToolView {
+                                                name: t
+                                                    .get("name")
+                                                    .and_then(|x| x.as_str())
+                                                    .unwrap_or("")
+                                                    .to_string(),
+                                                description: t
+                                                    .get("description")
+                                                    .and_then(|x| x.as_str())
+                                                    .unwrap_or("")
+                                                    .to_string(),
+                                            });
+                                        }
+                                    }
+                                    (out, None)
+                                }
+                                Err(e) => (Vec::new(), Some(e.to_string())),
+                            },
+                            Err(e) => (Vec::new(), Some(e.to_string())),
+                        };
+                        let _ = ev.send(TuiEvent::McpTools {
+                            server,
+                            tools,
+                            error,
+                        });
+                    });
+                }
+                UiCommand::PersistLastSession { id } => {
+                    let mut c = cfg.clone();
+                    c.interface.last_session_id = id;
+                    let _ = c.save();
+                }
+                UiCommand::SetTheme { .. } => {
+                    // Tema e puramente visual: vive na thread da UI (TuiState).
+                }
+                UiCommand::EditInEditor { .. } => {
+                    // Editor externo roda na thread da UI (alternate screen).
+                }
                 UiCommand::Shutdown => break,
             }
         }
-        // Runtime e descartado: tarefas pendentes sao interrompidas e liberadas.
         drop(rt);
     })
+}
+
+/// Executa um shell pedido explicitamente pelo usuário (`!cmd` / `/shell`)
+/// com timeout de 30 s e saída limitada. Nunca é chamado automaticamente.
+fn run_user_shell(command: &str) -> (String, bool) {
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", command]);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "sh".to_string());
+        let mut c = Command::new(shell);
+        c.args(["-lc", command]);
+        c
+    };
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return (format!("falha ao iniciar o shell: {e}"), false),
+    };
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let tx2 = tx.clone();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = out_pipe.as_mut() {
+            let _ = p.read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = err_pipe.as_mut() {
+            let _ = p.read_to_end(&mut buf);
+        }
+        let _ = tx2.send(buf);
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut out = Vec::new();
+                let mut err = Vec::new();
+                if let Ok(v) = rx.recv_timeout(Duration::from_millis(200)) {
+                    out = v;
+                }
+                // Segunda thread manda na mesma fila; drena o que houver.
+                while let Ok(v) = rx.try_recv() {
+                    if out.is_empty() {
+                        out = v;
+                    } else {
+                        err = v;
+                    }
+                }
+                let mut text = String::from_utf8_lossy(&out).to_string();
+                if !err.is_empty() {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    text.push_str(&String::from_utf8_lossy(&err));
+                }
+                if text.trim().is_empty() {
+                    text = format!(
+                        "(sem saída; exit={})",
+                        status
+                            .code()
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "?".into())
+                    );
+                }
+                return (truncate_chars(&text, 8000), status.success());
+            }
+            Ok(None) => {
+                if std::time::Instant::now() > deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return ("timeout de 30 s — processo encerrado".to_string(), false);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return (format!("erro ao aguardar o shell: {e}"), false),
+        }
+    }
 }
 
 fn trim_conversation(conv: &mut Vec<ChatMessage>) {
@@ -237,10 +587,464 @@ fn trim_conversation(conv: &mut Vec<ChatMessage>) {
             break;
         }
         conv.remove(0);
-        while conv.first().map(|m| m.role == aoryu_core::Role::Tool).unwrap_or(false) {
+        while conv
+            .first()
+            .map(|m| m.role == aoryu_core::Role::Tool)
+            .unwrap_or(false)
+        {
             conv.remove(0);
         }
     }
+}
+
+/// Monta o aprovador inline: publica `ApprovalRequested`, bloqueia a thread
+/// do loop até a decisão da TUI (ou timeout/cancelamento) e registra o
+/// "sempre permitir" por ferramenta na sessão.
+fn make_tui_approver(
+    ctrl: Arc<Control>,
+    events: Sender<TuiEvent>,
+    task_id: u64,
+    require_approval: bool,
+) -> Arc<dyn Fn(&str) -> bool + Send + Sync> {
+    Arc::new(move |desc: &str| {
+        if !require_approval {
+            return true;
+        }
+        // O ToolEngine chama approve("<tool> <args-json>"); extraímos a ferramenta.
+        let tool = desc.split_whitespace().next().unwrap_or("").to_string();
+        if !tool.is_empty() {
+            if let Ok(g) = ctrl.always_allowed.lock() {
+                if g.contains(&tool) {
+                    return true;
+                }
+            }
+        }
+        if ctrl.is_cancelled() {
+            return false;
+        }
+        let id = ctrl.next_approval_id.fetch_add(1, Ordering::Relaxed);
+        let preview = approval_preview(&tool, desc);
+        let _ = events.send(TuiEvent::ApprovalRequested {
+            id,
+            task_id,
+            tool: tool.clone(),
+            description: desc.to_string(),
+            preview,
+        });
+        let deadline = std::time::Instant::now() + APPROVAL_TIMEOUT;
+        loop {
+            if ctrl.is_cancelled() {
+                return false;
+            }
+            if let Ok(mut g) = ctrl.approvals.lock() {
+                if let Some(decision) = g.remove(&id) {
+                    return match decision {
+                        ApprovalDecision::Once => true,
+                        ApprovalDecision::Deny => false,
+                        ApprovalDecision::Always => {
+                            if let Ok(mut a) = ctrl.always_allowed.lock() {
+                                a.insert(tool.clone());
+                            }
+                            true
+                        }
+                    };
+                }
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = events.send(TuiEvent::Stage {
+                    task_id,
+                    stage: "Aprovação expirou (5 min) — ação negada por segurança".into(),
+                });
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    })
+}
+
+/// Preview legível para a caixa de permissão: comando ou diff resumido.
+fn approval_preview(tool: &str, desc: &str) -> String {
+    // desc = "<tool> <args-json>"; tentamos extrair comando/caminho legível.
+    let rest = desc.strip_prefix(tool).unwrap_or(desc).trim();
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(rest) {
+        let pick = |keys: &[&str]| -> Option<String> {
+            keys.iter()
+                .find_map(|k| v.get(*k).and_then(|x| x.as_str()).map(|s| s.to_string()))
+        };
+        match tool {
+            "run_command" => {
+                let cmd = pick(&["command"]).unwrap_or_default();
+                return format!("Comando: {cmd}");
+            }
+            "write_file" | "apply_patch" | "undo_file" | "delete_file" | "rename_file"
+            | "copy_file" | "mkdir" => {
+                let path = pick(&["path", "dest", "destination"]).unwrap_or_default();
+                let content = pick(&["content", "patch", "new_text"]).unwrap_or_default();
+                if !content.is_empty() {
+                    let first: String = content.chars().take(600).collect();
+                    return format!("Arquivo: {path}\n---\n{first}");
+                }
+                return format!("Arquivo: {path}");
+            }
+            _ => {}
+        }
+    }
+    let cleaned: String = desc.chars().take(400).collect();
+    cleaned
+}
+
+/// Executor simples (sem streaming) para subagentes do time da TUI.
+struct TeamExecutor {
+    gateway: ApiGateway,
+    instance: ProviderInstance,
+    cancel: Arc<AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl ChatExecutor for TeamExecutor {
+    async fn chat(&self, req: &ChatRequest) -> aoryu_core::Result<ChatResponse> {
+        self.gateway.chat(&self.instance, req).await
+    }
+    async fn chat_stream(
+        &self,
+        req: &ChatRequest,
+        _cancel: &AtomicBool,
+        _on_delta: &(dyn Fn(StreamEvent) -> bool + Send + Sync),
+    ) -> aoryu_core::Result<ChatResponse> {
+        self.chat(req).await
+    }
+}
+
+fn team_view(
+    run_id: &str,
+    team_id: u64,
+    profile: &aoryu_agent::agents::AgentProfile,
+    status: &str,
+    stage: &str,
+    tool: &str,
+    steps: u32,
+    tools: Vec<String>,
+    summary: &str,
+    error: Option<String>,
+    model: &str,
+    task: &str,
+    started: Option<std::time::Instant>,
+) -> AgentRunView {
+    AgentRunView {
+        run_id: run_id.to_string(),
+        team_id,
+        agent_id: profile.id.clone(),
+        agent_name: profile.name.clone(),
+        role: profile.role.clone(),
+        status: status.to_string(),
+        task: task.to_string(),
+        model: model.to_string(),
+        stage: stage.to_string(),
+        current_tool: tool.to_string(),
+        steps,
+        tool_calls: tools,
+        summary: summary.to_string(),
+        error,
+        started_at: started,
+    }
+}
+
+fn agent_mission(profile_id: &str) -> &'static str {
+    match profile_id {
+        "architect" => "Analise a arquitetura/estrutura e proponha o plano tecnico (arquivos, riscos, decisoes). Nao implemente; entregue o plano.",
+        "developer" => "Implemente a solucao no codigo (mudancas pequenas e testaveis). Mostre o que mudou.",
+        "code-reviewer" => "Revise o codigo/mudancas em busca de bugs, regressoes e riscos. Nao edite; entregue achados priorizados.",
+        "debugger" => "Reproduza/diagnostique falhas e proponha correcao minima com validacao.",
+        "tester" => "Defina e/ou execute testes para validar o objetivo. Reporte falhas e cobertura.",
+        "researcher" => "Pesquise no codigo/contexto e traga evidencias (arquivos, funcoes, linhas) relevantes para o objetivo.",
+        "optimizer" => "Identifique gargalos e proponha/aplique otimizacoes seguras com justificativa.",
+        "documenter" => "Documente o que foi feito: como usar, limites e proximos passos.",
+        "master-orchestrator" => "Coordene o time: decomponha o objetivo, identifique dependencias e sintetize um plano de execucao.",
+        _ => "Atue conforme seu papel e entregue um resultado concreto para o objetivo.",
+    }
+}
+
+/// Time de agentes ao vivo na TUI: perfis reais em paralelo (JoinSet),
+/// cada um com sessão própria, AgentRun persistido e `AgentUpdate` em
+/// tempo real (queued → running/waiting_tool → completed/failed/cancelled).
+#[allow(clippy::too_many_arguments)]
+async fn run_team_task(
+    cfg: AoryuConfig,
+    team_id: u64,
+    prompt: String,
+    agents: Vec<String>,
+    mode_str: String,
+    events: Sender<TuiEvent>,
+    agent_cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    team_cancels: Arc<Mutex<HashMap<u64, Vec<Arc<AtomicBool>>>>>,
+    active_model: Option<String>,
+) {
+    let reg = AgentRegistry::load_effective();
+    let wanted: Vec<String> = if agents.is_empty() {
+        vec!["architect".into(), "developer".into(), "tester".into()]
+    } else {
+        agents.clone()
+    };
+    let mut profiles: Vec<aoryu_agent::agents::AgentProfile> = Vec::new();
+    for id in &wanted {
+        match reg.get(id.trim()) {
+            Some(p) => profiles.push(p.clone()),
+            None => {
+                let _ = events.send(TuiEvent::Stage {
+                    task_id: 0,
+                    stage: format!("Perfil '{id}' não encontrado — ignorado"),
+                });
+            }
+        }
+    }
+    if profiles.is_empty() {
+        let _ = events.send(TuiEvent::TeamDone {
+            team_id,
+            ok_count: 0,
+            fail_count: 0,
+            summary:
+                "Nenhum agente válido. Use /team --agents architect,developer,tester <tarefa>."
+                    .into(),
+        });
+        return;
+    }
+    let total = profiles.len();
+    let mode = AgentMode::from_str(&mode_str).unwrap_or(AgentMode::Build);
+    let mode = if matches!(mode, AgentMode::Full) {
+        AgentMode::Build
+    } else {
+        mode
+    };
+    let model_id = active_model
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or_else(|| cfg.models.default_model.clone());
+    let provider_id = cfg.models.default_provider.clone();
+    let workspace = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+
+    // Flags de cancelamento do time (registradas antes de spawnar).
+    let mut team_flags: Vec<Arc<AtomicBool>> = Vec::new();
+    let mut specs: Vec<(aoryu_agent::agents::AgentProfile, String, Arc<AtomicBool>)> = Vec::new();
+    for profile in &profiles {
+        let mut run = aoryu_core::agent_runs::AgentRun::new(
+            profile.id.clone(),
+            profile.name.clone(),
+            prompt.clone(),
+            mode.as_str().to_string(),
+            provider_id.clone(),
+            model_id.clone(),
+        );
+        // Sessão própria por agente (estilo OpenCode).
+        let mut sess = aoryu_core::session::Session::new(
+            format!(
+                "[team:{team_id}] {} - {}",
+                profile.id,
+                prompt.chars().take(60).collect::<String>()
+            ),
+            provider_id.clone(),
+            model_id.clone(),
+        );
+        sess.push(ChatMessage::system(format!(
+            "Agente: {} ({})\nPapel: {}\nObjetivo do time #{}: {}",
+            profile.id, profile.name, profile.role, team_id, prompt
+        )));
+        let _ = aoryu_core::session::save(&sess);
+        run.session_id = Some(sess.id.clone());
+        let _ = aoryu_core::agent_runs::save(&run);
+        let _ = aoryu_core::agent_runs::append_event(
+            &run.run_id,
+            "created",
+            format!("agent {} queued", profile.id),
+            serde_json::json!({"session_id": sess.id}),
+        );
+        let flag = Arc::new(AtomicBool::new(false));
+        team_flags.push(flag.clone());
+        specs.push((profile.clone(), run.run_id.clone(), flag));
+        let _ = events.send(TuiEvent::AgentUpdate {
+            run: team_view(
+                &run.run_id,
+                team_id,
+                profile,
+                "queued",
+                "Na fila",
+                "",
+                0,
+                vec![],
+                "",
+                None,
+                &model_id,
+                &prompt,
+                None,
+            ),
+        });
+    }
+    if let Ok(mut g) = team_cancels.lock() {
+        g.insert(team_id, team_flags.clone());
+    }
+
+    let sem = Arc::new(tokio::sync::Semaphore::new(total.clamp(1, 8)));
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, (profile, run_id, flag)) in specs.iter().cloned().enumerate() {
+        let cfg2 = cfg.clone();
+        let ev = events.clone();
+        let sem2 = sem.clone();
+        let ac = agent_cancels.clone();
+        let prompt2 = prompt.clone();
+        let model2 = model_id.clone();
+        let provider2 = provider_id.clone();
+        let ws2 = workspace.clone();
+        let agent_num = idx + 1;
+        join_set.spawn(async move {
+            let _permit = sem2.acquire().await.ok();
+            if let Ok(mut g) = ac.lock() {
+                g.insert(run_id.clone(), flag.clone());
+            }
+            let started = std::time::Instant::now();
+            let send_view = |status: &str, stage: &str, tool: &str, steps: u32, tools: Vec<String>, summary: &str, error: Option<String>| {
+                let _ = ev.send(TuiEvent::AgentUpdate {
+                    run: team_view(&run_id, team_id, &profile, status, stage, tool, steps, tools, summary, error, &model2, &prompt2, Some(started)),
+                });
+            };
+            send_view("running", "Pensando", "", 0, vec![], "", None);
+            let _ = aoryu_core::agent_runs::update_status(&run_id, aoryu_core::agent_runs::AgentRunStatus::Running, None, None);
+            let _ = aoryu_core::agent_runs::append_event(&run_id, "started", format!("agent {} started", profile.id), serde_json::json!({"agent": profile.id}));
+            // Vigia: cancelamento persistido (CLI/outra UI) vira flag local.
+            let watch_flag = flag.clone();
+            let watch_run = run_id.clone();
+            tokio::spawn(async move {
+                loop {
+                    if aoryu_core::agent_runs::is_cancel_requested(&watch_run) {
+                        watch_flag.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            });
+
+            let task_prompt = format!(
+                "Voce e o agente '{}' ({}) - membro {}/{} de um time AORYU trabalhando em PARALELO.\n\nOBJETIVO DO TIME:\n{}\n\nSEU PAPEL: {}\nSUA MISSAO NESTA RODADA: {}\n\nRegras: seja objetivo, nao invente resultados de ferramentas nao executadas, e termine com um RESUMO CURTO (bullets) do que voce fez/encontrou/decidiu.",
+                profile.id, profile.name, agent_num, total, prompt2, profile.role, agent_mission(&profile.id)
+            );
+
+            let result: Result<(String, u32, Vec<String>), String> = async {
+                let instance = cfg2.default_instance().cloned()
+                    .ok_or_else(|| "Nenhuma conta configurada. Rode `aoryu accounts add <provedor>`.".to_string())?;
+                if model2.trim().is_empty() {
+                    return Err("Nenhum modelo padrão definido. Rode `aoryu models use <provedor/modelo>`.".into());
+                }
+                let creds = CredentialManager::new().map_err(|e| format!("Erro de credenciais: {e}"))?;
+                let mut catalog = ModelCatalog::new();
+                let _ = catalog.load_cache();
+                let gateway = ApiGateway::new(cfg2.clone(), creds)
+                    .with_catalog(Arc::new(tokio::sync::Mutex::new(catalog)));
+                let mut tool_ctx = ToolContext::new(ws2.clone());
+                tool_ctx.approval_required = false;
+                tool_ctx.allow_external_network = cfg2.security.allow_external_network;
+                // Sem aprovador inline no time: ferramentas destrutivas seguem a
+                // política do config via ToolEngine (padrão da CLI team --yes=false
+                // usa aprovação do terminal; na TUI o time roda com as regras do
+                // perfil/modo e o usuário acompanha/cancela ao vivo).
+                let executor = TeamExecutor { gateway, instance, cancel: flag.clone() };
+                let ev_hook = ev.clone();
+                let run_id_hook = run_id.clone();
+                let profile_hook = profile.clone();
+                let model_hook = model2.clone();
+                let prompt_hook = prompt2.clone();
+                let started_hook = started;
+                let tools_hook: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+                let tools_hook2 = tools_hook.clone();
+                let on_event = move |msg: &str| {
+                    if let Some(rest) = msg.strip_prefix("start:") {
+                        let (tool, _detail) = match rest.split_once(':') {
+                            Some((t, d)) => (t.to_string(), d.to_string()),
+                            None => (rest.to_string(), String::new()),
+                        };
+                        if let Ok(mut g) = tools_hook2.lock() {
+                            if !g.contains(&tool) { g.push(tool.clone()); }
+                        }
+                        let _ = aoryu_core::agent_runs::append_event(&run_id_hook, "tool_start", format!("{tool}"), serde_json::json!({"tool": tool}));
+                        let tools_now = tools_hook2.lock().map(|g| g.clone()).unwrap_or_default();
+                        let _ = ev_hook.send(TuiEvent::AgentUpdate {
+                            run: team_view(&run_id_hook, team_id, &profile_hook, "waiting_tool", "Executando ferramenta", &tool, 0, tools_now, "", None, &model_hook, &prompt_hook, Some(started_hook)),
+                        });
+                    } else if msg.starts_with("end:") {
+                        let _ = aoryu_core::agent_runs::append_event(&run_id_hook, "tool_end", msg.to_string(), serde_json::json!({}));
+                    }
+                };
+                match run_agent_loop(&executor, &profile, &model2, &tool_ctx, mode, task_prompt, None, Vec::new(), Some(&on_event), Some(flag.clone())).await {
+                    Ok(run) => {
+                        let tools = tools_hook.lock().map(|g| g.clone()).unwrap_or_else(|_| run.tool_calls_made.clone());
+                        Ok((run.final_text, run.steps, tools))
+                    }
+                    Err(AoryuError::Cancelled) => Err("cancelled".into()),
+                    Err(e) => Err(e.to_string()),
+                }
+            }.await;
+
+            match result {
+                Ok((text, steps, tools)) => {
+                    let summary: String = text.chars().take(4000).collect();
+                    let _ = aoryu_core::agent_runs::update_status(&run_id, aoryu_core::agent_runs::AgentRunStatus::Completed, Some(summary.clone()), None);
+                    if let Ok(mut rr) = aoryu_core::agent_runs::load(&run_id) {
+                        rr.steps = steps;
+                        rr.tool_calls = tools.clone();
+                        let _ = aoryu_core::agent_runs::save(&rr);
+                    }
+                    let _ = aoryu_core::agent_runs::append_event(&run_id, "completed", "agent completed", serde_json::json!({"steps": steps, "tools": tools}));
+                    send_view("completed", "Concluído", "", steps, tools, &summary, None);
+                    (profile.id.clone(), profile.name.clone(), run_id, text, true)
+                }
+                Err(e) => {
+                    let is_cancel = e == "cancelled" || e.to_lowercase().contains("cancel");
+                    let st = if is_cancel { aoryu_core::agent_runs::AgentRunStatus::Cancelled } else { aoryu_core::agent_runs::AgentRunStatus::Failed };
+                    let _ = aoryu_core::agent_runs::update_status(&run_id, st, None, Some(e.clone()));
+                    let _ = aoryu_core::agent_runs::append_event(&run_id, if is_cancel { "cancelled" } else { "failed" }, e.clone(), serde_json::json!({}));
+                    let tools_now = Vec::new();
+                    send_view(if is_cancel { "cancelled" } else { "failed" }, if is_cancel { "Cancelado" } else { "Falhou" }, "", 0, tools_now, "", Some(e.clone()));
+                    (profile.id.clone(), profile.name.clone(), run_id, format!("ERRO: {e}"), false)
+                }
+            }
+        });
+    }
+
+    let mut reports: Vec<(String, String, String, String, bool)> = Vec::new();
+    while let Some(joined) = join_set.join_next().await {
+        match joined {
+            Ok(rep) => reports.push(rep),
+            Err(e) => {
+                let _ = events.send(TuiEvent::Stage {
+                    task_id: 0,
+                    stage: format!("Agente do time falhou ao executar: {e}"),
+                });
+            }
+        }
+    }
+    if let Ok(mut g) = team_cancels.lock() {
+        g.remove(&team_id);
+    }
+    let ok_count = reports.iter().filter(|r| r.4).count();
+    let fail_count = reports.len().saturating_sub(ok_count);
+    let mut summary = String::new();
+    for (id, name, run_id, text, ok) in &reports {
+        let short: String = text
+            .chars()
+            .take(220)
+            .collect::<String>()
+            .replace('\n', " ");
+        summary.push_str(&format!(
+            "{} {} ({}): {}\n",
+            if *ok { "✓" } else { "✗" },
+            name,
+            id,
+            short
+        ));
+        let _ = run_id;
+    }
+    let _ = events.send(TuiEvent::TeamDone {
+        team_id,
+        ok_count,
+        fail_count,
+        summary,
+    });
 }
 
 async fn run_task(
@@ -254,69 +1058,126 @@ async fn run_task(
 ) {
     let task_id = req.task_id;
     let _ = events.send(TuiEvent::TaskStarted { task_id });
-    let result = run_task_inner(&cfg, &req, &ctrl, &events, &conversation, active_skill.as_deref(), active_model.as_deref()).await;
-    match result {
-        Ok((text, steps)) => {
-            let _ = events.send(TuiEvent::TaskDone {
-                task_id,
-                ok: true,
-                text,
-                error: None,
-                steps,
-            });
-        }
-        Err(TaskFailure::Cancelled) => {
-            let _ = events.send(TuiEvent::TaskDone {
-                task_id,
-                ok: false,
-                text: String::new(),
-                error: Some("task cancelada pelo usuario".into()),
-                steps: 0,
-            });
-        }
-        Err(TaskFailure::Error(e)) => {
-            let _ = events.send(TuiEvent::TaskDone {
-                task_id,
-                ok: false,
-                text: String::new(),
-                error: Some(aoryu_core::sanitize(&e, 400)),
-                steps: 0,
-            });
+
+    // Steer: se chegar durante a execução, aborta o stream e reinicia o
+    // turno com a nova instrução. O loop único não conhece steer, então o
+    // restart acontece aqui (mesmo contrato visual de antes).
+    let mut prompt = req.prompt.clone();
+    let mode_str = req.mode.clone();
+    loop {
+        match run_task_once(
+            &cfg,
+            &prompt,
+            &mode_str,
+            &ctrl,
+            &events,
+            &conversation,
+            active_skill.as_deref(),
+            active_model.as_deref(),
+        )
+        .await
+        {
+            Ok((text, steps)) => {
+                let _ = events.send(TuiEvent::TaskDone {
+                    task_id,
+                    ok: true,
+                    text,
+                    error: None,
+                    steps,
+                });
+                return;
+            }
+            Err(TaskFailure::Cancelled) => {
+                if let Some(steer_text) = ctrl.take_steer() {
+                    if ctrl.is_cancelled() {
+                        let _ = events.send(TuiEvent::TaskDone {
+                            task_id,
+                            ok: false,
+                            text: String::new(),
+                            error: Some("task cancelada pelo usuário".into()),
+                            steps: 0,
+                        });
+                        return;
+                    }
+                    ctrl.abort.store(false, Ordering::Relaxed);
+                    prompt = format!(
+                        "DIRECIONAMENTO DO USUÁRIO (sobrescreve as instruções anteriores): {steer_text}\n\nTarefa original:\n{prompt}"
+                    );
+                    let _ = events.send(TuiEvent::Stage {
+                        task_id,
+                        stage: "Direcionado pelo usuário".into(),
+                    });
+                    continue;
+                }
+                let _ = events.send(TuiEvent::TaskDone {
+                    task_id,
+                    ok: false,
+                    text: String::new(),
+                    error: Some("task cancelada pelo usuário".into()),
+                    steps: 0,
+                });
+                return;
+            }
+            Err(TaskFailure::Error(e)) => {
+                if let Some(steer_text) = ctrl.take_steer() {
+                    ctrl.abort.store(false, Ordering::Relaxed);
+                    prompt = format!(
+                        "DIRECIONAMENTO DO USUÁRIO (sobrescreve as instruções anteriores): {steer_text}\n\nTarefa original:\n{prompt}"
+                    );
+                    continue;
+                }
+                let _ = events.send(TuiEvent::TaskDone {
+                    task_id,
+                    ok: false,
+                    text: String::new(),
+                    error: Some(aoryu_core::sanitize(&e, 400)),
+                    steps: 0,
+                });
+                return;
+            }
         }
     }
 }
 
-async fn run_task_inner(
+enum TaskFailure {
+    Cancelled,
+    Error(String),
+}
+
+async fn run_task_once(
     cfg: &AoryuConfig,
-    req: &SubmitRequest,
+    prompt: &str,
+    mode_str: &str,
     ctrl: &Arc<Control>,
     events: &Sender<TuiEvent>,
     conversation: &Arc<Mutex<Vec<ChatMessage>>>,
     active_skill: Option<&str>,
     active_model: Option<&str>,
-) -> std::result::Result<(String, u32), TaskFailure> {
-    let task_id = req.task_id;
-    let send = |ev: TuiEvent| {
-        let _ = events.send(ev);
-    };
+) -> Result<(String, u32), TaskFailure> {
+    let task_id = ctrl.task_id;
 
-    // Garante que um runtime local esteja servindo o modelo antes de tentar
-    // a requisicao: detecta se o endpoint responde e, se nao, sobe o motor próprio
-    // automaticamente (sem exigir `aoryu models load` manual).
-    let instance = cfg
-        .default_instance()
-        .cloned()
-        .ok_or_else(|| TaskFailure::Error("Nenhuma conta configurada. Rode `aoryu accounts add <provedor>`.".into()))?;
+    let instance = cfg.default_instance().cloned().ok_or_else(|| {
+        TaskFailure::Error(
+            "Nenhuma conta configurada. Rode `aoryu accounts add <provedor>`.".into(),
+        )
+    })?;
     let model_id = if let Some(m) = active_model.filter(|m| !m.trim().is_empty()) {
         m.trim().to_string()
     } else if !cfg.models.default_model.is_empty() {
         cfg.models.default_model.clone()
     } else if let Ok(m) = std::env::var("AORYU_MODEL") {
-        let m = m.trim().to_string(); if m.is_empty() { String::new() } else { m }
+        let m = m.trim().to_string();
+        if m.is_empty() {
+            String::new()
+        } else {
+            m
+        }
     } else {
         String::new()
     };
-    let model_id = if !model_id.is_empty() { model_id } else {
+    let model_id = if !model_id.is_empty() {
+        model_id
+    } else {
         let base = instance.base_url.clone().unwrap_or_default();
         detect_model_from_base_url(&base).unwrap_or_default()
     };
@@ -324,27 +1185,38 @@ async fn run_task_inner(
         return Err(TaskFailure::Error(
             "Nenhum modelo padrão definido. Rode `aoryu models use <provedor/modelo>` ou inicie o runtime com modelo.".into(),
         ));
-    };
+    }
     let base_url_str = instance.base_url.clone().unwrap_or_default();
     if !base_url_str.is_empty() {
         if let Some(port) = parse_port_from_base_url(&base_url_str) {
             let host = parse_host_from_base_url(&base_url_str);
-            // Verifica se o endpoint esta saudavel; se nao, inicia motor próprio automaticamente
             if !endpoint_healthy(&host, port) {
-                eprintln!("[runtime local nao detectado em {host}:{port}; iniciando motor próprio automaticamente…]");
-            }
-            match auto_start_runtime(&model_id, port, cfg).await {
-                Ok(()) => {
-                    eprintln!("[runtime pronto em {host}:{port}]");
-                }
-                Err(e) => {
-                    eprintln!("[falha ao iniciar runtime local: {e}]");
-                    eprintln!("[dica: rode `aoryu models load \"{model_id}\" --port {port}` manualmente ou configure um provedor remoto]");
+                let _ = events.send(TuiEvent::Stage {
+                    task_id,
+                    stage: format!(
+                        "Runtime local não detectado em {host}:{port}; iniciando motor próprio."
+                    ),
+                });
+                match auto_start_runtime(&model_id, port, cfg).await {
+                    Ok(()) => {
+                        let _ = events.send(TuiEvent::Stage {
+                            task_id,
+                            stage: format!("Runtime pronto em {host}:{port}"),
+                        });
+                    }
+                    Err(e) => {
+                        let _ = events.send(TuiEvent::Stage {
+                            task_id,
+                            stage: format!("Falha ao iniciar runtime local: {e}. Rode `aoryu models load \"{model_id}\" --port {port}` ou configure um provedor remoto."),
+                        });
+                        return Err(TaskFailure::Error(format!("runtime local indisponível: {e}")));
+                    }
                 }
             }
         }
     }
-    let creds = CredentialManager::new().map_err(|e| TaskFailure::Error(format!("Erro de credenciais: {e}")))?;
+    let creds = CredentialManager::new()
+        .map_err(|e| TaskFailure::Error(format!("Erro de credenciais: {e}")))?;
     let mut catalog = ModelCatalog::new();
     let _ = catalog.load_cache();
     let catalog = Arc::new(tokio::sync::Mutex::new(catalog));
@@ -354,296 +1226,142 @@ async fn run_task_inner(
         .and_then(|c| c.get(&model_id).and_then(|m| m.context_window));
     let gateway = ApiGateway::new(cfg.clone(), creds).with_catalog(catalog);
 
-    let profile = AgentRegistry::builtin()
+    let mut profile = AgentRegistry::builtin()
         .get("developer")
         .cloned()
         .ok_or_else(|| TaskFailure::Error("perfil developer ausente".into()))?;
-    let mode = AgentMode::from_str(&req.mode).unwrap_or(AgentMode::Build);
-    // Contexto interno (aoryo.json) + memoria persistente (MEMORY.md) + skill ativa.
-    let internal_context = aoryu_core::aoryo_context::prompt_section();
-    let memory_section = aoryu_core::memory_md::prompt_section();
-    let skill_section = active_skill
+    // Skill ativa entra como nota de contexto (o loop único monta o system).
+    let skill_note = active_skill
         .and_then(|n| aoryu_core::skills::prompt_section(n).ok())
-        .unwrap_or_default();
-    let system = format!(
-        "{}\n\n{}\n\n{}\n\n{}\n{}\nUse as ferramentas disponiveis quando precisar inspecionar ou agir; \
-         nao invente resultados de ferramentas que voce nao chamou. \
-         REGRA OBRIGATORIA: Se o usuario pedir para criar, escrever, salvar ou modificar um arquivo, \
-         voce DEVE chamar a ferramenta write_file com o caminho do arquivo e o conteudo. \
-         NUNCA responda apenas com texto mostrando o codigo - sempre use write_file para criar o arquivo de verdade. \
-         Exemplo: se o usuario pedir criar index.html, chame write_file com path=index.html e content=... . \
-         Se o usuario pedir codigo HTML sem nome de arquivo, use index.html. Se pedir codigo Python, use main.py. \
-         Ferramentas destrutivas rodam dentro do sandbox do workspace da TUI. \
-         Voce tem memoria da conversa desta sessao: as mensagens anteriores estao no historico; \
-         use-as e nao diga que nao lembra do que foi falado aqui. \
-         Quando o usuario pedir para guardar ou lembrar de algo, chame a ferramenta `remember` \
-         com o fato: ele fica gravado em MEMORY.md e e carregado em todas as sessoes.",
-        internal_context,
-        profile.system_prompt,
-        mode.instruction(),
-        memory_section,
-        skill_section,
-    );
-    let allowed: Vec<String> = profile.allowed_tools.iter().filter(|t| mode.allows(t)).cloned().collect();
-    let tools = ToolEngine::tool_definitions(&allowed);
+        .filter(|s| !s.trim().is_empty());
+    if let Some(note) = skill_note {
+        profile.system_prompt = format!("{}\n\n## Skill ativa\n{note}", profile.system_prompt);
+    }
+    let mode = AgentMode::from_str(mode_str).unwrap_or(AgentMode::Build);
+    let mode = if matches!(mode, AgentMode::Full) {
+        AgentMode::Build
+    } else {
+        mode
+    };
 
     let workspace = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let mut tool_ctx = ToolContext::new(workspace.clone());
-    // Sessao interativa iniciada pelo proprio usuario: ferramentas do perfil
-    // rodam dentro do sandbox do workspace sem prompt no stdin (a TUI e dona
-    // do terminal). O isolamento de caminhos continua ativo.
-    tool_ctx.approval_required = false;
+    // F0: aprovações LIGADAS na TUI (respeita [security] do config; o modo
+    // `full` da TUI também passa pelo prompt — nenhum modo executa ação
+    // destrutiva sem confirmação, igual à CLI interativa).
+    let require_approval = cfg.security.require_approval_for_destructive_tools;
+    tool_ctx.approval_required = require_approval;
     tool_ctx.allow_external_network = cfg.security.allow_external_network;
+    tool_ctx.approver = Some(make_tui_approver(
+        ctrl.clone(),
+        events.clone(),
+        task_id,
+        require_approval,
+    ));
 
     let prior: Vec<ChatMessage> = conversation.lock().map(|g| g.clone()).unwrap_or_default();
-    let mut history: Vec<ChatMessage> = vec![ChatMessage::system(system)];
-    history.extend(prior);
-    history.push(ChatMessage::user(req.prompt.clone()));
-    let engine = ToolEngine;
 
-    for step in 1..=MAX_STEPS {
-        // Chama o modelo com streaming; steer/cancel interrompem e reiniciam a etapa.
-        let resp: ChatResponse = loop {
-            if ctrl.is_cancelled() {
-                return Err(TaskFailure::Cancelled);
-            }
-            if let Some(steer_text) = ctrl.take_steer() {
-                ctrl.abort.store(false, Ordering::Relaxed);
-                history.push(ChatMessage::user(format!(
-                    "DIRECIONAMENTO DO USUARIO (sobrescreve as instrucoes anteriores): {steer_text}"
-                )));
-                send(TuiEvent::Stage { task_id, stage: "Direcionado pelo usuario".into() });
-                continue;
-            }
-            let mut chat_req = ChatRequest::new(&model_id, history.clone());
-            chat_req.tools = tools.clone();
-            send(TuiEvent::Stage { task_id, stage: "Pensando".into() });
+    let executor = StreamingExecutor {
+        gateway,
+        instance: instance.clone(),
+        task_id,
+        events: events.clone(),
+        abort: ctrl.abort.clone(),
+        text_started: AtomicBool::new(false),
+    };
 
-            let streamed = call_model(&gateway, &instance, &chat_req, ctrl, task_id, events).await;
-            match streamed {
-                Ok(r) => {
-                    // Steer pode ter chegado durante o fallback nao-streaming.
-                    if let Some(steer_text) = ctrl.take_steer() {
-                        if ctrl.is_cancelled() {
-                            return Err(TaskFailure::Cancelled);
-                        }
-                        ctrl.abort.store(false, Ordering::Relaxed);
-                        history.push(ChatMessage::user(format!(
-                            "DIRECIONAMENTO DO USUARIO (sobrescreve as instrucoes anteriores): {steer_text}"
-                        )));
-                        send(TuiEvent::Stage { task_id, stage: "Direcionado pelo usuario".into() });
-                        continue;
-                    }
-                    break r;
-                }
-                Err(AoryuError::Cancelled) => {
-                    if ctrl.is_cancelled() {
-                        return Err(TaskFailure::Cancelled);
-                    }
-                    if let Some(steer_text) = ctrl.take_steer() {
-                        ctrl.abort.store(false, Ordering::Relaxed);
-                        history.push(ChatMessage::user(format!(
-                            "DIRECIONAMENTO DO USUARIO (sobrescreve as instrucoes anteriores): {steer_text}"
-                        )));
-                        send(TuiEvent::Stage { task_id, stage: "Direcionado pelo usuario".into() });
-                    }
-                    continue;
-                }
-                Err(e) => return Err(TaskFailure::Error(format!("Erro do provedor: {e}"))),
-            }
-        };
+    // Ponte de eventos do loop único → TuiEvent (cartões de ferramenta).
+    let ev_sink_events = events.clone();
+    let on_event = move |msg: &str| {
+        if let Some(rest) = msg.strip_prefix("start:") {
+            let (tool, detail) = match rest.split_once(':') {
+                Some((t, d)) => (t.to_string(), d.to_string()),
+                None => (rest.to_string(), String::new()),
+            };
+            let detail = detail
+                .strip_suffix(" (bloqueada por perfil/modo)")
+                .unwrap_or(&detail)
+                .to_string();
+            let _ = ev_sink_events.send(TuiEvent::ToolStart {
+                task_id,
+                tool,
+                detail,
+            });
+        } else if let Some(rest) = msg.strip_prefix("end:") {
+            let (tool, status) = match rest.split_once(':') {
+                Some((t, s)) => (t.to_string(), s.to_string()),
+                None => (rest.to_string(), String::new()),
+            };
+            let ok = status == "ok";
+            let _ = ev_sink_events.send(TuiEvent::ToolEnd {
+                task_id,
+                tool,
+                ok,
+                duration_ms: 0,
+                summary: if ok { "ok".into() } else { "erro".into() },
+                output: String::new(),
+            });
+        } else if msg.starts_with("thinking:") || msg.starts_with("text:") {
+            // Deltas já publicados pelo executor de streaming.
+        } else if msg == "continue:auto_no_tool_call" {
+            let _ = ev_sink_events.send(TuiEvent::Stage {
+                task_id,
+                stage: "Continuando".into(),
+            });
+        }
+    };
 
-        send(TuiEvent::Usage {
-            task_id,
-            input_tokens: resp.usage.input_tokens,
-            output_tokens: resp.usage.output_tokens,
-            context_window,
-        });
+    let _ = events.send(TuiEvent::Stage {
+        task_id,
+        stage: "Pensando".into(),
+    });
+    let result = run_agent_loop(
+        &executor,
+        &profile,
+        &model_id,
+        &tool_ctx,
+        mode,
+        prompt.to_string(),
+        None,
+        prior,
+        Some(&on_event),
+        Some(ctrl.cancel.clone()),
+    )
+    .await;
 
-        let calls = parse_tool_calls(&resp);
-        if calls.is_empty() {
-            history.push(ChatMessage::assistant(resp.text.clone()));
+    match result {
+        Ok(run) => {
+            let _ = events.send(TuiEvent::Usage {
+                task_id,
+                input_tokens: run.last_input_tokens.or(run.usage.input_tokens),
+                output_tokens: run.total_output_tokens.or(run.usage.output_tokens),
+                context_window,
+            });
             emit_changes(events, task_id, &workspace);
-            // Guarda a conversa (sem o system) para os proximos turnos da TUI.
             if let Ok(mut conv) = conversation.lock() {
-                let mut saved: Vec<ChatMessage> = history.iter().skip(1).cloned().collect();
+                // run.history = [system, tarefa, ...]; guarda sem o system.
+                let mut saved: Vec<ChatMessage> = run.history.iter().skip(1).cloned().collect();
                 trim_conversation(&mut saved);
                 *conv = saved;
             }
-            return Ok((resp.text, step));
+            // Arquivos tocados pelas ferramentas (cartões já mostram o detalhe;
+            // o painel de mudanças vem do snapshot git em emit_changes).
+            let _ = tool_detail; // (mantido para compatibilidade de import)
+            Ok((run.final_text, run.steps))
         }
-
-        let mut assistant = ChatMessage::assistant(resp.text.clone());
-        assistant.tool_calls = resp.tool_calls.clone();
-        history.push(assistant);
-
-        for call in &calls {
-            if ctrl.is_cancelled() {
-                return Err(TaskFailure::Cancelled);
-            }
-            let permitted = profile.allows_tool(&call.name) && mode.allows(&call.name);
-            let detail = tool_detail(&call.name, &call.args);
-            send(TuiEvent::ToolStart {
-                task_id,
-                tool: call.name.clone(),
-                detail: detail.clone(),
-            });
-            let content = if !permitted {
-                let msg = format!(
-                    "FERRAMENTA NAO PERMITIDA: '{}' fora das permissoes do agente {} ou do modo {}.",
-                    call.name,
-                    profile.id,
-                    mode.as_str()
-                );
-                send(TuiEvent::ToolEnd {
-                    task_id,
-                    tool: call.name.clone(),
-                    ok: false,
-                    duration_ms: 0,
-                    summary: "bloqueada por perfil/modo".into(),
-                    output: String::new(),
-                });
-                msg
-            } else {
-                let rel_path = call.args.get("path").and_then(|v| v.as_str()).map(|s| s.to_string());
-                let existed_before = rel_path
-                    .as_deref()
-                    .and_then(|p| tool_ctx.resolve_in_workspace(p).ok())
-                    .map(|p| p.exists())
-                    .unwrap_or(false);
-                let r = engine.execute(&tool_ctx, &call.name, &call.args);
-                let summary = if r.success {
-                    first_line(&r.output, 140)
-                } else {
-                    first_line(r.error.as_deref().unwrap_or("falha desconhecida"), 140)
-                };
-                let tool_output = if r.success {
-                    truncate_chars(&r.output, 8000)
-                } else {
-                    truncate_chars(r.error.as_deref().unwrap_or("falha desconhecida"), 8000)
-                };
-                send(TuiEvent::ToolEnd {
-                    task_id,
-                    tool: call.name.clone(),
-                    ok: r.success,
-                    duration_ms: r.duration_ms,
-                    summary,
-                    output: tool_output,
-                });
-                if r.success {
-                    if let Some(rel) = rel_path {
-                        let kind = match call.name.as_str() {
-                            "write_file" => {
-                                if existed_before {
-                                    FileChangeKind::Modified
-                                } else {
-                                    FileChangeKind::Created
-                                }
-                            }
-                            "apply_patch" | "undo_file" => FileChangeKind::Modified,
-                            _ => FileChangeKind::Modified,
-                        };
-                        if matches!(call.name.as_str(), "write_file" | "apply_patch" | "undo_file") {
-                            send(TuiEvent::FileChanged { task_id, path: rel, kind });
-                        }
-                    }
-                    truncate_chars(&r.output, MAX_TOOL_OUTPUT_CHARS)
-                } else {
-                    format!(
-                        "erro da ferramenta {}: {}",
-                        call.name,
-                        r.error.unwrap_or_else(|| "falha desconhecida".into())
-                    )
-                }
-            };
-            let msg = ChatMessage {
-                role: aoryu_core::Role::Tool,
-                content,
-                tool_call_id: call.id.clone(),
-                tool_calls: None,
-                parts: None,
-                images: Vec::new(),
-            };
-            history.push(msg);
-        }
-        emit_changes(events, task_id, &workspace);
-        // Historico limitado por task: mantem apenas o system + ultimas 60 mensagens.
-        if history.len() > 64 {
-            let system = history.remove(0);
-            let skip = history.len().saturating_sub(60);
-            history.drain(..skip);
-            history.insert(0, system);
-        }
-    }
-
-    let text = format!("[limite de {MAX_STEPS} etapas atingido; interrompendo o loop.]");
-    emit_changes(events, task_id, &workspace);
-    Ok((text, MAX_STEPS))
-}
-
-/// Chama o modelo com streaming e entrega thinking/texto em tempo real.
-/// Fallback nao-streaming para adaptadores sem suporte a SSE.
-async fn call_model(
-    gateway: &ApiGateway,
-    instance: &aoryu_core::ProviderInstance,
-    req: &ChatRequest,
-    ctrl: &Arc<Control>,
-    task_id: u64,
-    events: &Sender<TuiEvent>,
-) -> aoryu_core::Result<ChatResponse> {
-    let text_started = AtomicBool::new(false);
-    let ev_think = events.clone();
-    let ev_text = events.clone();
-    let ev_stage = events.clone();
-    let on = move |ev: StreamEvent| -> bool {
-        if ctrl.should_abort() {
-            return false;
-        }
-        match ev {
-            StreamEvent::ThinkingDelta { text } => {
-                if !text.is_empty() {
-                    let _ = ev_think.send(TuiEvent::Thinking { task_id, text });
-                }
-            }
-            StreamEvent::TextDelta { text } => {
-                if !text.is_empty() {
-                    if !text_started.swap(true, Ordering::Relaxed) {
-                        let _ = ev_stage.send(TuiEvent::Stage { task_id, stage: "Gerando".into() });
-                    }
-                    let _ = ev_text.send(TuiEvent::Text { task_id, text });
-                }
-            }
-            StreamEvent::Error { message } => {
-                let _ = ev_text.send(TuiEvent::Stage { task_id, stage: format!("Erro: {message}") });
-            }
-            _ => {}
-        }
-        true
-    };
-    let abort_ref = &ctrl.abort;
-    let res = gateway.chat_stream_cb(instance, req, abort_ref, &on).await;
-    match res {
-        Ok(resp) => Ok(resp),
-        Err(AoryuError::UnsupportedCapability(_)) => {
-            // Adaptador sem streaming: usa chat normal e publica o texto de uma vez.
-            if ctrl.is_cancelled() {
-                return Err(AoryuError::Cancelled);
-            }
-            let resp = gateway.chat(instance, req).await?;
-            if !resp.text.is_empty() {
-                let _ = events.send(TuiEvent::Stage { task_id, stage: "Gerando".into() });
-                let _ = events.send(TuiEvent::Text { task_id, text: resp.text.clone() });
-            }
-            Ok(resp)
-        }
-        Err(e) => Err(e),
+        Err(AoryuError::Cancelled) => Err(TaskFailure::Cancelled),
+        Err(e) => Err(TaskFailure::Error(format!("Erro do provedor: {e}"))),
     }
 }
 
 /// Snapshot git (status + stat + diff) para o painel de diffs da TUI.
 fn emit_changes(events: &Sender<TuiEvent>, task_id: u64, ws: &Path) {
     let git = |args: &[&str]| -> String {
-        match std::process::Command::new("git").args(args).current_dir(ws).output() {
+        match std::process::Command::new("git")
+            .args(args)
+            .current_dir(ws)
+            .output()
+        {
             Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
             _ => String::new(),
         }
@@ -659,18 +1377,21 @@ fn emit_changes(events: &Sender<TuiEvent>, task_id: u64, ws: &Path) {
     if status.is_empty() && stat.trim().is_empty() && diff.trim().is_empty() {
         return;
     }
-    let _ = events.send(TuiEvent::Changes { task_id, git_status: status, diff_stat: stat, diff });
-}
-
-fn first_line(s: &str, max: usize) -> String {
-    let line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
-    truncate_chars(&aoryu_core::sanitize(line, max), max)
+    let _ = events.send(TuiEvent::Changes {
+        task_id,
+        git_status: status,
+        diff_stat: stat,
+        diff,
+    });
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
     } else {
-        format!("{}\n...[truncado em {max} caracteres]", s.chars().take(max).collect::<String>())
+        format!(
+            "{}\n...[truncado em {max} caracteres]",
+            s.chars().take(max).collect::<String>()
+        )
     }
 }

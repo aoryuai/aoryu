@@ -22,7 +22,10 @@ pub enum ActionKind {
 
 impl ActionKind {
     pub fn is_sensitive(&self) -> bool {
-        matches!(self, Self::SystemCommand | Self::FileDelete | Self::SendMessage)
+        matches!(
+            self,
+            Self::SystemCommand | Self::FileDelete | Self::SendMessage
+        )
     }
 
     pub fn label(&self) -> &'static str {
@@ -78,7 +81,12 @@ impl SafetyController {
     pub fn emergency_stop(&mut self, reason: &str) {
         self.emergency_stopped = true;
         self.stop_reason = Some(reason.to_string());
-        self.log(ActionKind::Other, &format!("EMERGENCY_STOP: {reason}"), true, None);
+        self.log(
+            ActionKind::Other,
+            &format!("EMERGENCY_STOP: {reason}"),
+            true,
+            None,
+        );
     }
 
     pub fn is_stopped(&self) -> bool {
@@ -120,7 +128,13 @@ impl SafetyController {
         }
     }
 
-    pub fn log(&mut self, kind: ActionKind, description: &str, allowed: bool, error: Option<String>) {
+    pub fn log(
+        &mut self,
+        kind: ActionKind,
+        description: &str,
+        allowed: bool,
+        error: Option<String>,
+    ) {
         if self.actions.len() >= self.max_actions {
             let drain = self.actions.len() - self.max_actions + 1;
             self.actions.drain(0..drain);
